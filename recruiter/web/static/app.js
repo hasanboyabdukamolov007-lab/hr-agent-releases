@@ -28,6 +28,7 @@ const stageName = (s) => { s = STAGE_ALIAS[s] || s; const v = t("st." + s); retu
 async function api(path, opts = {}) {
   const init = {method: opts.method || (opts.body !== undefined ? "POST" : "GET"), headers: {}, credentials: "same-origin"};
   if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
+  if (opts.raw !== undefined) { init.method = "POST"; init.headers["Content-Type"] = opts.type; init.body = opts.raw; }
   let r;
   try { r = await fetch(path, init); } catch (e) { throw new ApiError(0, "network"); }
   if (r.status === 401 && !path.startsWith("/api/auth")) { S.user = null; renderAuth(); throw new ApiError(401, "auth"); }
@@ -135,6 +136,9 @@ const IC = {
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.2 4.2-7 8-7s7 2.8 8 7"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/>',
+  speaker: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
 
@@ -215,7 +219,7 @@ function renderAuth() {
 
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
-  ["home", "home", "nav.home"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
+  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
   ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["settings", "gear", "nav.settings"],
 ];
 async function startShell() {
@@ -288,8 +292,9 @@ function route() {
   $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $("#page-title").textContent = t("nav." + page);
   const content = $("#content");
-  content.className = "content" + (page === "candidates" ? " flush" : "");
-  ({home: pageHome, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, settings: pageSettings})[page]();
+  content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
+  if (page !== "chat") recStop(false);
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, settings: pageSettings})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -390,7 +395,10 @@ function openCommand() {
     ans.innerHTML = `<span class="muted"><i class="spin" style="display:inline-block;vertical-align:-2px"></i> ${t("cmd.thinking")}</span>`;
     try {
       const r = await api("/api/command", {body: {text: inp.value.trim()}});
-      ans.innerHTML = nl2br(r.text) + (r.files.length ? `<div class="row wrap" style="margin-top:10px">${r.files.map((f) => `<a class="btn sm" href="${esc(f.url)}">${icon("dl").replace("<svg", '<svg width="14" height="14"')} ${esc(f.name)}</a>`).join("")}</div>` : "");
+      ans.innerHTML = (r.audio ? voicePlayer(r.audio, 3) : "") + mdLite(r.text) + (r.files.length ? `<div class="row wrap" style="margin-top:10px">${r.files.map((f) => `<a class="btn sm" href="${esc(f.url)}">${icon("dl").replace("<svg", '<svg width="14" height="14"')} ${esc(f.name)}</a>`).join("")}</div>` : "") +
+        `<div style="margin-top:10px"><a href="#/chat" class="small" id="cmd-chat">${t("chat.open")}</a></div>`;
+      $("#cmd-chat", m).onclick = () => closeModal();
+      bindPlayers(ans); playIn(ans);
       inp.value = ""; draw();
       refreshStatus();
     } catch (e) { ans.innerHTML = `<span style="color:var(--bad)">${esc(errText(e))}</span>`; }
@@ -409,6 +417,236 @@ function setTheme(v, save = true) {
   const dark = v === "dark" || (v === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
   if (save) localStorage.setItem("hr.theme", v);
+}
+
+// ------------------------------------------------------------------ agent bilan suhbat (matn + ovoz)
+const CHAT = {msgs: [], mode: "mirror", busy: false, rec: null};
+const REC_MAX_SEC = 180;
+function mdLite(s) { return nl2br(String(s ?? "").replace(/^[-*] /gm, "• ")).replace(/\*\*([^*\n]+?)\*\*/g, "<b>$1</b>"); }
+// Ovozli xabar pleyeri (Telegramdagidek: tugma, to'lqin, vaqt) — brauzer pleyeri har oynada har xil ko'rinadi
+function voicePlayer(src, seed = 1) {
+  let x = (seed * 9301 + 49297) % 233280;
+  const bars = Array.from({length: 36}, (_, i) => { x = (x * 9301 + 49297) % 233280; return 22 + Math.round((x / 233280) * 70 * (0.55 + 0.45 * Math.sin(i / 3.2 + seed))); });
+  return `<div class="vplay"><button type="button" class="vp-btn" aria-label="${t("chat.listen")}">${icon("play")}</button>
+    <div class="vp-wave">${bars.map((h) => `<i style="height:${Math.max(14, Math.min(100, h))}%"></i>`).join("")}</div>
+    <span class="vp-t">0:00</span><audio preload="metadata" src="${esc(src)}"></audio></div>`;
+}
+const fmtSec = (s) => `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+function bindPlayers(root) {
+  $$(".vplay", root).forEach((p) => {
+    if (p.dataset.ready) return; p.dataset.ready = "1";
+    const a = $("audio", p), btn = $(".vp-btn", p), bars = $$(".vp-wave i", p), tl = $(".vp-t", p);
+    const paint = () => {
+      const d = a.duration && isFinite(a.duration) ? a.duration : 0;
+      const k = d ? a.currentTime / d : 0;
+      bars.forEach((b, i) => b.classList.toggle("on", i < Math.round(k * bars.length)));
+      tl.textContent = fmtSec(a.paused && !a.currentTime ? d : a.currentTime);
+    };
+    a.onloadedmetadata = paint; a.ontimeupdate = paint;
+    a.onplay = () => { $$(".vplay audio").forEach((o) => { if (o !== a) o.pause(); }); p.classList.add("on"); btn.innerHTML = icon("pause"); };
+    a.onpause = () => { p.classList.toggle("on", false); btn.innerHTML = icon("play"); };
+    a.onended = () => { a.currentTime = 0; paint(); };
+    btn.onclick = () => a.paused ? a.play().catch(() => toast(t("chat.play_failed"), "bad")) : a.pause();
+    $(".vp-wave", p).onclick = (e) => {
+      if (!a.duration || !isFinite(a.duration)) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      a.currentTime = a.duration * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      if (a.paused) a.play().catch(() => {});
+    };
+  });
+}
+function playIn(el) { const a = el && $(".vplay audio", el); if (a) a.play().catch(() => {}); }
+async function pageChat() {
+  const c = $("#content");
+  c.innerHTML = `<div class="pchat">
+    <div class="pchat-top">
+      <span class="pchat-lbl">${icon("speaker")}${t("chat.voice_label")}</span>
+      <div class="seg" id="pc-mode">${["mirror", "always", "never"].map((m) => `<button data-m="${m}">${t("voice.o_" + m)}</button>`).join("")}</div>
+      <span class="grow"></span>
+      <button class="btn ghost sm" id="pc-clear">${t("chat.clear")}</button>
+    </div>
+    <div class="pchat-log" id="pc-log"><div class="pchat-inner" id="pc-inner"><div class="muted" style="padding:24px"><i class="spin"></i></div></div></div>
+    <form class="pchat-bar" id="pc-form" autocomplete="off">
+      <div class="pchat-box">
+        <button type="button" class="pc-mic" id="pc-mic" title="${t("chat.mic")}" aria-label="${t("chat.mic")}">${icon("mic")}</button>
+        <textarea id="pc-in" rows="1" placeholder="${t("chat.placeholder")}"></textarea>
+        <div class="pchat-rec hidden" id="pc-rec"><i class="rec-dot"></i><b id="pc-rec-t">0:00</b><span class="muted">${t("chat.recording")}</span><span class="grow"></span><button type="button" class="btn ghost sm" id="pc-rec-x">${t("common.cancel")}</button></div>
+        <button type="submit" class="pc-send" id="pc-send" title="${t("chat.send")}" aria-label="${t("chat.send")}">${icon("send")}</button>
+      </div>
+      <div class="pchat-hint faint">${t("chat.keys")}</div>
+    </form>
+  </div>`;
+  const inp = $("#pc-in");
+  const grow = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 180) + "px"; };
+  inp.oninput = grow;
+  inp.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#pc-form").requestSubmit(); } };
+  $("#pc-form").onsubmit = (e) => {
+    e.preventDefault();
+    if (CHAT.rec) return recStop(true);
+    const text = inp.value.trim(); if (!text || CHAT.busy) return;
+    inp.value = ""; grow(); chatSend(text);
+  };
+  $("#pc-mic").onclick = () => CHAT.rec ? recStop(true) : recStart();
+  $("#pc-rec-x").onclick = () => recStop(false);
+  $("#pc-clear").onclick = async () => {
+    if (!(await confirmBox(t("chat.clear_q"), t("chat.clear"), true))) return;
+    if (await act(null, () => api("/api/chat", {method: "DELETE"}))) { CHAT.msgs = []; drawChat(); }
+  };
+  $$("#pc-mode button").forEach((b) => b.onclick = async () => {
+    const r = await act(null, () => api("/api/chat/voice_mode", {body: {mode: b.dataset.m}}), t("common.saved"));
+    if (r) { CHAT.mode = r.voice_mode; drawMode(); }
+  });
+  try {
+    const r = await api("/api/chat");
+    CHAT.msgs = r.messages; CHAT.mode = r.voice_mode;
+  } catch (e) { if (e.status !== 401) toast(errText(e), "bad"); }
+  if (S.page !== "chat") return;
+  drawMode(); drawChat();
+  inp.focus();
+}
+function drawMode() { $$("#pc-mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === CHAT.mode)); }
+function chatMsg(m) {
+  const me = m.role === "user";
+  const files = (m.files || []).length ? `<div class="pmsg-files">${m.files.map((f) => `<a class="btn sm" href="${esc(f.url)}">${icon("dl").replace("<svg", '<svg width="14" height="14"')} ${esc(f.name)}</a>`).join("")}</div>` : "";
+  const audio = m.audio ? voicePlayer(m.audio, m.id) : "";
+  const tools = me ? "" : (m.audio ? "" : `<button class="pmsg-act" data-speak="${m.id}">${icon("speaker")}<span>${t("chat.listen")}</span></button>`) +
+    (m.voice_error ? `<span class="pmsg-warn">${t("chat.voice_failed")}</span>` : "");
+  return `<div class="pmsg ${me ? "me" : "ai"}" data-id="${m.id}">
+    ${!me ? `<div class="pmsg-ava">${icon("bolt")}</div>` : ""}
+    <div class="pmsg-b">
+      ${me && m.spoke ? `<div class="pmsg-k">${icon("mic")}${t("chat.voice_msg")}</div>` : ""}
+      ${audio}<div class="pmsg-text">${mdLite(m.text)}</div>${files}
+      <div class="pmsg-foot"><span title="${esc(fmtFull(m.at))}">${fmtTime(m.at)}</span>${tools}</div>
+    </div></div>`;
+}
+function chatEmpty() {
+  const sugs = [t("chat.s1"), t("chat.s2"), t("chat.s3")];
+  return `<div class="pchat-empty"><div class="pchat-mark">${icon("chat")}</div><h2>${t("chat.empty_title")}</h2>
+    <p class="muted">${t("chat.empty_text")}</p>
+    <div class="pchat-sugs">${sugs.map((s) => `<button class="pchat-sug" data-q="${esc(s)}">${esc(s)}</button>`).join("")}</div></div>`;
+}
+function drawChat() {
+  const box = $("#pc-inner"); if (!box) return;
+  box.innerHTML = CHAT.msgs.length ? CHAT.msgs.map(chatMsg).join("") : chatEmpty();
+  bindChat(box); chatScroll();
+}
+function bindChat(root) {
+  bindPlayers(root);
+  $$("[data-q]", root).forEach((b) => b.onclick = () => chatSend(b.dataset.q));
+  $$("[data-speak]", root).forEach((b) => b.onclick = async () => {
+    const r = await act(b, () => api(`/api/chat/${b.dataset.speak}/speak`, {body: {}}));
+    if (!r) return;
+    const i = CHAT.msgs.findIndex((x) => x.id === r.id); if (i >= 0) CHAT.msgs[i] = r;
+    const old = b.closest(".pmsg"); if (!old) return;
+    old.outerHTML = chatMsg(r);
+    const el = $(`.pmsg[data-id="${r.id}"]`); bindChat(el);
+    playIn(el);
+  });
+}
+function chatScroll() { const l = $("#pc-log"); if (l) l.scrollTop = l.scrollHeight; }
+function chatPending(html) {
+  const box = $("#pc-inner"); if (!box) return null;
+  if (!CHAT.msgs.length) box.innerHTML = "";
+  box.insertAdjacentHTML("beforeend", html); chatScroll();
+  return box.lastElementChild;
+}
+async function chatRun(pendingHtml, call, waitKey) {
+  CHAT.busy = true;
+  $("#pc-send")?.setAttribute("disabled", "");
+  const p1 = chatPending(pendingHtml);
+  if (p1) bindPlayers(p1);
+  const p2 = chatPending(`<div class="pmsg ai typing"><div class="pmsg-ava">${icon("bolt")}</div><div class="pmsg-b"><span class="dots"><i></i><i></i><i></i></span><span class="muted">${t(waitKey)}</span></div></div>`);
+  try {
+    const r = await call();
+    if (S.page !== "chat") return;
+    p1?.remove(); p2?.remove();
+    CHAT.msgs.push(r.user, r.agent);
+    const box = $("#pc-inner");
+    box.insertAdjacentHTML("beforeend", chatMsg(r.user) + chatMsg(r.agent));
+    const el = $(`.pmsg[data-id="${r.agent.id}"]`); bindChat(el); chatScroll();
+    if (r.agent.audio) playIn(el);
+    refreshStatus();
+  } catch (e) {
+    p1?.remove(); p2?.remove();
+    if (!CHAT.msgs.length) drawChat();
+    if (e.status !== 401) toast(errText(e), "bad");
+    throw e;
+  } finally { CHAT.busy = false; $("#pc-send")?.removeAttribute("disabled"); }
+}
+async function chatSend(text) {
+  if (CHAT.busy || !text.trim()) return;
+  try {
+    await chatRun(`<div class="pmsg me sending"><div class="pmsg-b"><div class="pmsg-text">${mdLite(text)}</div></div></div>`,
+      () => api("/api/chat", {body: {text}}), "chat.thinking");
+  } catch (e) { const inp = $("#pc-in"); if (inp && !inp.value) inp.value = text; }
+}
+async function chatSendVoice(blob, secs) {
+  if (CHAT.busy) return;
+  const url = URL.createObjectURL(blob);
+  try {
+    await chatRun(`<div class="pmsg me sending"><div class="pmsg-b"><div class="pmsg-k">${icon("mic")}${t("chat.voice_msg")}</div>${voicePlayer(url, 7)}</div></div>`,
+      () => api("/api/chat/voice", {raw: blob, type: "audio/wav"}), "chat.transcribing");
+  } catch (e) { /* xato toast bilan ko'rsatildi */ }
+}
+async function recStart() {
+  if (CHAT.busy || CHAT.rec) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return toast(t("chat.mic_unavailable"), "bad");
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
+  catch (e) { return toast(t(e && e.name === "NotFoundError" ? "chat.mic_none" : "chat.mic_denied"), "bad"); }
+  if (S.page !== "chat") { stream.getTracks().forEach((x) => x.stop()); return; }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  proc.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(proc); proc.connect(ctx.destination);
+  const t0 = Date.now();
+  const tick = () => {
+    const s = (Date.now() - t0) / 1000;
+    const el = $("#pc-rec-t"); if (el) el.textContent = `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+    if (s >= REC_MAX_SEC) recStop(true);
+  };
+  CHAT.rec = {stream, ctx, src, proc, chunks, t0, timer: setInterval(tick, 250)};
+  recUi(true);
+}
+function recUi(on) {
+  $("#pc-rec")?.classList.toggle("hidden", !on);
+  $("#pc-in")?.classList.toggle("hidden", on);
+  const mic = $("#pc-mic");
+  if (mic) { mic.classList.toggle("on", on); mic.innerHTML = icon(on ? "stop" : "mic"); mic.title = t(on ? "chat.stop" : "chat.mic"); }
+  if (!on) $("#pc-in")?.focus();
+}
+function recStop(send) {
+  const r = CHAT.rec; if (!r) return;
+  CHAT.rec = null;
+  clearInterval(r.timer);
+  try { r.proc.disconnect(); r.src.disconnect(); } catch (e) { /* jim */ }
+  r.stream.getTracks().forEach((x) => x.stop());
+  const rate = r.ctx.sampleRate; r.ctx.close();
+  recUi(false);
+  if (!send) return;
+  const secs = (Date.now() - r.t0) / 1000;
+  if (secs < 0.8) return toast(t("chat.too_short"));
+  chatSendVoice(wavBlob(r.chunks, rate, 16000), secs);
+}
+function wavBlob(chunks, inRate, outRate) {
+  const len = chunks.reduce((n, c) => n + c.length, 0);
+  const all = new Float32Array(len); let off = 0;
+  for (const c of chunks) { all.set(c, off); off += c.length; }
+  const ratio = inRate / outRate, n = Math.floor(len / ratio);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, outRate, true);
+  v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {          // oddiy o'rtacha bilan pasaytirish (16 kHz nutq uchun yetarli)
+    const a = Math.floor(i * ratio), b = Math.min(len, Math.floor((i + 1) * ratio));
+    let s = 0; for (let j = a; j < b; j++) s += all[j];
+    const x = Math.max(-1, Math.min(1, s / Math.max(1, b - a)));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Blob([buf], {type: "audio/wav"});
 }
 
 // ------------------------------------------------------------------ bosh sahifa

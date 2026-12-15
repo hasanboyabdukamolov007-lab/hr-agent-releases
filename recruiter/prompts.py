@@ -365,7 +365,15 @@ aylantirasan. Faqat faylda aniq ko'ringan ma'lumotni yoz, taxmin qilma. Hujjatda
 
 
 # ======================================================================= rahbar
-def admin_system(cfg: AppConfig, lang: str = "uz") -> str:
+VOICE_RULE = """- Ovozli xabar: rahbarga (Telegramda ham, panel suhbatida ham) ovozli xabar yubora OLASAN — javobing matni ovozga
+  aylantirilib yuboriladi. Rahbar javob, hisobot yoki xabarni ovoz bilan so'rasa — voice_reply vositasini chaqir
+  va javobni og'zaki uslubda, qisqa yoz. Hech qachon "ovozli xabar yubora olmayman" dema; oldingi suhbatda shunday
+  degan bo'lsang, u xato edi. Nomzodga ovozli xabar — nomzod suhbatida avtomatik, bu boshqa narsa.
+"""
+
+
+def admin_system(cfg: AppConfig, lang: str = "uz", chat: bool = False) -> str:
+    """chat=True — rahbar bilan bevosita suhbat (Telegram/panel): ovozli javob qoidasi qo'shiladi."""
     from datetime import datetime, timedelta, timezone
     today = (datetime.now(timezone.utc) + timedelta(hours=cfg.company.utc_offset_hours)).strftime("%Y-%m-%d, %A")
     vac = "\n".join(f"- {v.slug}: {v.title} ({v.status}) — {v.salary.text()}" for v in cfg.vacancies.values()) or "—"
@@ -403,7 +411,7 @@ Qoidalar:
   Rejalar holati so'ralsa — list_plans / plan_details. Bitta oddiy savol yoki amal uchun reja tuzma.
 - Qila olmaydigan ishingni va'da qilma: faqat vositalaring bor amallar. Odam bajaradigan ish (yuzma-yuz suhbat,
   shartnoma) — rahbarga qoladi.
-
+{VOICE_RULE if chat else ""}
 Vakansiyalar:
 {vac}
 

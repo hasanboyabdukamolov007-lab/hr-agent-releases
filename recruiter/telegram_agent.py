@@ -23,6 +23,7 @@ from telethon.sessions import StringSession
 from telethon.tl.types import Channel, Chat, User
 
 from . import media, reports
+from .admin import VOICE_FAILED, owner_wants_voice
 from .core import Recruiter
 from .db import now_iso, parse_iso
 from .llm import LLMError
@@ -489,9 +490,12 @@ class TelegramAgent:
             return
         async with self.client.action(sender, "typing"):
             reply = await self.rec.admin.handle(str(sender.id), text)
-        mode = self.rec.cfg.company.voice.owner
-        voice = mode != "never" and (getattr(reply, "voice", False) or mode == "always" or spoke)
-        await self._send_owner(sender, reply.text, reply.files, voice=voice, markdown=True, respond=event.respond)
+        asked = bool(getattr(reply, "voice", False))
+        voice = owner_wants_voice(self.rec.cfg.company.voice.owner, asked=asked, spoke=spoke)
+        sent = await self._send_owner(sender, reply.text, reply.files, voice=voice, markdown=True,
+                                      respond=event.respond)
+        if asked and not sent:   # ovoz so'ralgan, lekin yaratilmadi — jim qolmasdan sababini aytamiz
+            await event.respond(VOICE_FAILED)
 
     async def _send_owner(self, target, text: str, files: list[Path], *, voice: bool = False,
                           markdown: bool = False, respond=None) -> bool:

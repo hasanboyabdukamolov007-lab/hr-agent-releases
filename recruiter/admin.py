@@ -111,18 +111,55 @@ TOOLS = [
 ]
 
 # Rahbar "ovozli yubor / голосом / voice" deb so'radimi (AI vositani chaqirmasa ham ovoz ketadi)
-_VOICE_WORD = r"(?:ovozli|ovozda|ovoz bilan|голосов\w*|голосом|voice|audio)"
-_VOICE_VERB = (r"(?:yubor|jo['ʻ’`]?nat|ayt|gapir|javob|o['ʻ’`]?qi|tashla|send|reply|tell|read|отправ|пришл|скаж|"
-               r"ответ|расскаж|прочит)")
+_VOICE_WORD = r"(?:ovoz\w*|овоз\w*|голос\w*|voice|audio\w*|аудио\w*)"
+_VOICE_VERB = (r"(?:yubor|jo['ʻ’`]?nat|ayt|gapir|javob|o['ʻ’`]?qi|tashla|eshit|qil|send|reply|tell|read|say|speak|"
+               r"record|юбор|жўнат|жонат|айт|гапир|жавоб|ўқи|ташла|эшит|отправ|пришл|скаж|ответ|расскаж|прочит|"
+               r"озвуч|запиш)")
 _VOICE_ASK = re.compile(rf"{_VOICE_WORD}\W+(?:\w+\W+){{0,3}}?{_VOICE_VERB}|"
-                        rf"{_VOICE_VERB}\w*\W+(?:\w+\W+){{0,3}}?{_VOICE_WORD}", re.I)
-_ABOUT_CANDIDATE = re.compile(r"nomzod|candidate|кандидат|#\d|\b\d+-", re.I)
+                        rf"{_VOICE_VERB}\w*\W+(?:\w+\W+){{0,3}}?{_VOICE_WORD}|\bозвуч\w*", re.I)
+# "ovozli yuborma", "ovozni o'chir", "не присылай голосом", "no voice" — ovoz so'ralmayapti, aksincha
+_VOICE_OFF = re.compile(r"(?:yubor|jo['ʻ’`]?nat|gapir|ayt|юбор|жўнат|гапир|айт)ma(?:ng|y|gin)?\b|o['ʻ’`]?chir|ўчир|"
+                        r"kerak\s*emas|kerakmas|керак\s*эмас|to['ʻ’`]?xtat|faqat\s+matn|matn\s+bilan|"
+                        r"не\s+(?:надо|нужно|присыл|отправ)|отключ|выключ|без\s+голос|только\s+текст|"
+                        r"\bdon['’]?t\b|\bno\s+voice|turn\s+off|disable|text\s+only", re.I)
+_ABOUT_CANDIDATE = re.compile(r"nomzod|candidate|кандидат|номзод|#\d|\b\d+-", re.I)
+# Eski versiya (ovoz yuborish imkoni yo'q edi) tarixda "ovozli xabar yubora olmayman" deb qoldirgan javoblar.
+# Ular tarixda qolsa, AI o'z oldingi gapini takrorlab, yana rad etadi — shuning uchun tarixdan olib tashlanadi.
+_VOICE_REFUSAL = re.compile(
+    r"(?:ovoz\w*|овоз\w*|голос\w*|voice|audio)\W+(?:\w+\W+){0,4}?"
+    r"(?:yubor\w*|jo['ʻ’`]?nat\w*|yarat\w*|юбор\w*|жўнат\w*)\s+(?:ol|ола|олм)\w*ma|"
+    r"(?:imkon\w*|имкон\w*)\s+(?:yo['ʻ’`]?q|йўқ)\W+(?:\w+\W+){0,6}?(?:ovoz|овоз)|"
+    r"(?:ovoz\w*|овоз\w*)\W+(?:\w+\W+){0,6}?(?:imkon\w*|имкон\w*)\s+(?:yo['ʻ’`]?q|йўқ)|"
+    r"не\s+(?:могу|умею)\W+(?:\w+\W+){0,4}?голос|"
+    r"can(?:not|['’]t)\W+(?:\w+\W+){0,4}?(?:voice|audio)", re.I)
 
 
 def asks_for_voice(text: str) -> bool:
     """Rahbar javobni o'ziga ovozli xabar qilib so'rayaptimi (nomzodga ovoz yuborish so'rovi emas)."""
     t = text or ""
-    return bool(_VOICE_ASK.search(t)) and not _ABOUT_CANDIDATE.search(t)
+    return bool(_VOICE_ASK.search(t)) and not _ABOUT_CANDIDATE.search(t) and not _VOICE_OFF.search(t)
+
+
+VOICE_FAILED = ("⚠️ Ovozli xabar yaratilmadi — javob matn bilan yuborildi. Sabab odatda: Gemini kaliti yoki "
+                "ovoz modeli (Sozlamalar → Ovoz → «Tinglab ko'rish» bilan tekshiring).")
+
+
+def owner_wants_voice(mode: str, *, asked: bool, spoke: bool) -> bool:
+    """Rahbarga javob ovozli ketadimi. Rahbar aniq so'rasa — sozlama "never" bo'lsa ham ovoz (bir martalik);
+    aks holda: "always" — har doim, "mirror" — rahbar ovoz yuborganda, "never" — yo'q."""
+    return asked or (mode != "never" and (mode == "always" or spoke))
+
+
+def without_voice_refusals(history: list[dict]) -> list[dict]:
+    """Tarixdan "ovozli xabar yubora olmayman" degan javoblarni (va ularga sabab bo'lgan so'rovni) olib tashlaydi."""
+    out: list[dict] = []
+    for m in history:
+        if m.get("role") == "assistant" and _VOICE_REFUSAL.search(str(m.get("content") or "")):
+            if out and out[-1].get("role") == "user":
+                out.pop()
+            continue
+        out.append(m)
+    return out
 
 
 def candidate_details(rec: "Recruiter", cid: int, n_messages: int = 30, chars: int = 1500) -> dict | None:
@@ -195,7 +232,7 @@ class AdminReply:
 class AdminAgent:
     def __init__(self, rec: "Recruiter"):
         self.rec = rec
-        self.system = prompts.admin_system(rec.cfg, rec.settings.report_lang)
+        self.system = prompts.admin_system(rec.cfg, rec.settings.report_lang, chat=True)
         self.files: dict[str, list[tuple[str, Path]]] = {}   # rahbar yuborgan fayllar (sozlash uchun)
         self._owner = ""
 
@@ -316,7 +353,7 @@ class AdminAgent:
         plan_texts: list[str] = []
         voice = [asks_for_voice(text)]
         hist_key = f"admin_history:{owner_key}"
-        history: list[dict] = self.rec.db.kv_get(hist_key, [])
+        history: list[dict] = without_voice_refusals(self.rec.db.kv_get(hist_key, []))
         messages = [*history, {"role": "user", "content": text}]
 
         async def handler(name: str, args: dict) -> str:
