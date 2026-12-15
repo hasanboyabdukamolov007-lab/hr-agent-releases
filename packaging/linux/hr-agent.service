@@ -1,0 +1,17 @@
+[Unit]
+Description=HR-Agent (AI rekruter) - server rejimi
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hragent
+WorkingDirectory=/home/hragent/app
+Environment=HR_AGENT_UPDATES=0
+ExecStart=/home/hragent/app/.venv/bin/python -m recruiter serve --host 127.0.0.1 --port 8765
+Restart=always
+RestartSec=10
+TimeoutStopSec=40
+
+[Install]
+WantedBy=multi-user.target

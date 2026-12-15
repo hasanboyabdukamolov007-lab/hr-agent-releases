@@ -52,12 +52,17 @@ Source: "..\dist\HR-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubd
 Name: "{group}\{#AppName}"; Filename: "{app}\HR-Agent.exe"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Tasks: autostart
+Name: "{userstartup}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; Tasks: autostart
 
 [Run]
 Filename: "{app}\HR-Agent.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-; Ilova ichidan jim yangilash: jim rejimda ham ishlaydi (skipifsilent yo'q), faqat /AUTORELAUNCH bilan
-Filename: "{app}\HR-Agent.exe"; WorkingDir: "{app}"; Flags: nowait; Check: AutoRelaunch
+; Ilova ichidan jim yangilash: jim rejimda ham ishlaydi (skipifsilent yo'q), faqat /AUTORELAUNCH bilan.
+; Oynasiz (--background) qaytadi: agent ishlashda davom etadi, belgi soat yonida — yangilanish ekranga oyna chiqarmaydi.
+Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; WorkingDir: "{app}"; Flags: nowait; Check: AutoRelaunch
+
+[Registry]
+; Panel «24/7 ishlash» → «Windows bilan birga» yozadigan qiymat o'chirishda olib tashlanadi
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "HR-Agent"; Flags: uninsdeletevalue dontcreatekey
 
 [Code]
 function AutoRelaunch(): Boolean;

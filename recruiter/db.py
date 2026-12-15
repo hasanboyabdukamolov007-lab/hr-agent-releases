@@ -125,6 +125,23 @@ CREATE TABLE IF NOT EXISTS posts (
     sent_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instruction TEXT NOT NULL,             -- rahbar topshirig'i (uning so'zlari)
+    understood TEXT NOT NULL DEFAULT '',   -- agent qanday tushundi
+    success TEXT NOT NULL DEFAULT '',      -- natija qachon "bajarildi" hisoblanadi
+    questions TEXT NOT NULL DEFAULT '[]',  -- aniqlik kiritish uchun savollar
+    steps TEXT NOT NULL DEFAULT '[]',      -- [{n,title,detail,tools,kind,needs_approval,status,result,...}]
+    status TEXT NOT NULL DEFAULT 'awaiting_approval', -- needs_info | awaiting_approval | running | paused | blocked | done | cancelled
+    needs_approval INTEGER NOT NULL DEFAULT 0,
+    approved_at TEXT,
+    source TEXT NOT NULL DEFAULT 'telegram', -- telegram | panel | call
+    created_by TEXT,
+    result TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
@@ -492,6 +509,58 @@ class DB:
 
     def delete_task(self, tid: int) -> None:
         self._x("DELETE FROM tasks WHERE id=?", (tid,))
+
+    # -------------------------------------------------------------------- rejalar (rahbar topshiriqlari)
+    PLAN_FIELDS = {"instruction", "understood", "success", "questions", "steps", "status", "needs_approval",
+                   "approved_at", "result"}
+
+    @staticmethod
+    def _plan(row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        d = dict(row)
+        d["questions"] = json.loads(d.get("questions") or "[]")
+        d["steps"] = json.loads(d.get("steps") or "[]")
+        d["needs_approval"] = bool(d.get("needs_approval"))
+        return d
+
+    def add_plan(self, instruction: str, *, understood: str = "", success: str = "", questions: list | None = None,
+                 steps: list | None = None, status: str = "awaiting_approval", needs_approval: bool = False,
+                 source: str = "telegram", created_by: str | None = None) -> dict:
+        ts = now_iso()
+        pid = self._x("INSERT INTO plans (instruction, understood, success, questions, steps, status, needs_approval, "
+                      "source, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (instruction, understood, success, json.dumps(questions or [], ensure_ascii=False),
+                       json.dumps(steps or [], ensure_ascii=False), status, int(needs_approval), source,
+                       created_by, ts, ts))
+        self.log(None, "plan", f"#{pid} {status}")
+        return self.get_plan(pid)  # type: ignore[return-value]
+
+    def get_plan(self, pid: int) -> dict | None:
+        rows = self._q("SELECT * FROM plans WHERE id=?", (int(pid),))
+        return self._plan(rows[0]) if rows else None
+
+    def list_plans(self, statuses: Iterable[str] | None = None, limit: int = 50) -> list[dict]:
+        sql, params = "SELECT * FROM plans", []
+        if statuses:
+            st = list(statuses)
+            sql += f" WHERE status IN ({','.join('?' * len(st))})"
+            params = st
+        sql += " ORDER BY id DESC LIMIT ?"
+        return [self._plan(r) for r in self._q(sql, [*params, int(limit)])]  # type: ignore[misc]
+
+    def update_plan(self, pid: int, **fields: Any) -> dict | None:
+        fields = {k: v for k, v in fields.items() if k in self.PLAN_FIELDS}
+        for k in ("questions", "steps"):
+            if k in fields:
+                fields[k] = json.dumps(fields[k], ensure_ascii=False)
+        if "needs_approval" in fields:
+            fields["needs_approval"] = int(bool(fields["needs_approval"]))
+        if fields:
+            fields["updated_at"] = now_iso()
+            sets = ", ".join(f"{k}=?" for k in fields)
+            self._x(f"UPDATE plans SET {sets} WHERE id=?", [*fields.values(), int(pid)])
+        return self.get_plan(pid)
 
     # -------------------------------------------------------------------- posts
     @staticmethod

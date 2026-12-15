@@ -82,6 +82,20 @@ TOOLS = [
           {"vacancy": {"type": "string", "description": "vakansiya slug'i (mavjudlaridan)"},
            "headcount": {"type": "integer"}, "deadline": {"type": "string", "description": "YYYY-MM-DD"},
            "note": {"type": "string", "description": "qo'shimcha talab yoki bo'sh qator"}}),
+    _tool("create_plan", "Rahbar ko'p bosqichli HR topshirig'i berdi (bir nechta amal, kutish yoki natija yig'ish "
+          "kerak): agent topshiriqni qayta aytadi, bosqichma-bosqich reja tuzadi va uni o'zi bajaradi. Natija — "
+          "rahbarga ko'rsatiladigan reja matni.",
+          {"instruction": {"type": "string", "description": "rahbar topshirig'i, uning so'zlariga yaqin, to'liq"}}),
+    _tool("revise_plan", "Mavjud rejaga rahbar javobi/o'zgarishi: savollarga javob berdi yoki rejani o'zgartirmoqchi.",
+          {"plan_id": {"type": "integer"}, "extra": {"type": "string", "description": "rahbar aytgan qo'shimcha"}}),
+    _tool("approve_plan", "Rahbar rejani tasdiqladi ('ha', 'boshla', 'tasdiqlayman') — bajarish boshlanadi. FAQAT "
+          "rahbar aniq tasdiqlagandan keyin.", {"plan_id": {"type": "integer"}}),
+    _tool("cancel_plan", "Rejani bekor qilish.", {"plan_id": {"type": "integer"}}),
+    _tool("pause_plan", "Bajarilayotgan rejani pauza qilish.", {"plan_id": {"type": "integer"}}),
+    _tool("resume_plan", "To'xtagan yoki pauzadagi rejani davom ettirish (xato qadam qayta uriniladi).",
+          {"plan_id": {"type": "integer"}}),
+    _tool("list_plans", "Rahbar topshiriqlari bo'yicha rejalar va ularning qadamlari holati.", {}),
+    _tool("plan_details", "Bitta reja: qadamlar va natijalar.", {"plan_id": {"type": "integer"}}),
     _tool("propose_config_change", "Sozlamani o'zgartirish taklifini tayyorlash (saqlamaydi): yangi vakansiya, maosh, "
           "talablar, testlar, ish tartibi, FAQ, vakansiyani yopish va h.k. Rahbar yuborgan fayllar ham hisobga "
           "olinadi. Natijani rahbarga ko'rsatib, tasdiq so'ra.",
@@ -136,6 +150,10 @@ def find_candidates(rec: "Recruiter", query: str = "", limit: int = 10) -> list[
              "bosqich": label(c["stage"]), "ball": c.get("score")} for c in rows[:max(1, min(30, limit))]]
 
 
+PLAN_ADMIN_TOOLS = {"create_plan", "revise_plan", "approve_plan", "cancel_plan", "pause_plan", "resume_plan",
+                    "list_plans", "plan_details"}
+
+
 @dataclass
 class AdminReply:
     text: str
@@ -169,10 +187,14 @@ class AdminAgent:
                               "/ai_on <id> · /ai_off <id> — nomzod bilan AI suhbatini yoqish/to'xtatish\n"
                               "/tasdiq · /bekor — tayyorlangan sozlama taklifini saqlash yoki bekor qilish\n"
                               "/qongiroqlar — rejalashtirilgan qo'ng'iroqlar · /qongiroq_bekor <id> — bekor qilish\n"
+                              "/rejalar — topshiriq rejalari · /reja <id> — batafsil · /reja_ok <id> — tasdiqlash · "
+                              "/reja_bekor <id> · /reja_davom <id>\n"
                               "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
                               "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
                               "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"12-nomzodga ertaga 10:00 da "
-                              "qo'ng'iroq qil\", \"@ali_valiyev ga bugun 15:00 da qo'ng'iroq qil, vakansiya "
+                              "qo'ng'iroq qil\", \"2 ta pechatnik kerak, 25-dekabrgacha: e'lon tayyorla, saralanganlarga suhbat "
+                              "belgila va natijani menga yubor\" (reja tuzib, bosqichma-bosqich bajaraman), "
+                              "\"@ali_valiyev ga bugun 15:00 da qo'ng'iroq qil, vakansiya "
                               "haqida gaplash\", \"menga hozir qo'ng'iroq qil\", \"yangi vakansiya qo'sh: buxgalter, "
                               "6 mln, 1C bilishi shart\". Vakansiya faylini (PDF/Word) ham yuborishingiz mumkin.")
         if cmd == "/tasdiq":
@@ -198,6 +220,29 @@ class AdminAgent:
             return AdminReply(self._calls_tool("list_scheduled_calls", {}))
         if cmd in ("/qongiroq_bekor", "/cancel_call") and arg.strip().lstrip("#").isdigit():
             return AdminReply(self._calls_tool("cancel_scheduled_call", {"call_id": int(arg.strip().lstrip("#"))}))
+        if cmd in ("/rejalar", "/plans"):
+            from . import planner
+            plans = rec.db.list_plans(planner.ACTIVE, limit=10)
+            return AdminReply("\n\n".join(planner.format_plan(p) for p in plans) if plans else
+                              "Faol rejalar yo'q. Topshiriqni oddiy so'z bilan yozing — reja tuzib, bajaraman.")
+        if cmd in ("/reja", "/reja_ok", "/reja_bekor", "/reja_davom", "/reja_pauza") and arg.strip().lstrip("#").isdigit():
+            from . import planner
+            pid = int(arg.strip().lstrip("#"))
+            try:
+                if cmd == "/reja":
+                    plan = rec.db.get_plan(pid)
+                    if not plan:
+                        return AdminReply(f"Reja #{pid} topilmadi")
+                    return AdminReply(planner.format_plan(plan, with_results=True))
+                fn = {"/reja_ok": planner.approve, "/reja_bekor": planner.cancel, "/reja_davom": planner.resume,
+                      "/reja_pauza": planner.pause}[cmd]
+                plan = fn(rec, pid)
+            except ValueError as e:
+                return AdminReply(str(e))
+            msg = {"/reja_ok": "tasdiqlandi — bajarishni boshladim. Har bir natijani yozib boraman.",
+                   "/reja_bekor": "bekor qilindi.", "/reja_davom": "davom ettirilmoqda.",
+                   "/reja_pauza": "pauza qilindi."}[cmd]
+            return AdminReply(f"Reja #{pid} {msg}")
         if cmd == "/excel":
             return AdminReply("Barcha nomzodlar:", [reports.export_xlsx(rec.cfg, rec.db, rec.settings.reports_dir)])
         if cmd in ("/ai_on", "/ai_off") and arg.strip().isdigit():
@@ -220,11 +265,17 @@ class AdminAgent:
         if q is not None:
             return q
         files: list[Path] = []
+        plan_texts: list[str] = []
         hist_key = f"admin_history:{owner_key}"
         history: list[dict] = self.rec.db.kv_get(hist_key, [])
         messages = [*history, {"role": "user", "content": text}]
 
         async def handler(name: str, args: dict) -> str:
+            if name in PLAN_ADMIN_TOOLS:
+                out, shown = await self._plan_tool(name, args)
+                if shown:
+                    plan_texts.append(shown)
+                return out
             out, new_files = await self._run_tool(name, args)
             files.extend(new_files)
             return out
@@ -234,10 +285,42 @@ class AdminAgent:
                                                   handler=handler, purpose="admin", effort="medium")
         except LLMError as e:
             return AdminReply(f"Kechirasiz, so'rovni bajarib bo'lmadi: {e}")
+        if plan_texts:   # reja matni o'zgarishsiz ko'rsatiladi (AI qayta aytib, qadamni tushirib qoldirmasin)
+            answer = "\n\n".join(plan_texts)
         history = [*history, {"role": "user", "content": text},
                    {"role": "assistant", "content": (answer or "—")[:3000]}]
         self.rec.db.kv_set(hist_key, history[-2 * HISTORY_TURNS:])
         return AdminReply(answer or "Bajarildi.", files)
+
+    async def _plan_tool(self, name: str, a: dict) -> tuple[str, str]:
+        """(AI uchun natija, rahbarga o'zgarishsiz ko'rsatiladigan reja matni yoki "")."""
+        from . import planner
+        rec = self.rec
+        source = "panel" if self._owner.startswith("panel:") else "telegram"
+        try:
+            if name == "create_plan":
+                plan = await planner.create_plan(rec, a.get("instruction", ""), source=source, created_by=self._owner)
+                text = planner.format_plan(plan)
+                return f"Reja #{plan['id']} tuzildi ({plan['status']}). Rahbarga ko'rsatildi:\n{text}", text
+            if name == "revise_plan":
+                plan = await planner.revise_plan(rec, int(a["plan_id"]), a.get("extra", ""))
+                text = planner.format_plan(plan)
+                return f"Reja #{plan['id']} yangilandi ({plan['status']}):\n{text}", text
+            if name in ("approve_plan", "cancel_plan", "pause_plan", "resume_plan"):
+                fn = {"approve_plan": planner.approve, "cancel_plan": planner.cancel, "pause_plan": planner.pause,
+                      "resume_plan": planner.resume}[name]
+                plan = fn(rec, int(a["plan_id"]))
+                return f"Reja #{plan['id']}: {planner.STATUS_LABEL.get(plan['status'], plan['status'])}.", ""
+            if name == "list_plans":
+                return planner.summary_json(rec), ""
+            if name == "plan_details":
+                plan = rec.db.get_plan(int(a["plan_id"]))
+                return (planner.format_plan(plan, with_results=True) if plan else "Reja topilmadi"), ""
+        except ValueError as e:
+            return str(e), ""
+        except LLMError as e:
+            return f"Reja tuzib bo'lmadi: {e}", ""
+        return f"Noma'lum vosita: {name}", ""
 
     def _owner_tg_id(self) -> int | None:
         """Telegramdagi rahbar (owner_key = Telegram ID). Paneldan yozilsa — birinchi rahbar ID si."""

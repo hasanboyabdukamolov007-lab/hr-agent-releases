@@ -1,6 +1,7 @@
 """HR-Agent buyruqlari.
 
-  (buyruqsiz)            — ish stoli ilovasi (panel oynasi). .exe shu rejimda ishga tushadi
+  (buyruqsiz)            — ish stoli ilovasi (panel oynasi + soat yonidagi belgi). .exe shu rejimda ishga tushadi
+  --background           — oynasiz, faqat agent va belgi (Windows bilan birga avtoyuklash shu bayroq bilan)
   serve [--port 8765]    — faqat server (brauzerda http://127.0.0.1:8765), masalan serverga o'rnatish uchun
   simulate -w <agent>    — sun'iy nomzodlar bilan sifat sinovi (Gemini API sarflaydi)
 """
@@ -55,7 +56,7 @@ def hold_instance_mutex() -> None:
         pass
 
 
-async def serve(host: str = "127.0.0.1", port: int = 8765, started=None) -> None:
+async def serve(host: str = "127.0.0.1", port: int = 8765, started=None, on_app=None) -> None:
     import uvicorn
 
     from .web.app import create_app
@@ -66,6 +67,8 @@ async def serve(host: str = "127.0.0.1", port: int = 8765, started=None) -> None
         app.state.on_started = started
     # Yangilanish o'rnatilayotganda: uvicorn to'xtaydi → lifespan agentlarni (Telegram, qo'ng'iroqlar) yopadi
     app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+    if on_app is not None:      # desktop.Supervisor: ataylab to'xtashni (yangilanish, «Chiqish») ajratadi
+        on_app(app)
     logging.getLogger("recruiter").info("HR-Agent paneli: http://%s:%s", host, port)
     await server.serve()
 
@@ -83,6 +86,8 @@ def cmd_simulate(args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="hr-agent", description="HR-Agent — AI rekruter yordamchisi")
+    p.add_argument("--background", action="store_true", help="oynasiz ishga tushish (avtoyuklash uchun)")
+    p.add_argument("--attach", type=int, default=None, help=argparse.SUPPRESS)   # faqat panel oynasi (shu port)
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("serve", help="faqat server (brauzer orqali)")
     s.add_argument("--host", default="127.0.0.1")
@@ -93,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
     sim.add_argument("-n", "--count", type=int, default=3)
     args = p.parse_args(argv)
     setup_logging()
+    if args.attach:              # faqat panel oynasi: server boshqa jarayonda
+        from .desktop import main as desktop_main
+        return desktop_main(attach=args.attach)
     hold_instance_mutex()
     if args.cmd == "serve":
         if args.host not in ("127.0.0.1", "localhost"):
@@ -102,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "simulate":
         return cmd_simulate(args)
     from .desktop import main as desktop_main
-    return desktop_main()
+    return desktop_main(background=args.background)
 
 
 if __name__ == "__main__":

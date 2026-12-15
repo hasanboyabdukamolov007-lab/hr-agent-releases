@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__, address, configio, gemini, hiring, media, reports, updater
+from .. import __version__, always_on, address, configio, gemini, hiring, media, planner, reports, updater
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
@@ -95,6 +95,11 @@ class StageIn(BaseModel):
 
 class FlagIn(BaseModel):
     value: bool
+
+
+class AlwaysOnIn(BaseModel):
+    autostart: bool | None = None
+    keep_awake: bool | None = None
 
 
 class TextIn(BaseModel):
@@ -402,6 +407,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         upd_task = None
         if rt.autostart and os.environ.get("HR_AGENT_UPDATES", "1") != "0":
             upd_task = asyncio.create_task(app.state.updater.run(), name="updater")
+        if rt.autostart:   # Telegram uzilsa yoki ulanmasa — o'zi qayta ulanadi
+            rt.start_watchdog()
         yield
         if upd_task is not None:
             upd_task.cancel()
@@ -604,6 +611,43 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 raise HTTPException(400, "bad_date") from e
         t = rec.db.update_task(tid, **fields)
         return {**t, "progress": hiring.progress(rec, t)}  # type: ignore[dict-item,arg-type]
+
+    # ------------------------------------------------------------------ rahbar topshiriqlari (rejalar)
+    @app.get("/api/plans")
+    def plans(all: bool = False, agent: Agent = Depends(agent_of)) -> list[dict]:  # noqa: A002
+        rows = agent.rec.db.list_plans(None if all else planner.ACTIVE, limit=50)
+        return [planner.plan_json(p) for p in rows]
+
+    @app.post("/api/plans")
+    async def plan_create(body: TextIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            plan = await planner.create_plan(agent.rec, body.text, source="panel", created_by=f"panel:{user['id']}")
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        return planner.plan_json(plan)
+
+    @app.post("/api/plans/{pid}/revise")
+    async def plan_revise(pid: int, body: TextIn, agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            plan = await planner.revise_plan(agent.rec, pid, body.text)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        return planner.plan_json(plan)
+
+    @app.post("/api/plans/{pid}/{action}")
+    def plan_action(pid: int, action: str, agent: Agent = Depends(agent_of)) -> dict:
+        fn = {"approve": planner.approve, "cancel": planner.cancel, "pause": planner.pause,
+              "resume": planner.resume}.get(action)
+        if fn is None:
+            raise HTTPException(404, "not_found")
+        if not agent.rec.db.get_plan(pid):
+            raise HTTPException(404, "not_found")
+        try:
+            return planner.plan_json(fn(agent.rec, pid))
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
 
     @app.post("/api/tasks/{tid}/handoff")
     def handoff(tid: int, agent: Agent = Depends(agent_of)) -> dict:
@@ -1285,6 +1329,24 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     def update_settings(body: UpdateSettingsIn, _: dict = Depends(admin_only)) -> dict:
         app.state.updater.set_auto_update(body.auto_update)
         return app.state.updater.state()
+
+    # ------------------------------------------------------------------ 24/7 rejim (Windows)
+    @app.get("/api/always-on")
+    def always_on_get(_: dict = Depends(current_user)) -> dict:
+        return always_on.state()
+
+    @app.post("/api/always-on")
+    def always_on_set(body: AlwaysOnIn, _: dict = Depends(admin_only)) -> dict:
+        if body.autostart is not None:
+            if not always_on.is_windows():
+                raise HTTPException(400, "not_windows")
+            try:
+                always_on.set_autostart(body.autostart)
+            except OSError as e:
+                raise HTTPException(500, f"autostart_failed: {e}") from e
+        if body.keep_awake is not None:
+            always_on.set_keep_awake(body.keep_awake)
+        return always_on.state()
 
     # ------------------------------------------------------------------ foydalanuvchilar (admin)
     @app.get("/api/users")

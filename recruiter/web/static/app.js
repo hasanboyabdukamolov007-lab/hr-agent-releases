@@ -475,12 +475,77 @@ async function pageTasks() {
   c.innerHTML = `<div class="row between" style="margin-bottom:14px"><div class="seg"><button data-v="" class="${all ? "" : "on"}">${t("task.active")}</button><button data-v="all" class="${all ? "on" : ""}">${t("task.all")}</button></div>
     <button class="btn primary" id="t-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("task.new")}</button></div>
     <div class="card" id="t-list"><div class="empty">${t("common.loading")}</div></div>
-    <p class="faint small" style="margin-top:12px">${t("task.explain")}</p>`;
+    <p class="faint small" style="margin-top:12px">${t("task.explain")}</p>
+    <div id="plan-box" style="margin-top:18px"></div>`;
   $$(".seg button", c).forEach((b) => b.onclick = () => go("#/tasks" + (b.dataset.v ? "/all" : "")));
   $("#t-new").onclick = taskModal;
   const list = await api("/api/tasks" + (all ? "?all=true" : "")).catch((e) => { toast(errText(e), "bad"); return []; });
   $("#t-list").innerHTML = list.length ? list.map(taskRow).join("") : `<div class="empty"><b>${t("task.empty")}</b>${t("task.empty_sub")}</div>`;
   bindTaskRows($("#t-list"), pageTasks);
+  plansBox($("#plan-box"));
+}
+
+// ------------------------------------------------------------------ rahbar topshiriqlari (reja bilan)
+const PLAN_ICON = {pending: "○", running: "◐", waiting: "⏳", done: "✓", failed: "✗", manual: "👤", skipped: "–"};
+const PLAN_BADGE = {needs_info: "warn", awaiting_approval: "warn", running: "", paused: "", blocked: "bad", done: "ok", cancelled: ""};
+function planCard(p) {
+  const st = p.status, active = ["needs_info", "awaiting_approval", "running", "paused", "blocked"].includes(st);
+  const steps = (p.steps || []).map((s) => {
+    const tag = s.needs_approval ? " 🔒" : s.kind === "manual" ? ` <span class="faint">(${t("plan.manual")})</span>` : s.kind === "wait" ? ` <span class="faint">(${t("plan.wait")})</span>` : "";
+    return `<li><span title="${esc(s.status)}">${PLAN_ICON[s.status] || "○"}</span> <b>${esc(s.title)}</b>${tag}
+      ${s.detail ? `<div class="small muted">${esc(s.detail)}</div>` : ""}${s.result ? `<div class="small" style="margin-top:2px">→ ${esc(s.result)}</div>` : ""}</li>`;
+  }).join("");
+  const qs = st === "needs_info" && (p.questions || []).length ? `<div class="notice small"><b>${t("plan.questions")}:</b><ol style="margin:6px 0 0 18px;padding:0">${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : "";
+  const btns = [];
+  if (st === "awaiting_approval") btns.push(`<button class="btn sm primary" data-pa="approve">${t("plan.approve")}</button>`);
+  if (st === "running") btns.push(`<button class="btn sm" data-pa="pause">${t("plan.pause")}</button>`);
+  if (st === "paused" || st === "blocked") btns.push(`<button class="btn sm primary" data-pa="resume">${t("plan.resume")}</button>`);
+  if (active) btns.push(`<button class="btn sm bad" data-pa="cancel">${t("plan.cancel")}</button>`);
+  const pr = p.progress || {done: 0, total: 0};
+  return `<div class="task" data-pid="${p.id}" style="display:block">
+    <div class="row wrap"><b>#${p.id}</b><span class="badge ${PLAN_BADGE[st] || ""}">${esc(t("plan.st_" + st))}</span>
+      <span class="faint small">${pr.done}/${pr.total} · ${esc(fmtTime(p.updated_at || p.created_at))}${p.source ? " · " + esc(p.source) : ""}</span></div>
+    <div style="margin:6px 0"><span class="faint small">${t("plan.understood")}:</span> ${esc(p.understood || p.instruction)}</div>
+    ${qs}${steps ? `<ol style="list-style:none;margin:6px 0;padding:0;display:grid;gap:6px">${steps}</ol>` : ""}
+    ${p.success ? `<div class="small muted">${t("plan.success")}: ${esc(p.success)}</div>` : ""}
+    ${st === "awaiting_approval" && (p.steps || []).some((s) => s.needs_approval) ? `<div class="hint small">${t("plan.approve_hint")}</div>` : ""}
+    ${p.result && st === "done" ? `<div class="notice small" style="white-space:pre-wrap">${esc(p.result)}</div>` : ""}
+    ${active ? `<div class="row" style="margin-top:8px"><input class="input" data-pr placeholder="${esc(t("plan.answer_ph"))}"><button class="btn sm" data-pa="revise">${t("plan.revise")}</button></div>` : ""}
+    ${btns.length ? `<div class="row wrap" style="margin-top:8px">${btns.join("")}</div>` : ""}
+    ${pr.total ? `<div class="bar ${st === "blocked" ? "bad" : st === "done" ? "ok" : ""}"><i style="width:${Math.max(2, Math.round(100 * pr.done / pr.total))}%"></i></div>` : ""}</div>`;
+}
+async function plansBox(box, all = false) {
+  if (!box) return;
+  box.innerHTML = cardSec(t("plan.title"), t("plan.sub"), `
+    <textarea class="input" id="pl-text" rows="3" maxlength="4000" placeholder="${esc(t("plan.ph"))}"></textarea>
+    <div class="row between"><div class="seg" id="pl-seg"><button data-v="" class="${all ? "" : "on"}">${t("plan.show_active")}</button><button data-v="all" class="${all ? "on" : ""}">${t("plan.show_all")}</button></div>
+      <button class="btn primary" id="pl-new">${t("plan.create")}</button></div>
+    <div id="pl-list"><div class="empty">${t("common.loading")}</div></div>`);
+  $$("#pl-seg button", box).forEach((b) => b.onclick = () => plansBox(box, !!b.dataset.v));
+  $("#pl-new", box).onclick = async (e) => {
+    const text = $("#pl-text", box).value.trim();
+    if (!text) return $("#pl-text", box).focus();
+    toast(t("plan.creating"));
+    if (await act(e.currentTarget, () => api("/api/plans", {body: {text}}))) plansBox(box, all);
+  };
+  const list = await api("/api/plans" + (all ? "?all=true" : "")).catch((e) => { toast(errText(e), "bad"); return []; });
+  if (!box.isConnected) return;
+  $("#pl-list", box).innerHTML = list.length ? list.map(planCard).join("") : `<div class="empty">${t("plan.empty")}</div>`;
+  $$("[data-pid]", box).forEach((el) => {
+    const pid = +el.dataset.pid;
+    $$("[data-pa]", el).forEach((b) => b.onclick = async () => {
+      const a = b.dataset.pa;
+      if (a === "cancel" && !await confirmBox(esc(t("plan.cancel_confirm")), t("plan.cancel"))) return;
+      if (a === "revise") {
+        const text = $("[data-pr]", el).value.trim();
+        if (!text) return $("[data-pr]", el).focus();
+        toast(t("plan.creating"));
+        if (await act(b, () => api(`/api/plans/${pid}/revise`, {body: {text}}))) plansBox(box, all);
+        return;
+      }
+      if (await act(b, () => api(`/api/plans/${pid}/${a}`, {body: {}}), t("common.saved"))) plansBox(box, all);
+    });
+  });
 }
 function vacancyOptions(sel, onlyAll = false) {
   return (S.me?.vacancies || []).map((v) => opt(v.slug, v.title + (v.status !== "open" ? ` (${t("vac.s_" + v.status)})` : ""), v.slug === sel)).join("");
@@ -1392,7 +1457,8 @@ function setAccount(el) {
     <label class="f">${t("auth.name")}<input class="input" id="a-name" value="${esc(S.user.name)}"></label>
     <label class="f">${t("acc.new_pw")}<span class="hint">${t("auth.password_hint")}</span><input class="input" id="a-pw" type="password" autocomplete="new-password"></label>
     <div class="row"><button class="btn primary" id="a-save">${t("common.save")}</button><span class="grow"></span><button class="btn" id="a-out">${t("cmd.logout")}</button></div>`)
-    + '<div id="upd-box"></div>';
+    + '<div id="ao-box"></div><div id="upd-box"></div>';
+  setAlwaysOn($("#ao-box"));
   setUpdate($("#upd-box"));
   $("#a-save").onclick = async (e) => {
     const body = {name: $("#a-name").value.trim()};
@@ -1400,6 +1466,27 @@ function setAccount(el) {
     if (await act(e.currentTarget, () => api("/api/me", {body}), t("common.saved"))) { S.user.name = body.name; $("#a-pw").value = ""; }
   };
   $("#a-out").onclick = logout;
+}
+
+// 24/7 ishlash: Windows bilan avtoyuklash va uyquga ketmaslik. Faqat administratorga.
+async function setAlwaysOn(box) {
+  if (S.user?.role !== "admin") return;
+  let A;
+  try { A = await api("/api/always-on"); } catch (e) { return; }
+  if (!box.isConnected) return;
+  if (!A.supported) { box.innerHTML = cardSec(t("ao.title"), t("ao.sub"), `<div class="hint small">${t("ao.not_windows")}</div>`); return; }
+  box.innerHTML = cardSec(t("ao.title"), t("ao.sub"), `
+    <label class="row"><span class="switch"><input type="checkbox" id="ao-auto" ${A.autostart ? "checked" : ""}><span></span></span>${t("ao.autostart")}</label>
+    <div class="hint small">${t("ao.autostart_hint")}</div>
+    <label class="row"><span class="switch"><input type="checkbox" id="ao-awake" ${A.keep_awake ? "checked" : ""}><span></span></span>${t("ao.awake")}</label>
+    <div class="hint small">${t("ao.awake_hint")}</div>
+    ${A.tray ? "" : `<div class="notice small">${t("ao.tray_off")}</div>`}`);
+  const bind = (id, key) => { $(id, box).onchange = async (e) => {
+    const on = e.target.checked;
+    if (!await act(null, () => api("/api/always-on", {body: {[key]: on}}), t("common.saved"))) e.target.checked = !on;
+  }; };
+  bind("#ao-auto", "autostart");
+  bind("#ao-awake", "keep_awake");
 }
 
 // Ilova haqida: versiya va avtomatik yangilanish (GitHub Releases). Tugmalar faqat administratorga.

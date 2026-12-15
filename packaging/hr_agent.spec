@@ -15,7 +15,7 @@ datas = [
 datas += collect_data_files("imageio_ffmpeg")          # ovozli xabarlar uchun ffmpeg
 datas += collect_data_files("telethon")
 
-hidden = collect_submodules("recruiter") + collect_submodules("uvicorn") + ["webview"]
+hidden = collect_submodules("recruiter") + collect_submodules("uvicorn") + ["webview", "pystray", "pystray._win32", "PIL.Image", "PIL.ImageDraw"]
 binaries = []
 
 # Jonli qo'ng'iroqlar (ixtiyoriy): ntgcalls DLL, py-tgcalls, google-genai. O'rnatilmagan bo'lsa — o'tkazib yuboriladi.
@@ -35,7 +35,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hidden,
-    excludes=["tkinter", "matplotlib", "pytest", "IPython", "PIL", "playwright"],
+    excludes=["tkinter", "matplotlib", "pytest", "IPython", "playwright"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

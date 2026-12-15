@@ -27,6 +27,49 @@ Har bir foydalanuvchining o‘z agenti, o‘z Telegram akkaunti va o‘z bazasi 
 
 ALCANA shablonida 8 ta vakansiya tayyor: harf yasovchi, harf o‘rnatuvchi, pechatnik, grafik dizayner, sotuv menejeri, nazoratchi, buxgalter, rekruter.
 
+## Rahbar topshiriqlari (reja bilan)
+
+Rahbar agentga topshiriqni oddiy so‘z bilan beradi: Telegramda (matn yoki ovozli xabar), panelda (**Topshiriqlar → Rahbar topshiriqlari**) yoki jonli qo‘ng‘iroqda. Masalan: «Ertaga kechgacha 2 ta pechatnik topib, eng yaxshi 5 tasini menga yubor».
+
+1. Agent topshiriqni qanday tushunganini aytadi va bosqichma-bosqich reja tuzadi (12 qadamgacha). Biror narsa noaniq bo‘lsa, avval savol beradi.
+2. Odamlarga yozadigan yoki qo‘ng‘iroq qiladigan qadamlar 🔒 bilan belgilanadi. Bunday reja siz tasdiqlamaguningizcha boshlanmaydi: Telegramda `/reja_ok`, panelda «Tasdiqlash va boshlash». Qolgan rejalar darhol boshlanadi.
+3. Agent qadamlarni ish vaqtida birma-bir bajaradi, natijasini rejaga yozadi. Kutish kerak bo‘lsa (masalan, nomzodlar javob berishi), keyinroq qaytib tekshiradi. Xato bo‘lsa 3 martagacha qayta urinadi, keyin to‘xtab sizdan qaror so‘raydi.
+4. Hammasi tugagach, yakuniy hisobotni Telegramda yuboradi.
+
+Telegram buyruqlari: `/rejalar` — faol rejalar, `/reja 3` — 3-reja tafsiloti, `/reja_ok`, `/reja_bekor`, `/reja_pauza`, `/reja_davom`. Rejani o‘zgartirish uchun shunchaki javob yozing.
+
+## 24/7 ishlash
+
+### 1-variant: o‘z kompyuteringizda (Windows)
+
+- Oyna yopilsa agent to‘xtamaydi: soat yonida HR-Agent belgisi qoladi. Belgini bosish — panel ochiladi, menyudagi «Chiqish» — agent to‘liq to‘xtaydi.
+- **Sozlamalar → Hisobim → 24/7 ishlash** (faqat admin):
+  - «Windows bilan birga fonda ishga tushsin» — kompyuter yoqilib, Windowsga kirganingizda agent oynasiz ishga tushadi.
+  - «Ilova ishlaganda kompyuter uyquga ketmasin» — ekran o‘chadi, lekin tizim uxlamaydi.
+- Noutbukda: Windows sozlamalari → Quvvat → «Qopqoq yopilganda: hech narsa qilma» (zaryadga ulangan holatda).
+- Server qismi kutilmaganda to‘xtasa, o‘zi qayta ishga tushadi. Telegram aloqasi uzilsa, agent 1–30 daqiqa oralig‘ida o‘zi qayta ulanadi.
+- Yangilanish o‘rnatilgach, ilova oynasiz qaytadi va ishlashda davom etadi.
+
+Kompyuter o‘chsa, internet uzilsa yoki Windows qayta ishga tushib, hech kim tizimga kirmasa, agent ishlamaydi.
+
+### 2-variant: serverda (VPS, Linux)
+
+Agent doim yoqiq turadigan serverda `serve` rejimida ishlaydi, panel brauzerda ochiladi.
+
+```
+sudo useradd -m hragent
+sudo -u hragent git clone https://github.com/hasanboyabdukamolov007-lab/hr-agent-releases.git /home/hragent/app
+cd /home/hragent/app && sudo -u hragent python3 -m venv .venv && sudo -u hragent .venv/bin/pip install -r requirements.txt
+sudo cp packaging/linux/hr-agent.service /etc/systemd/system/
+sudo systemctl enable --now hr-agent
+```
+
+Panel faqat serverning o‘zida (127.0.0.1:8765) ochiladi. Kompyuteringizdan kirish uchun SSH tunnel: `ssh -L 8765:127.0.0.1:8765 hragent@SERVER`, keyin brauzerda `http://127.0.0.1:8765`. Panelni internetga ochmoqchi bo‘lsangiz, HTTPS beruvchi reverse proxy (masalan, Caddy) orqali oching; `--host 0.0.0.0` ni shifrlashsiz ishlatmang.
+
+Ma’lumotlar `/home/hragent/.local/share/hr-agent` (yoki `HR_AGENT_DATA` muhit o‘zgaruvchisi) papkasida. Kompyuterdagi bazani ko‘chirish uchun shu papkani nusxalang.
+
+Yangilash: `cd /home/hragent/app && sudo -u hragent git pull && sudo -u hragent .venv/bin/pip install -r requirements.txt && sudo systemctl restart hr-agent`.
+
 ## Klaviatura tugmalari
 
 | Tugma | Vazifa |
@@ -70,7 +113,7 @@ Agar winget bo‘lmasa: python.org’dan **Python 3.12** (3.13/3.14 emas) va jrs
 
 GitHub’ga yuklasangiz, `.github/workflows/build-windows.yml` o‘rnatuvchini avtomatik yig‘adi (Actions → «Windows o‘rnatuvchi» → Run workflow).
 
-Dasturchilar uchun: `python -m recruiter` — ish stoli oynasi, `python -m recruiter serve --port 8765` — faqat server (brauzerda ochiladi), `python -m pytest tests` — testlar.
+Dasturchilar uchun: `python -m recruiter` — ish stoli oynasi (`--background` — oynasiz, faqat belgi), `python -m recruiter serve --port 8765` — faqat server (brauzerda ochiladi), `python -m pytest tests` — testlar.
 
 ## Tekshirilishi kerak
 

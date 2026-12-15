@@ -563,14 +563,14 @@ def test_live_config_has_vad_with_silence_from_settings():
     assert vad.silence_duration_ms == 1500 and vad.end_of_speech_sensitivity == types.EndSensitivity.END_SENSITIVITY_LOW
 
 
-def test_live_config_default_silence_is_2000():
+def test_live_config_default_silence_is_1000():
     async def main():
         h = Harness()       # ON da live_silence_ms yo'q → standart
         task, s, _live = await accept(h)
         s.end("test")
         assert await asyncio.wait_for(task, 2) == "done"
         return h.configs[0]["realtime_input_config"]["automatic_activity_detection"]["silence_duration_ms"]
-    assert asyncio.run(main()) == 2000
+    assert asyncio.run(main()) == 1000
 
 
 def cues(live):
@@ -791,3 +791,63 @@ def test_manager_send_text_uses_telegram_client():
     mgr = CallManager(make_rec(), c, deps=DEPS, settings_reader=lambda: dict(ON), get_user=lambda _i: None)
     asyncio.run(mgr.send_text(42, "salom"))
     assert c.sent == [(42, "salom", {"link_preview": False})]
+
+
+# ================================================================== rahbar qo'ng'irog'i: xotira, imkoniyatlar, sur'at
+def test_owner_call_is_remembered_and_next_call_knows_it():
+    async def main():
+        h = Harness(owner_ids=[CHAT])
+        h.rec.should_reply = lambda _c: False
+        task, s, live = await accept(h)
+        first = h.configs[0]["system_instruction"]
+        assert "SENING IMKONIYATLARING" in first and "CHIQUVCHI QO'NG'IROQ QILA OLASAN" in first
+        assert "[Rahbar bilan oldingi suhbatlar]" in first and "birinchi suhbat" in first
+        live.q.put_nowait(model_msg(heard="Ertaga Karimga qo'ng'iroq qilish kerak",
+                                    said="Tushundim, Karimga qo'ng'iroqni rejaga qo'shaman.", usage=(10, 5, 0),
+                                    turn_complete=True))
+        await until(lambda: s.usage["in"] == 10)
+        s.end("test")
+        assert await asyncio.wait_for(task, 2) == "done"
+        calls = h.rec.db.kv_get(voicecall.OWNER_CALLS_KEY, [])
+        assert len(calls) == 1 and calls[0]["owner"] == str(CHAT)
+        assert any("Karimga" in line for line in calls[0]["lines"])
+        hist = h.rec.db.kv_get(f"admin_history:{CHAT}", [])
+        assert hist and "Ovozli qo'ng'iroq" in hist[-2]["content"]
+
+        h.call.played.clear()
+        h.call.frames.clear()
+        task = asyncio.create_task(h.mgr.handle_incoming(CHAT))
+        await until(lambda: len(h.configs) == 2 and h.call.played and h.call.frames)
+        s = h.mgr.active
+        second = h.configs[1]["system_instruction"]
+        assert "birinchi suhbat" not in second
+        assert "Rahbar: Ertaga Karimga qo'ng'iroq qilish kerak" in second
+        s.end("test")
+        assert await asyncio.wait_for(task, 2) == "done"
+    asyncio.run(main())
+
+
+def test_owner_memory_includes_telegram_chat_and_is_per_owner():
+    h = Harness(owner_ids=[CHAT, 555])
+    h.rec.db.kv_set(f"admin_history:{CHAT}", [{"role": "user", "content": "Kassir vakansiyasini och"},
+                                              {"role": "assistant", "content": "Ochdim"}])
+    voicecall.remember_owner_call(h.rec, 555, [("candidate", "boshqa rahbar"), ("agent", "ha")], dur="1:00")
+    voicecall.remember_owner_call(h.rec, CHAT, [], dur="0:05")          # bo'sh qo'ng'iroq saqlanmaydi
+    mem = voicecall.owner_memory_text(h.rec, CHAT)
+    assert "Rahbar: Kassir vakansiyasini och" in mem and "Agent: Ochdim" in mem
+    assert "boshqa rahbar" not in mem
+    assert len(h.rec.db.kv_get(voicecall.OWNER_CALLS_KEY, [])) == 1
+    cand = h.rec.db.create_candidate("telegram", 778, full_name="Vali", stage="new", source="inbound")
+    instr = voicecall.live_config(h.rec, cand, 5, owner=True, owner_id=CHAT)["system_instruction"]
+    assert "Kassir vakansiyasini och" in instr
+
+
+def test_call_pace_is_brisk():
+    assert voicecall.DEFAULT_LIVE_SILENCE_MS <= 1200
+    assert voicecall.OPENING_WAIT_S <= 2.0
+    assert "TEZ VA QISQA GAPIR" in voicecall.TURN_RULES
+    h = Harness()
+    cand = h.rec.db.create_candidate("telegram", 779, full_name="Ali", stage="new", source="inbound")
+    cfg = voicecall.live_config(h.rec, cand, 5)
+    assert cfg["realtime_input_config"]["automatic_activity_detection"]["silence_duration_ms"] == 1000
+    assert "TEZ VA QISQA GAPIR" in cfg["system_instruction"]

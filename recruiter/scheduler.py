@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from . import hiring, reports
+from . import hiring, planner, reports
 from .db import parse_iso
 from .stages import IN_PROGRESS
 from .textutil import local_now, within_hours
@@ -26,6 +26,11 @@ class Scheduler:
         self.interval = interval
 
     async def run(self) -> None:
+        try:
+            if n := planner.recover(self.rec):
+                log.info("Yarim qolgan %s ta reja qadami qayta navbatga qo'yildi", n)
+        except Exception:  # noqa: BLE001
+            log.exception("Rejalarni tiklashda xato")
         while True:
             try:
                 await self.tick()
@@ -43,6 +48,10 @@ class Scheduler:
             await hiring.tick(self.rec, link)
         except Exception:  # noqa: BLE001
             log.exception("Topshiriqlar tekshiruvi xatosi")
+        try:
+            await planner.tick(self.rec, link)          # rahbar topshiriqlari: rejaning navbatdagi qadami
+        except Exception:  # noqa: BLE001
+            log.exception("Rejalar bajarilishida xato")
         if self.rec.paused:
             await self._daily_report()
             return

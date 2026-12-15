@@ -43,6 +43,6 @@ jobs:
           $exe = "dist\HR-Agent-Setup-$ver.exe"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText("$PWD\$exe.sha256", "$hash  HR-Agent-Setup-$ver.exe`n", (New-Object System.Text.UTF8Encoding($false)))
-          $notes = "HR-Agent ${ver}: agent Telegramdan o'zi qo'ng'iroq qila oladi (rejalashtirilgan qo'ng'iroqlar, tizimda yo'q odamga ham @username yoki raqam orqali), qo'ng'iroqda so'ralgan ma'lumotni Telegramda yuboradi, yozishmalarni to'liq o'qiydi, qo'ng'iroq xatolari tuzatildi. Ilova yangilanishni avtomatik o'rnatadi."
+          $notes = "HR-Agent ${ver}: 24/7 ishlash (oyna yopilsa agent soat yonidagi belgida ishlayveradi, Windows bilan birga oynasiz ishga tushadi, kompyuter uyquga ketmaydi, server va Telegram uzilsa o'zi qayta ulanadi) va rahbar topshiriqlarini reja bilan bajarish (agent tushunganini aytadi, bosqichma-bosqich reja tuzadi, odamlarga yozishdan oldin tasdiq so'raydi, bajarib hisobot beradi)."
           gh release create "v$ver" "$exe" "$exe.sha256" --repo "${{ github.repository }}" --title "HR-Agent $ver" --notes $notes
           if ($LASTEXITCODE -ne 0) { throw "gh release create xato: $LASTEXITCODE" }

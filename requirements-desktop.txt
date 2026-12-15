@@ -1,2 +1,5 @@
 # Ish stoli oynasi (Windows: Edge WebView2). O'rnatilmasa panel oddiy brauzerda ochiladi.
 pywebview>=5.0
+# Soat yonidagi belgi (tray): oyna yopilsa ham agent 24/7 ishlaydi
+pystray>=0.19
+Pillow>=10.0
