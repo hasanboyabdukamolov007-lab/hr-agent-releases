@@ -57,12 +57,15 @@ class Interviewer:
         self.greeting = prompts.default_greeting(cfg)
         self.aliases = {v.slug: [v.title, *v.aliases] for v in cfg.open_vacancies()}
         self.form_file: Path | None = None   # yuklangan anketa (Recruiter._build o'rnatadi)
+        self.cfg_rev: str = ""                # sozlamalar oxirgi o'zgargan vaqt (Recruiter._build o'rnatadi)
 
     # ------------------------------------------------------------------ reja
     @staticmethod
     def new_flow(prog: dict) -> bool:
-        """Anketa va onlayn testlar — faqat 2.4.0 dan keyin boshlangan suhbatlarda (eskilari buzilmasin)."""
-        return bool(prog.get("flow2") or not prog.get("agent_turns"))
+        """Anketa va onlayn testlar: yangi suhbatlar va hali amaliy testgacha yetmagan eski suhbatlar ham
+        (2.4.0 gacha boshlangan suhbatlarga sozlamada yoqilgan anketa/testlar umuman yuborilmay qolardi).
+        Amaliy test savollari boshlangan eski suhbat buzilmaydi."""
+        return bool(prog.get("flow2") or not prog.get("agent_turns") or not prog.get("test_asked"))
 
     def form_due(self, prog: dict) -> bool:
         s = self.cfg.company.screening
@@ -274,8 +277,21 @@ class Interviewer:
             lines.append(f"DIQQAT: nomzod {n} marta vakansiyaga aloqasiz mavzuga o'tdi. Oxirgi xabari ham aloqasiz bo'lsa — "
                          "hurmat bilan, lekin jiddiy ogohlantir: bu suhbat faqat vakansiya bo'yicha; mavzuga qaytmasa "
                          "arizasi rad etilishi mumkin (off_topic=true).")
+        changed = self._settings_changed_since(cand)
+        if changed:
+            lines.append("DIQQAT: shu nomzod bilan oxirgi yozishmadan keyin rahbar panelda sozlamalarni o'zgartirgan. "
+                         "Tizim matnidagi JORIY qiymatlarga tayan (maosh, grafik, manzil, ish vaqti, talablar, anketa, "
+                         "testlar, ish tartibi). Agar oldin nomzodga boshqacha qiymat aytgan bo'lsang va u hozirgi "
+                         "mavzuga tegishli bo'lsa — yangilanganini bir gapda ayt; eski qiymatni takrorlama.")
         lines.append(f"KEYINGI QADAM: {next_step or self._instruction(cand, plan)}")
         return "\n".join(lines)
+
+    def _settings_changed_since(self, cand: dict) -> bool:
+        if not self.cfg_rev or cand.get("id") is None:
+            return False
+        last = next((m for m in reversed(self.db.get_messages(cand["id"], limit=40)) if m["role"] in ("agent", "hr")),
+                    None)
+        return bool(last and str(last.get("created_at") or "") < self.cfg_rev)
 
     # ------------------------------------------------------------- xabarlar
     def history(self, cid: int) -> list[dict]:
@@ -485,6 +501,8 @@ class Interviewer:
         return await self.respond(cand, extra_instruction=note)
 
     async def followup(self, cand: dict) -> TurnResult:
-        note = ("Nomzod bir kundan beri javob bermadi. Bitta qisqa, muloyim eslatma yoz: suhbatni davom ettirishga "
+        h = self.cfg.company.followup.after_hours
+        since = f"{h / 24:g} kundan" if h >= 24 and not h % 24 else f"{h:g} soatdan"
+        note = (f"Nomzod {since} beri javob bermadi. Bitta qisqa, muloyim eslatma yoz: suhbatni davom ettirishga "
                 "qiziqishini so'ra va oxirgi berilgan savolni qisqa eslat. Bosim o'tkazma. status=continue.")
         return await self.respond(cand, extra_instruction=note)

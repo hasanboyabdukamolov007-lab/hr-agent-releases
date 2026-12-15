@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import prompts, reports
+from . import reports
 from .llm import LLMError
 from .stages import STAGES, label
 
@@ -237,10 +237,26 @@ class AdminReply:
 class AdminAgent:
     def __init__(self, rec: "Recruiter"):
         self.rec = rec
-        self.system = prompts.admin_system(rec.cfg, rec.settings.report_lang, chat=True,
-                                           form_ready=rec.interviewer.form_file is not None)
         self.files: dict[str, list[tuple[str, Path]]] = {}   # rahbar yuborgan fayllar (sozlash uchun)
         self._owner = ""
+
+    @property
+    def system(self) -> str:
+        """Har so'rovda joriy sozlamalardan quriladi (jonli qo'ng'iroq yoqildi/o'chirildi va h.k. darhol ko'rinadi)."""
+        return self.rec.admin_prompt(chat=True)
+
+    def settings_note(self, owner_key: str, history: list[dict]) -> str:
+        """Rahbar bilan oxirgi suhbatdan keyin panel sozlamalari o'zgargan bo'lsa — modelga eslatma
+        (tarixdagi eski qiymatlarni takrorlamasin). Holat kv'da saqlanadi."""
+        rev = getattr(self.rec, "cfg_rev", "") or ""
+        key = f"admin_cfg_rev:{owner_key}"
+        seen = self.rec.db.kv_get(key, "") or ""
+        if rev and rev != seen:
+            self.rec.db.kv_set(key, rev)
+            if history and seen:
+                return ("[Tizim eslatmasi: oldingi suhbatimizdan keyin panel sozlamalari o'zgargan. Javobda faqat "
+                        "tizim matnidagi JORIY sozlamalarga tayan; tarixdagi eski qiymatlar endi amal qilmaydi.]\n")
+        return ""
 
     def add_file(self, owner_key: str, name: str, path: Path) -> None:
         lst = self.files.setdefault(owner_key, [])
@@ -360,7 +376,7 @@ class AdminAgent:
         voice = [asks_for_voice(text)]
         hist_key = f"admin_history:{owner_key}"
         history: list[dict] = without_voice_refusals(self.rec.db.kv_get(hist_key, []))
-        messages = [*history, {"role": "user", "content": text}]
+        messages = [*history, {"role": "user", "content": self.settings_note(owner_key, history) + text}]
 
         async def handler(name: str, args: dict) -> str:
             if name == "voice_reply":

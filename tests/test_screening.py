@@ -141,12 +141,17 @@ def test_unanswered_phases_move_on(rec):
     assert iv.plan(c).phase == "screening"
 
 
-def test_old_conversations_skip_new_phases(rec):
+def test_old_conversations_get_form_until_practical_test(rec):
+    """2.4.4: eski suhbat ham (agent_turns>0, flow2 yo'q) sozlamada yoqilgan anketani oladi —
+    faqat amaliy test savollari boshlangan bo'lsa, suhbat buzilmaydi."""
     iv = rec.interviewer
     with_form(rec)
     c = rec.db.create_candidate("telegram", "505", stage="screening", vacancy=slug_of(rec))
     rec.db.update_candidate(c["id"], progress={"agent_turns": 4})
-    assert iv.plan(rec.db.get_candidate(c["id"])).phase == "screening"
+    assert iv.plan(rec.db.get_candidate(c["id"])).phase == "form"
+    t = rec.cfg.vacancy(slug_of(rec)).test
+    rec.db.update_candidate(c["id"], progress={"agent_turns": 4, "test_asked": [t[0].id] if t else ["q1"]})
+    assert iv.plan(rec.db.get_candidate(c["id"])).phase != "form"
 
 
 def test_instruction_explains_tests_with_links(rec):
@@ -371,7 +376,7 @@ def test_admin_prompt_knows_form_settings(rec):
 def test_owner_sends_form_to_old_conversation(rec):
     form = with_form(rec)
     c = rec.db.create_candidate("telegram", "601", stage="screening", vacancy=slug_of(rec))
-    rec.db.update_candidate(c["id"], progress={"agent_turns": 5})   # 2.4.0 dan oldin boshlangan suhbat
+    rec.db.update_candidate(c["id"], progress={"agent_turns": 5, "test_asked": ["q1"]})   # eski suhbat, amaliy testda
     c = rec.db.get_candidate(c["id"])
     assert rec.interviewer.plan(c).phase != "form"                   # avtomatik yuborilmaydi
     out, _ = asyncio.run(rec.admin.call_tool(str(OWNER), "send_form", {"candidate_ids": [c["id"], 99999]}))

@@ -586,6 +586,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             fields["lang"] = body.lang
             if user.get("workspace"):
                 store.set(user["workspace"], "report_lang", body.lang)
+                live = rt.agents.get(user["workspace"])   # ishlab turgan agent tilni darhol olsin
+                if live is not None:
+                    live.rec.set_report_lang(body.lang)
         if body.name:
             fields["name"] = body.name.strip()[:80]
         if body.password:

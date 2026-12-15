@@ -472,6 +472,11 @@ def owner_instruction(rec, minutes: int, owner_id=None, known: bool | None = Non
         parts.append(reports.pipeline_text(rec.cfg, db))
     except Exception:  # noqa: BLE001
         log.warning("Qo'ng'iroq: rekruting holati tayyorlanmadi", exc_info=True)
+    try:   # rahbar sozlamalar haqida so'rasa — panelda saqlangan joriy qiymatlarni aytsin
+        from .prompts import settings_block
+        parts.append(settings_block(getattr(rec, "view", rec.cfg), True))
+    except Exception:  # noqa: BLE001
+        log.warning("Qo'ng'iroq: sozlamalar bloki tayyorlanmadi", exc_info=True)
     try:
         tasks = tasks_with_progress(rec, ("active", "ready"))
         if tasks:
