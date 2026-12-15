@@ -36,6 +36,20 @@ TOOLS = [
            "limit": {"type": "integer", "description": "nechta (1–50)"}}),
     _tool("candidate_details", "Bitta nomzod: profil, baholash (mezonlar, dalillar), so'nggi yozishma.",
           {"candidate_id": {"type": "integer"}}),
+    _tool("candidate_conversation", "Nomzod bilan yozishmaning to'liq matni (matn, ovozli xabar matni, qo'ng'iroq "
+          "matni, HR yozganlari). Eng oxirgi `limit` ta xabar, eskisidan yangisiga.",
+          {"candidate_id": {"type": "integer"}, "limit": {"type": "integer", "description": "nechta xabar (1–200)"}}),
+    _tool("list_hiring_tasks", "HR topshiriqlari: vakansiya, kerakli soni, dedlayn, holat va jarayon.", {}),
+    _tool("schedule_call", "Agent Telegram orqali o'zi ovozli qo'ng'iroq qilishini rejalashtirish. target='candidate' — "
+          "nomzodga (candidate_id kerak, faqat ish vaqtida), target='owner' — shu rahbarning o'ziga. when — mahalliy "
+          "vaqt: 'hozir', 'bugun 15:30', 'ertaga 10:00', 'juma 11:00', '16.12.2026 10:00'. purpose — qo'ng'iroq "
+          "maqsadi (agent suhbatni shundan boshlaydi).",
+          {"target": {"type": "string", "enum": ["candidate", "owner"]},
+           "candidate_id": {"type": ["integer", "null"], "description": "nomzod id (target=owner bo'lsa null)"},
+           "when": {"type": "string"}, "purpose": {"type": "string"}}),
+    _tool("list_scheduled_calls", "Rejalashtirilgan qo'ng'iroqlar: kutilayotganlar va oxirgi natijalar.", {}),
+    _tool("cancel_scheduled_call", "Kutilayotgan rejalashtirilgan qo'ng'iroqni bekor qilish.",
+          {"call_id": {"type": "integer"}}),
     _tool("shortlist_report", "Vakansiya bo'yicha eng mos nomzodlar va moslik mezonlari. with_files=true bo'lsa "
           "Excel va Word hisobot fayllari ham yuboriladi.",
           {"vacancy": {"type": "string"}, "top_n": {"type": "integer"}, "with_files": {"type": "boolean"}}),
@@ -72,6 +86,51 @@ TOOLS = [
 ]
 
 
+def candidate_details(rec: "Recruiter", cid: int, n_messages: int = 30, chars: int = 1500) -> dict | None:
+    """Nomzod profili, baholash va so'nggi yozishma (admin vositasi va rahbar qo'ng'irog'i uchun)."""
+    db = rec.db
+    c = db.get_candidate(int(cid))
+    if not c:
+        return None
+    ev = db.latest_evaluation(c["id"])
+    msgs = [f"[{str(m['created_at'])[:16]}] {m['role']}: {m['text'][:chars]}"
+            for m in db.get_messages(c["id"], limit=n_messages) if m["role"] != "note"]
+    return {"id": c["id"], "ism": reports.display_name(c), "telefon": c.get("phone"), "username": c.get("username"),
+            "vakansiya": c.get("vacancy"), "bosqich": label(c["stage"]), "manba": c.get("source"),
+            "profil": {k: v.get("value") for k, v in (c.get("profile") or {}).items()},
+            "baholash": ev and {"ball": ev["total"], "qaror": ev["verdict"], **ev["data"]},
+            "ai_paused": c["ai_paused"], "suhbat_vaqti": c.get("interview_at"),
+            "songgi_yozishma": msgs}
+
+
+def conversation(rec: "Recruiter", cid: int, limit: int = 60) -> dict | None:
+    c = rec.db.get_candidate(int(cid))
+    if not c:
+        return None
+    limit = max(1, min(200, int(limit or 60)))
+    total = rec.db.get_messages(c["id"])
+    rows = total[-limit:]
+    return {"id": c["id"], "ism": reports.display_name(c), "jami_xabarlar": len(total), "korsatildi": len(rows),
+            "xabarlar": [{"vaqt": str(m["created_at"])[:16], "kim": m["role"], "turi": m.get("kind"),
+                          "matn": m["text"]} for m in rows]}
+
+
+def find_candidates(rec: "Recruiter", query: str = "", limit: int = 10) -> list[dict]:
+    """Ism / username / telefon / id bo'yicha qidiruv (bo'sh so'rov — oxirgi yangilanganlar)."""
+    q = (query or "").lower().strip().lstrip("@#")
+    if q.isdigit():
+        c = rec.db.get_candidate(int(q))
+        if c:
+            return [{"id": c["id"], "ism": reports.display_name(c), "vakansiya": c.get("vacancy"),
+                     "bosqich": label(c["stage"]), "ball": c.get("score")}]
+    rows = rec.db.list_candidates(limit=1000, order="updated")
+    if q:
+        rows = [c for c in rows if q in " ".join(str(c.get(k) or "") for k in
+                                                  ("full_name", "username", "phone")).lower()]
+    return [{"id": c["id"], "ism": reports.display_name(c), "vakansiya": c.get("vacancy"),
+             "bosqich": label(c["stage"]), "ball": c.get("score")} for c in rows[:max(1, min(30, limit))]]
+
+
 @dataclass
 class AdminReply:
     text: str
@@ -104,9 +163,11 @@ class AdminAgent:
                               "/excel — barcha nomzodlar Excel'da\n"
                               "/ai_on <id> · /ai_off <id> — nomzod bilan AI suhbatini yoqish/to'xtatish\n"
                               "/tasdiq · /bekor — tayyorlangan sozlama taklifini saqlash yoki bekor qilish\n"
+                              "/qongiroqlar — rejalashtirilgan qo'ng'iroqlar · /qongiroq_bekor <id> — bekor qilish\n"
                               "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
                               "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
-                              "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"yangi vakansiya qo'sh: buxgalter, "
+                              "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"12-nomzodga ertaga 10:00 da "
+                              "qo'ng'iroq qil\", \"menga hozir qo'ng'iroq qil\", \"yangi vakansiya qo'sh: buxgalter, "
                               "6 mln, 1C bilishi shart\". Vakansiya faylini (PDF/Word) ham yuborishingiz mumkin.")
         if cmd == "/tasdiq":
             try:
@@ -127,6 +188,10 @@ class AdminAgent:
             files = [reports.export_xlsx(rec.cfg, rec.db, rec.settings.reports_dir, slug),
                      reports.export_docx(rec.cfg, rec.db, rec.settings.reports_dir, slug)]
             return AdminReply(reports.shortlist_text(rec.cfg, rec.db, slug, 5), files)
+        if cmd in ("/qongiroqlar", "/calls"):
+            return AdminReply(self._calls_tool("list_scheduled_calls", {}))
+        if cmd in ("/qongiroq_bekor", "/cancel_call") and arg.strip().lstrip("#").isdigit():
+            return AdminReply(self._calls_tool("cancel_scheduled_call", {"call_id": int(arg.strip().lstrip("#"))}))
         if cmd == "/excel":
             return AdminReply("Barcha nomzodlar:", [reports.export_xlsx(rec.cfg, rec.db, rec.settings.reports_dir)])
         if cmd in ("/ai_on", "/ai_off") and arg.strip().isdigit():
@@ -167,6 +232,43 @@ class AdminAgent:
                    {"role": "assistant", "content": (answer or "—")[:3000]}]
         self.rec.db.kv_set(hist_key, history[-2 * HISTORY_TURNS:])
         return AdminReply(answer or "Bajarildi.", files)
+
+    def _owner_tg_id(self) -> int | None:
+        """Telegramdagi rahbar (owner_key = Telegram ID). Paneldan yozilsa — birinchi rahbar ID si."""
+        owners = list(self.rec.settings.tg_owner_ids or [])
+        if self._owner.isdigit() and int(self._owner) in owners:
+            return int(self._owner)
+        return owners[0] if owners else None
+
+    def _calls_tool(self, name: str, a: dict) -> str:
+        from . import callsched
+        rec = self.rec
+        if name == "list_scheduled_calls":
+            rows = rec.db.list_scheduled_calls(include_past=10)
+            return json.dumps([callsched.describe(rec, r) for r in rows], ensure_ascii=False) if rows else \
+                "Rejalashtirilgan qo'ng'iroqlar yo'q."
+        if name == "cancel_scheduled_call":
+            cid = int(a["call_id"])
+            return (f"Qo'ng'iroq #{cid} bekor qilindi." if rec.db.cancel_scheduled_call(cid, "rahbar bekor qildi")
+                    else f"#{cid} topilmadi yoki allaqachon bajarilgan.")
+        target = a.get("target")
+        try:
+            if target == "owner":
+                row = callsched.schedule(rec, target="owner", when=a.get("when", ""), purpose=a.get("purpose", ""),
+                                         tg_user_id=self._owner_tg_id(), created_by=self._owner)
+            else:
+                if a.get("candidate_id") is None:
+                    return "candidate_id kerak (avval list_candidates bilan toping)."
+                row = callsched.schedule(rec, target="candidate", when=a.get("when", ""),
+                                         purpose=a.get("purpose", ""), candidate_id=int(a["candidate_id"]),
+                                         created_by=self._owner)
+        except ValueError as e:
+            return str(e)
+        from .settings import live_settings
+        note = "" if live_settings(rec.settings.workspace)["live_calls"] else (
+            " DIQQAT: jonli qo'ng'iroqlar o'chiq — Sozlamalar → AI bo'limida «Jonli qo'ng'iroqlar»ni yoqing, "
+            "aks holda qo'ng'iroq qilinmaydi.")
+        return f"Qo'ng'iroq #{row['id']} rejalashtirildi: {callsched.local_str(rec, row['due_at'])}.{note}"
 
     async def _run_tool(self, name: str, a: dict) -> tuple[str, list[Path]]:
         rec, db, cfg = self.rec, self.rec.db, self.rec.cfg
@@ -218,18 +320,19 @@ class AdminAgent:
                     "username": c.get("username"), "ai_paused": c["ai_paused"]} for c in rows[:limit]]
             return json.dumps({"jami": len(rows), "nomzodlar": out}, ensure_ascii=False), []
         if name == "candidate_details":
-            c = db.get_candidate(int(a["candidate_id"]))
-            if not c:
-                return "Nomzod topilmadi", []
-            ev = db.latest_evaluation(c["id"])
-            msgs = [f"{m['role']}: {m['text'][:400]}" for m in db.get_messages(c["id"], limit=16) if m["role"] != "note"]
-            return json.dumps({
-                "id": c["id"], "ism": reports.display_name(c), "telefon": c.get("phone"), "username": c.get("username"),
-                "vakansiya": c.get("vacancy"), "bosqich": label(c["stage"]), "manba": c.get("source"),
-                "profil": {k: v.get("value") for k, v in (c.get("profile") or {}).items()},
-                "baholash": ev and {"ball": ev["total"], "qaror": ev["verdict"], **ev["data"]},
-                "ai_paused": c["ai_paused"], "suhbat_vaqti": c.get("interview_at"),
-                "songgi_yozishma": msgs}, ensure_ascii=False), []
+            d = candidate_details(rec, int(a["candidate_id"]), n_messages=30, chars=1500)
+            return (json.dumps(d, ensure_ascii=False) if d else "Nomzod topilmadi"), []
+        if name == "candidate_conversation":
+            d = conversation(rec, int(a["candidate_id"]), int(a.get("limit") or 60))
+            return (json.dumps(d, ensure_ascii=False) if d else "Nomzod topilmadi"), []
+        if name == "list_hiring_tasks":
+            from .hiring import tasks_with_progress
+            tasks = tasks_with_progress(rec, ("active", "ready"))
+            return json.dumps([{k: t.get(k) for k in ("id", "vacancy", "vacancy_title", "headcount", "deadline",
+                                                      "status", "note")} | {"jarayon": t.get("progress")}
+                               for t in tasks], ensure_ascii=False, default=str) or "[]", []
+        if name in ("schedule_call", "list_scheduled_calls", "cancel_scheduled_call"):
+            return self._calls_tool(name, a), []
         if name == "shortlist_report":
             slug = a["vacancy"]
             if slug not in cfg.vacancies:

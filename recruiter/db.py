@@ -443,6 +443,17 @@ class DB:
         self.update_scheduled_call(sid, status="cancelled", last_result=reason or "cancelled")
         return True
 
+    def reset_stuck_scheduled_calls(self) -> int:
+        """Dastur qo'ng'iroq paytida yopilgan bo'lsa 'calling' qatorlar qolib ketadi — ularni qayta navbatga qo'yadi."""
+        rows = self._q("SELECT id FROM scheduled_calls WHERE status='calling'")
+        for r in rows:
+            self.update_scheduled_call(r["id"], status="pending", last_result="restart")
+        return len(rows)
+
+    def pending_calls_for_candidate(self, candidate_id: int) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM scheduled_calls WHERE status='pending' AND candidate_id=? "
+                                         "ORDER BY due_at", (candidate_id,))]
+
     def get_task(self, tid: int) -> dict | None:
         rows = self._q("SELECT * FROM tasks WHERE id=?", (tid,))
         return dict(rows[0]) if rows else None

@@ -36,6 +36,10 @@ OPENING_WAIT_S = 3.0       # ulangach avval tinglaymiz; suhbatdosh shuncha vaqt 
 ECHO_HOLD_S = 0.4          # agent ovozi tugagach shuncha vaqt suhbatdosh audiosi Geminiga yuborilmaydi (aks-sado)
 PREFIX_PADDING_MS = 300    # Gemini VAD: nutq boshlanishidan oldingi saqlanadigan audio
 RING_TIMEOUT_S = 40        # chiquvchi qo'ng'iroq: shuncha vaqt javob bo'lmasa — no_answer
+# Gemini Live bitta ulanishni ~10 daqiqada yopadi (go_away). Qo'ng'iroq shundan oldin xayrlashuv bilan tugashi uchun
+# davomiylik shu chegaradan oshmaydi (sozlamada ko'proq bo'lsa ham).
+LIVE_CONNECTION_MAX_MIN = 9
+GO_AWAY_END_S = 20         # go_away kelgach xayrlashish uchun beriladigan vaqt, keyin qo'ng'iroq yopiladi
 
 CALL_STYLE = """
 # BU SAFAR — JONLI TELEFON QO'NG'IROG'I (yozishma emas)
@@ -68,7 +72,9 @@ gaplashyapti. U sendan rekruting jarayoni, nomzodlar va vakansiyalar haqida so'r
 - Rahbar qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda, qisqa va aniq javob ber; ro'yxat o'qima, eng
   muhimini ayt.
 - Nomzodlar haqida erkin gapirishing mumkin (ism, bosqich, ball, xulosa) — bu ichki suhbat.
-- Faqat quyidagi ma'lumotlarga tayan; bilmagan narsangni bilmasligingni ayt, hech narsani o'ylab topma.
+- Faqat quyidagi ma'lumotlarga va funksiyalar qaytargan ma'lumotga tayan; hech narsani o'ylab topma.
+- Nomzodning yozishmasi, profili yoki baholashi so'ralsa — find_candidates (ism, username yoki raqam bo'yicha)
+  va candidate_info funksiyalarini chaqirib, o'qib javob ber. "Yozishmani o'qiy olmayman" dema.
 - Bu qo'ng'iroqda hech qanday amal bajarmaysan (nomzodga yozish, bosqichni o'zgartirish va h.k. yo'q) — bunday
   so'rovni Telegramda matn bilan yozishni yoki panelda bajarishni tavsiya qil.
 {turns}- Qo'ng'iroq ko'pi bilan {minutes} daqiqa davom etadi; rahbar xayrlashsa yoki vaqt tugayotgani haqida tizim xabari
@@ -109,6 +115,15 @@ END_CALL_TOOL = {"function_declarations": [{
     "name": "end_call",
     "description": "Xayrlashib bo'lgach qo'ng'iroqni tugatadi (go'shakni qo'yadi).",
 }]}
+OWNER_DECLS = [
+    {"name": "find_candidates",
+     "description": "Nomzodlarni ism, username, telefon yoki raqam (id) bo'yicha qidiradi. Bo'sh so'rov — oxirgilar.",
+     "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING"}}, "required": ["query"]}},
+    {"name": "candidate_info",
+     "description": "Bitta nomzod: profil, baholash (ball, xulosa) va so'nggi yozishma matni.",
+     "parameters": {"type": "OBJECT", "properties": {"candidate_id": {"type": "INTEGER"}},
+                    "required": ["candidate_id"]}},
+]
 
 
 # ================================================================== audio
@@ -264,11 +279,14 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
                 owner: bool = False, purpose: str | None = None) -> dict:
     """purpose berilsa — chiquvchi qo'ng'iroq (agent o'zi qildi): prompt maqsad bilan to'ldiriladi."""
     instr = owner_instruction(rec, minutes) if owner else system_instruction(rec, cand, minutes)
-    tools = [END_CALL_TOOL]
+    decls = list(END_CALL_TOOL["function_declarations"])
+    if owner:
+        decls += OWNER_DECLS            # rahbar: nomzodlar va yozishmalarni o'qiy oladi (faqat o'qish)
     if purpose is not None:
         instr += (OUTBOUND_OWNER if owner else OUTBOUND_CANDIDATE).format(purpose=purpose or "—")
         if not owner:
-            tools = [{"function_declarations": [*END_CALL_TOOL["function_declarations"], RESCHEDULE_DECL]}]
+            decls.append(RESCHEDULE_DECL)
+    tools = [{"function_declarations": decls}]
     return {
         "response_modalities": ["AUDIO"],
         "system_instruction": instr,
@@ -304,7 +322,8 @@ class CallSession:
 
     def __init__(self, mgr: "CallManager", chat_id: int, cand: dict, model: str, minutes: int,
                  silence_ms: int = DEFAULT_LIVE_SILENCE_MS):
-        self.mgr, self.chat_id, self.cand, self.model, self.minutes = mgr, chat_id, cand, model, minutes
+        self.mgr, self.chat_id, self.cand, self.model = mgr, chat_id, cand, model
+        self.minutes = min(int(minutes), LIVE_CONNECTION_MAX_MIN)
         self.silence_ms = silence_ms
         self.owner = False                   # HR rahbari qo'ng'iroq qildi (nomzod emas)
         self.purpose: str | None = None      # chiquvchi qo'ng'iroq (agent o'zi qildi) — maqsad
@@ -323,6 +342,10 @@ class CallSession:
         self.reason = ""
         self.started = time.monotonic()
         self.connected = False               # qabul qilindi va Gemini sessiyasi ochildi
+        self.answered = False                # Telegram qo'ng'irog'i ulandi (Gemini hali ochilmagan bo'lishi mumkin)
+        self.error = ""                      # Gemini / ulanish xatosi (rahbarga xabar uchun)
+        self._goodbye_needed = False         # go_away keldi — model xayrlashishi kerak
+        self._goodbye_sent = False
         self._end_after_drain = False
         self._turn_complete = False          # oxirgi audiodan keyin turn_complete keldimi
         self._last_audio = time.monotonic()  # Geminidan oxirgi audio kelgan payt
@@ -410,9 +433,15 @@ class CallSession:
                 result = self.mgr.reschedule(self, dict(getattr(f, "args", None) or {}))
                 self._tool_replies.append({"id": getattr(f, "id", None), "name": name,
                                            "response": {"result": result}})
-        if getattr(m, "go_away", None) is not None:
-            log.warning("Qo'ng'iroq: Gemini Live sessiyasi tugayapti (go_away)")
-            self._end_after_drain = True
+            elif name in ("find_candidates", "candidate_info"):
+                result = self.mgr.owner_lookup(self, name, dict(getattr(f, "args", None) or {}))
+                self._tool_replies.append({"id": getattr(f, "id", None), "name": name,
+                                           "response": {"result": result}})
+        if getattr(m, "go_away", None) is not None and not self._end_after_drain:
+            log.warning("Qo'ng'iroq: Gemini Live ulanishi tugayapti (go_away) — xayrlashib tugatiladi")
+            if not self._goodbye_sent:
+                self._goodbye_needed = True     # _receiver xayrlashuv signalini yuboradi
+            asyncio.get_running_loop().call_later(GO_AWAY_END_S, self.end, "go_away")
 
     async def _receiver(self, live) -> None:
         while not self.ended.is_set():
@@ -423,6 +452,9 @@ class CallSession:
                 if self._tool_replies:
                     replies, self._tool_replies = self._tool_replies, []
                     await live.send_tool_response(function_responses=replies)
+                if self._goodbye_needed:
+                    self._goodbye_needed = False
+                    await self._say_goodbye(live)
             if not got:
                 self.end("model_closed")
                 return
@@ -467,15 +499,21 @@ class CallSession:
         cue = OWNER_OPENING_CUE if self.owner else OPENING_CUE
         await live.send_client_content(turns={"role": "user", "parts": [{"text": cue}]}, turn_complete=True)
 
-    async def _timer(self, live) -> None:
-        total = self.minutes * 60
-        await asyncio.sleep(max(1.0, total - GOODBYE_BEFORE_S))
+    async def _say_goodbye(self, live) -> None:
+        if self._goodbye_sent:
+            return
+        self._goodbye_sent = True
         try:
             cue = OWNER_GOODBYE_CUE if self.owner else GOODBYE_CUE
             await live.send_client_content(turns={"role": "user", "parts": [{"text": cue}]},
                                            turn_complete=True)
         except Exception:  # noqa: BLE001
             pass
+
+    async def _timer(self, live) -> None:
+        total = self.minutes * 60
+        await asyncio.sleep(max(1.0, total - GOODBYE_BEFORE_S))
+        await self._say_goodbye(live)
         await asyncio.sleep(min(GOODBYE_BEFORE_S, total))
         self.end("time_limit")
 
@@ -530,6 +568,7 @@ class CallSession:
             # Avval qabul qilamiz, keyin Gemini: jiringlash paytida go'shak qo'yilsa Live sessiyasi ochilmaydi.
             if not await self._answer():
                 return
+            self.answered = True
             self.started = time.monotonic()
             log.info("Qo'ng'iroq qabul qilindi: %s", self.who)
             config = live_config(mgr.rec, self.cand, self.minutes, self.silence_ms, owner=self.owner,
@@ -563,14 +602,23 @@ class CallSession:
                     for t in tasks:
                         t.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("Qo'ng'iroq xatosi (%s)", self.who)
+            self.error = f"{type(e).__name__}: {e}"[:300]
             self.end("error")
         finally:
             try:
                 await mgr.hang_up(self.chat_id)
             finally:
                 self.save()
+            if self.answered and not self.connected and self.reason == "error":
+                # Qo'ng'iroq ulandi, lekin AI ulanmadi — suhbatdosh jimlikni eshitib uzildi. Rahbarga aytamiz.
+                try:
+                    await mgr.rec.notify(f"⚠️ Qo'ng'iroq ({self.who}) ulandi, lekin AI (Gemini Live) ulanmadi va "
+                                         f"qo'ng'iroq uzildi. Sabab: {self.error or 'noma`lum'}. Sozlamalar → AI "
+                                         "bo'limida kalit va jonli qo'ng'iroq modelini tekshiring.")
+                except Exception:  # noqa: BLE001
+                    log.warning("Rahbarga xabar yuborilmadi", exc_info=True)
 
     def save(self) -> None:
         rec, cid = self.mgr.rec, self.cand["id"]
@@ -643,6 +691,11 @@ class CallManager:
             return "busy_local"
         if not self.ready:
             return "disabled"
+        if owner and int(user_id) not in [int(x) for x in (self.rec.settings.tg_owner_ids or [])]:
+            log.warning("Rahbar qo'ng'irog'i rad etildi: %s rahbarlar ro'yxatida yo'q", user_id)
+            return "not_owner"
+        if not self.has_key():
+            return "no_key"
         conf = self.settings_reader()
         session = CallSession(self, int(user_id), cand if (cand and not owner) else {"id": None},
                               conf["live_model"], int(conf["live_max_minutes"]),
@@ -659,6 +712,32 @@ class CallManager:
         if session.connected:
             return "done"
         return session.dial_result or "failed"
+
+    def has_key(self) -> bool:
+        """Gemini kaliti bormi (faqat haqiqiy Gemini ulanishi uchun; testlardagi soxta ulanish kalit talab qilmaydi)."""
+        if self.live_factory is not default_live_factory:
+            return True
+        try:
+            return bool(self.rec.settings.refresh_gemini_key())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def owner_lookup(self, session: "CallSession", name: str, args: dict) -> str:
+        """Rahbar qo'ng'irog'idagi Gemini funksiyalari: nomzod qidirish va tafsilot (faqat o'qish)."""
+        import json
+
+        from .admin import candidate_details, find_candidates
+        if not session.owner:
+            return "Faqat rahbar qo'ng'irog'ida mumkin."
+        try:
+            if name == "find_candidates":
+                rows = find_candidates(self.rec, str(args.get("query") or ""), 10)
+                return json.dumps(rows, ensure_ascii=False) if rows else "Hech kim topilmadi."
+            d = candidate_details(self.rec, int(args.get("candidate_id")), n_messages=25, chars=600)
+            return json.dumps(d, ensure_ascii=False) if d else "Nomzod topilmadi."
+        except Exception as e:  # noqa: BLE001
+            log.warning("Rahbar qo'ng'irog'i: %s bajarilmadi", name, exc_info=True)
+            return f"Xato: {e}"
 
     def reschedule(self, session: "CallSession", args: dict) -> str:
         """Gemini reschedule_call: nomzod aytgan vaqtga yangi rejalashtirilgan qo'ng'iroq."""
@@ -767,6 +846,9 @@ class CallManager:
         conf = self.settings_reader()
         if not conf.get("live_calls"):
             return "disabled"          # Telegram odatdagidek jiringlaydi
+        if not self.has_key():
+            log.warning("Kiruvchi qo'ng'iroq qabul qilinmadi: Gemini API kaliti yo'q")
+            return "no_key"            # qabul qilinmaydi — Telegram odatdagidek jiringlaydi
         if self.active is not None:
             await self.hang_up(chat_id)  # band — ikkinchi qo'ng'iroq rad etiladi
             log.info("Qo'ng'iroq rad etildi (boshqa qo'ng'iroq davom etyapti): %s", chat_id)

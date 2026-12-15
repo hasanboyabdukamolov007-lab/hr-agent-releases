@@ -104,6 +104,7 @@ class TelegramAgent:
         self._sent: set[tuple[int, int]] = set()
         self._last_outreach = 0.0
         self.calls = None   # jonli ovozli qo'ng'iroqlar (voicecall.CallManager), faqat yoqilgan bo'lsa
+        self._call_loop: asyncio.Task | None = None   # rejalashtirilgan chiquvchi qo'ng'iroqlar (callsched.CallLoop)
 
     # ================================================================ ishga tushirish
     async def start(self) -> None:
@@ -141,6 +142,9 @@ class TelegramAgent:
             mgr = CallManager(self.rec, self.client)
             if await mgr.start():
                 self.calls = mgr
+                from .callsched import CallLoop
+                self._call_loop = asyncio.create_task(CallLoop(self.rec, lambda: self.calls).run(),
+                                                      name="callsched")
         except Exception:  # noqa: BLE001
             log.warning("Jonli qo'ng'iroqlar ishga tushmadi — xabarlar odatdagidek ishlaydi", exc_info=True)
 
@@ -165,6 +169,14 @@ class TelegramAgent:
 
     async def stop(self) -> None:
         """To'xtatish: avval faol jonli qo'ng'iroq yopiladi (Telethon hali ulangan), keyin mijoz uziladi."""
+        loop_task = getattr(self, "_call_loop", None)
+        if loop_task is not None:
+            loop_task.cancel()
+            try:
+                await loop_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._call_loop = None
         if self.calls is not None:
             try:
                 await self.calls.stop()

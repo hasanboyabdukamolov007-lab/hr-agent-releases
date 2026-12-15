@@ -21,9 +21,13 @@ jobs:
         run: pyinstaller packaging/hr_agent.spec --noconfirm --clean
       - name: Inno Setup
         run: |
+          $ver = (Select-String -Path recruiter\__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if (-not $ver) { throw "versiya topilmadi" }
           choco install innosetup -y --no-progress
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\hr_agent.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=$ver" packaging\hr_agent.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC xato: $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with:
           name: HR-Agent-Setup
           path: dist/HR-Agent-Setup-*.exe
+          if-no-files-found: error

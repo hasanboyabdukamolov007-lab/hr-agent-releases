@@ -67,15 +67,18 @@ def human_now(offset_hours: float) -> str:
     return f"{n:%Y-%m-%d %H:%M}, {WEEKDAYS[n.weekday()]}"
 
 
-def within_hours(offset_hours: float, start: str, end: str) -> bool:
-    n = local_now(offset_hours)
+def within_hours(offset_hours: float, start: str, end: str, now: datetime | None = None) -> bool:
+    """Mahalliy vaqt [start, end) oralig'idami. start > end bo'lsa — tungi oraliq (masalan 22:00–06:00)."""
+    n = (now or datetime.now(timezone.utc)).astimezone(local_tz(offset_hours))
     try:
         sh, sm = (int(x) for x in start.split(":"))
         eh, em = (int(x) for x in end.split(":"))
     except ValueError:  # sozlamada noto'g'ri format — xavfsiz standart: 09:00–20:00
         sh, sm, eh, em = 9, 0, 20, 0
-    cur = n.hour * 60 + n.minute
-    return sh * 60 + sm <= cur < eh * 60 + em
+    cur, a, b = n.hour * 60 + n.minute, sh * 60 + sm, eh * 60 + em
+    if a <= b:
+        return a <= cur < b
+    return cur >= a or cur < b
 
 
 def short(text: str, n: int = 160) -> str:
