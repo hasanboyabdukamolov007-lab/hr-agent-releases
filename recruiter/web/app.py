@@ -20,8 +20,8 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, planner, reports,
-               screening, updater)
+from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
+               reports, screening, updater)
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
@@ -1069,11 +1069,69 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     # ------------------------------------------------------------------ buyruq qatori (Probel)
     @app.post("/api/command")
     async def command(body: TextIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
-        reply = await agent.rec.admin.handle(f"panel:{user['id']}", body.text.strip())
-        base = agent.rec.settings.reports_dir.resolve()
-        files = [{"name": Path(p).name, "url": f"/api/reports/{Path(p).name}"} for p in reply.files
-                 if Path(p).resolve().parent == base]
-        return {"text": reply.text, "files": files}
+        """Buyruq oynasidan savol — javob "Suhbat" sahifasidagi tarixga ham yoziladi."""
+        try:
+            r = await panelchat.ask(agent.rec, user["id"], body.text)
+        except panelchat.ChatError as e:
+            raise HTTPException(400, str(e)) from e
+        a = panelchat.public(r["agent"])
+        return {"text": a["text"], "files": a["files"], "audio": a["audio"], "voice_error": a["voice_error"]}
+
+    # ------------------------------------------------------------------ agent bilan suhbat (panel)
+    @app.get("/api/chat")
+    def chat_get(user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        return {"messages": [panelchat.public(m) for m in panelchat.history(rec, user["id"])],
+                "voice_mode": rec.cfg.company.voice.owner, "voice": rec.cfg.company.voice.voice}
+
+    @app.post("/api/chat")
+    async def chat_send(body: TextIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            r = await panelchat.ask(agent.rec, user["id"], body.text)
+        except panelchat.ChatError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"user": panelchat.public(r["user"]), "agent": panelchat.public(r["agent"])}
+
+    @app.post("/api/chat/voice")
+    async def chat_voice(request: Request, user: dict = Depends(current_user),
+                         agent: Agent = Depends(agent_of)) -> dict:
+        """Mikrofon yozuvi (xom tana, Content-Type: audio/wav) → matnga o'giriladi → agent javobi."""
+        if int(request.headers.get("content-length") or 0) > panelchat.MAX_AUDIO_BYTES:
+            raise HTTPException(413, "chat_audio_big")
+        data = await request.body()
+        try:
+            r = await panelchat.ask_voice(agent.rec, user["id"], data, request.headers.get("content-type", ""))
+        except panelchat.ChatError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"user": panelchat.public(r["user"]), "agent": panelchat.public(r["agent"])}
+
+    @app.post("/api/chat/{mid}/speak")
+    async def chat_speak(mid: int, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            return panelchat.public(await panelchat.speak_message(agent.rec, user["id"], mid))
+        except panelchat.ChatError as e:
+            raise HTTPException(404 if str(e) == "not_found" else 400, str(e)) from e
+
+    @app.get("/api/chat/audio/{name}")
+    def chat_audio(name: str, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> FileResponse:
+        p = panelchat.audio_path(agent.rec, user["id"], name)
+        if p is None:
+            raise HTTPException(404, "not_found")
+        return FileResponse(p, media_type=panelchat.AUDIO_MIME.get(p.suffix, "application/octet-stream"))
+
+    @app.post("/api/chat/voice_mode")
+    def chat_voice_mode(body: dict, agent: Agent = Depends(agent_of)) -> dict:
+        """Rahbarga ovozli javob rejimi (Sozlamalar → Ovoz bilan bir xil sozlama)."""
+        mode = str(body.get("mode") or "")
+        if mode not in ("mirror", "always", "never"):
+            raise HTTPException(400, "bad_request")
+        agent.rec.set_owner_voice(mode)
+        return {"voice_mode": agent.rec.cfg.company.voice.owner}
+
+    @app.delete("/api/chat")
+    def chat_clear(user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+        panelchat.clear(agent.rec, user["id"])
+        return {"ok": True}
 
     # ------------------------------------------------------------------ sozlamalar
     @app.get("/api/settings")

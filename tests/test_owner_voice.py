@@ -165,9 +165,32 @@ def test_owner_plain_text_stays_text(monkeypatch, tmp_path):
 
 
 def test_owner_voice_never_mode(monkeypatch, tmp_path):
-    tg, ev, _h, spoken, sent, _t = _voice_setup(monkeypatch, tmp_path, reply=AdminReply("ok", voice=True), mode="never")
-    asyncio.run(tg.on_incoming(ev))
+    tg, ev, _h, spoken, sent, _t = _voice_setup(monkeypatch, tmp_path, reply=AdminReply("ok"), mode="never")
+    asyncio.run(tg.on_incoming(ev))      # rahbar ovoz yubordi, lekin "hech qachon" — javob matn
     assert spoken == [] and sent == []
+
+
+def test_explicit_voice_ask_overrides_never_mode(monkeypatch, tmp_path):
+    """"Hech qachon" sozlamasi bo'lsa ham, rahbar aniq "ovozli yubor" desa — shu javob ovozli ketadi."""
+    owner = User(id=OWNER, first_name="Boss", username="boss", bot=False, is_self=False)
+    tg, _ev, _h, spoken, sent, _t = _voice_setup(monkeypatch, tmp_path, reply=AdminReply("ok", voice=True),
+                                                 mode="never")
+    asyncio.run(tg.on_incoming(_text_event(owner, "menga ovozli xabar yubor")))
+    assert spoken and sent and sent[0]["voice_note"] is True
+    assert tg.rec.cfg.company.voice.owner == "never"     # sozlama o'zgarmaydi
+
+
+def test_voice_asked_but_tts_failed_explains(monkeypatch, tmp_path):
+    """Ovoz so'ralgan, lekin yaratilmadi — rahbar jimlikni emas, sababini ko'radi."""
+    owner = User(id=OWNER, first_name="Boss", username="boss", bot=False, is_self=False)
+    tg, _ev, _h, _spoken, sent, _t = _voice_setup(monkeypatch, tmp_path, reply=AdminReply("Natija.", voice=True))
+
+    async def broken_tts(*a, **k):
+        return None
+    monkeypatch.setattr(media, "synthesize", broken_tts)
+    ev = _text_event(owner, "ovozli xabar qilib yubor")
+    asyncio.run(tg.on_incoming(ev))
+    assert sent == [] and ev.responses[0] == "Natija." and ev.responses[-1] == admin.VOICE_FAILED
 
 
 def test_notifications_are_voiced_only_when_always(monkeypatch, tmp_path):
@@ -207,9 +230,11 @@ def test_voice_reply_tool_sets_reply_and_persists_mode(monkeypatch, tmp_path):
 
 def test_asks_for_voice_detection():
     yes = ["hisobotni ovozli xabar qilib yubor", "menga ovozli xabar jo'nat", "ovozda ayt", "ovoz bilan javob ber",
-           "пришли голосовое", "ответь голосом", "send me a voice message"]
+           "пришли голосовое", "ответь голосом", "send me a voice message", "menga ovoz yubor",
+           "menga ovozli xabar yubora olasanmi?", "овозли хабар юбор", "озвучь отчёт", "ovozli hisobot tashla"]
     no = ["holat qanday", "12-nomzodning ovozli xabarini ko'rsat", "nomzodga ovozli xabar yubor",
-          "ovozli qo'ng'iroqlar ro'yxati"]
+          "ovozli qo'ng'iroqlar ro'yxati", "ovozli xabar yuborma", "ovozli javobni o'chir", "ovoz kerak emas",
+          "не присылай голосовые", "don't send voice", "ovoz sozlamalari qayerda"]
     assert all(admin.asks_for_voice(t) for t in yes), [t for t in yes if not admin.asks_for_voice(t)]
     assert not any(admin.asks_for_voice(t) for t in no), [t for t in no if admin.asks_for_voice(t)]
 
@@ -220,3 +245,20 @@ def test_speakable_cleans_and_shortens():
     long = ("Bu uzun hisobot gapi. " * 200).strip()
     s = reports.speakable(long, limit=300)
     assert len(s) < 340 and s.endswith("Qolgani matnda yozilgan.")
+
+
+def test_old_voice_refusals_are_dropped_from_history():
+    """Eski versiya "ovozli xabar yubora olmayman" degan bo'lsa — AI buni takrorlamasligi uchun tarixdan olinadi."""
+    hist = [{"role": "user", "content": "menga ovozli xabar yubor"},
+            {"role": "assistant", "content": "Kechirasiz, men ovozli xabar yubora olmayman, faqat matn yozaman."},
+            {"role": "user", "content": "nechta nomzod bor"}, {"role": "assistant", "content": "5 ta."},
+            {"role": "user", "content": "voice please"}, {"role": "assistant", "content": "Sorry, I can't send voice messages."},
+            {"role": "user", "content": "голосом"}, {"role": "assistant", "content": "Я не могу отправлять голосовые."}]
+    assert admin.without_voice_refusals(hist) == hist[2:4]
+
+
+def test_admin_prompt_says_voice_is_possible(monkeypatch, tmp_path):
+    from recruiter import prompts
+    tg, *_ = _voice_setup(monkeypatch, tmp_path)
+    assert "voice_reply" in tg.rec.admin.system and "yubora OLASAN" in tg.rec.admin.system
+    assert "voice_reply" not in prompts.admin_system(tg.rec.cfg)    # rejalovchida bu vosita yo'q
