@@ -269,9 +269,12 @@ class AdminAgent:
                     return AdminReply(planner.format_plan(plan, with_results=True))
                 fn = {"/reja_ok": planner.approve, "/reja_bekor": planner.cancel, "/reja_davom": planner.resume,
                       "/reja_pauza": planner.pause}[cmd]
+                before = (rec.db.get_plan(pid) or {}).get("status")
                 plan = fn(rec, pid)
             except ValueError as e:
                 return AdminReply(str(e))
+            if cmd == "/reja_ok" and before == "waiting_owner":
+                return AdminReply(f"Reja #{pid}: qadamingiz qabul qilindi — keyingi qadamlarni davom ettiryapman.")
             msg = {"/reja_ok": "tasdiqlandi — bajarishni boshladim. Har bir natijani yozib boraman.",
                    "/reja_bekor": "bekor qilindi.", "/reja_davom": "davom ettirilmoqda.",
                    "/reja_pauza": "pauza qilindi."}[cmd]
@@ -447,7 +450,12 @@ class AdminAgent:
                 return "Dedlayn sanasi noto'g'ri (YYYY-MM-DD kerak).", []
             t = db.add_task(a["vacancy"], int(a.get("headcount") or 1), a["deadline"], note=a.get("note", ""),
                             created_by=self._owner)
-            return f"Topshiriq #{t['id']} yaratildi: {a['vacancy']} ×{t['headcount']}, dedlayn {t['deadline']}.", []
+            from . import hiring
+            left = (date.fromisoformat(t["deadline"]) - hiring._today(rec)).days
+            warn = (f" DIQQAT: dedlaynga {max(left, 0)} kun — yangi nomzodlarni topish, javob olish va saralash odatda "
+                    "2–3 kun oladi. Rahbarga buni ochiq ayt va ko'proq muddat so'ra; natija yo'q bo'lsa «bajarildi» "
+                    "dema.") if left < 2 else ""
+            return f"Topshiriq #{t['id']} yaratildi: {a['vacancy']} ×{t['headcount']}, dedlayn {t['deadline']}.{warn}", []
         if name == "reject_candidate":
             cid = int(a["candidate_id"])
             if not db.get_candidate(cid):

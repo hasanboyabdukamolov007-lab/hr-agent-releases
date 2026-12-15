@@ -339,3 +339,198 @@ def test_plans_api(monkeypatch):
     assert st["supported"] is False and st["autostart"] is False
     assert client.post("/api/always-on", json={"autostart": True}).status_code == 400
     assert client.post("/api/always-on", json={"keep_awake": True}).json()["keep_awake"] is True
+
+
+# ================================================================== halol yakun va real muddat
+def _vac(rec):
+    return next(iter(rec.cfg.vacancies))
+
+
+def _shortlist(rec, vac, n):
+    for i in range(n):
+        c = rec.db.create_candidate("telegram", f"sl-{uuid.uuid4().hex[:6]}", vacancy=vac, name=f"Nomzod {i}")
+        rec.db.set_stage(c["id"], "shortlisted", "test")
+
+
+def test_wait_step_without_tools_gets_read_tools(rec):
+    p = make(rec, [step("Javoblarni kutish", [], kind="wait")])
+    assert p["steps"][0]["kind"] == "wait" and p["steps"][0]["tools"] == planner.WAIT_TOOLS
+
+
+def test_manual_step_in_the_middle_waits_for_lead(rec):
+    p = make(rec, [step("Holat", ["pipeline_overview"]), step("E'lonni tasdiqlash", [], kind="manual"),
+                   step("Hisobot", ["notify_lead"])])
+    rec.fake.scripts.append([("step_done", {"summary": "ok"})])
+    tick(rec)
+    p = rec.db.get_plan(p["id"])
+    assert p["status"] == "waiting_owner" and p["steps"][1]["status"] == "owner_wait"
+    assert p["steps"][2]["status"] == "pending"                       # rahbar qadamidan o'tib ketmadi
+    assert any("sizniki" in n and "/reja_ok" in n for n in rec.notes)
+    assert tick(rec) == 0 and not any("bajarildi" in n for n in rec.notes)
+    assert "waiting_owner" in planner.ACTIVE
+    p = planner.approve(rec, p["id"])                                  # «Bajardim»
+    assert p["status"] == "running" and p["steps"][1]["status"] == "manual"
+    rec.fake.scripts.append([("notify_lead", {"text": "natija"}), ("step_done", {"summary": "yuborildi"})])
+    tick(rec)
+    assert rec.db.get_plan(p["id"])["status"] == "done"
+
+
+def test_owner_quick_ok_for_waiting_step(rec):
+    p = make(rec, [step("E'lonni tasdiqlash", [], kind="manual"), step("Holat", ["pipeline_overview"])])
+    tick(rec)
+    assert rec.db.get_plan(p["id"])["status"] == "waiting_owner"
+    rec.admin._owner = str(OWNER)
+    out = rec.admin.quick(f"/reja_ok {p['id']}")
+    assert "qabul qilindi" in out.text and rec.db.get_plan(p["id"])["status"] == "running"
+
+
+def test_plan_with_empty_task_is_not_done(rec):
+    """Foydalanuvchi xatosi: 0/6 saralangan bo'lsa ham "Reja bajarildi" deyilgan edi."""
+    vac = _vac(rec)
+    p = make(rec, [step("Topshiriq", ["create_hiring_task"]), step("Hisobot", ["shortlist_report"])])
+    rec.fake.scripts += [
+        [("create_hiring_task", {"vacancy": vac, "headcount": 2, "deadline": "2026-12-25"}),
+         ("step_done", {"summary": "topshiriq yaratildi"})],
+        [("shortlist_report", {"vacancy": vac}), ("step_done", {"summary": "hisobot (0 ta)"})]]
+    tick(rec)
+    p = rec.db.get_plan(p["id"])
+    assert p["meta"]["task_ids"]
+    s = p["steps"][1]
+    assert s["status"] == "waiting" and "0/6" in s["result"]          # bo'sh hisobot "bajarildi" emas
+    assert p["status"] == "running" and not any("bajarildi" in n for n in rec.notes)
+
+
+def test_plan_closes_honestly_then_blocks(rec):
+    vac = _vac(rec)
+    p = make(rec, [step("Topshiriq", ["create_hiring_task"]), step("Xabar", ["notify_lead"])])
+    rec.fake.scripts += [
+        [("create_hiring_task", {"vacancy": vac, "headcount": 1, "deadline": "2026-12-25"}),
+         ("step_done", {"summary": "yaratildi"})],
+        [("notify_lead", {"text": "boshladim"}), ("step_done", {"summary": "xabar berildi"})]]
+    tick(rec)
+    p = rec.db.get_plan(p["id"])
+    assert p["status"] == "running" and len(p["steps"]) == 4                # mezonni kutish + topshirish qo'shildi
+    assert p["steps"][2]["kind"] == "wait" and p["meta"]["goal_rounds"] == 1
+    assert any("hali bajarilmadi" in n and "0/3" in n for n in rec.notes)
+    assert not any("✅" in n for n in rec.notes)
+    # mezonni kutish qadami yana "bajarildi" desa ham — topshiriq tayyor emas, kutishda qoladi
+    rec.fake.scripts.append([("step_done", {"summary": "tayyor"})])
+    tick(rec, NOW + timedelta(hours=1))
+    assert rec.db.get_plan(p["id"])["steps"][2]["status"] == "waiting"
+    # nomzodlar saralandi → mezon bajarildi → topshirish → "bajarildi"
+    _shortlist(rec, vac, 3)
+    rec.fake.scripts += [[("step_done", {"summary": "3 ta saralandi"})],
+                         [("notify_lead", {"text": "ro'yxat"}), ("step_done", {"summary": "topshirildi"})]]
+    tick(rec, NOW + timedelta(hours=3))
+    p = rec.db.get_plan(p["id"])
+    assert p["status"] == "done" and any("✅" in n and "3/3" in n for n in rec.notes)
+
+
+def test_second_miss_blocks_and_asks_lead(rec):
+    vac = _vac(rec)
+    p = make(rec, [step("Topshiriq", ["create_hiring_task"])])
+    rec.fake.scripts.append([("create_hiring_task", {"vacancy": vac, "headcount": 1, "deadline": "2026-12-25"}),
+                             ("step_done", {"summary": "yaratildi"})])
+    tick(rec)
+    p = rec.db.get_plan(p["id"])
+    for s in p["steps"]:                     # qo'shilgan qadamlarni AI "bajardi", lekin nomzod yo'q
+        s.update(status="done")
+    rec.db.update_plan(p["id"], steps=p["steps"])
+    tick(rec, NOW + timedelta(hours=1))
+    p = rec.db.get_plan(p["id"])
+    assert p["status"] == "blocked" and "0/3" in p["result"]
+    assert any("yakunlanmadi" in n and "/reja_bekor" in n for n in rec.notes)
+    p = planner.resume(rec, p["id"])                                   # rahbar: davom et
+    assert p["status"] == "running" and p["meta"]["goal_rounds"] == 0
+
+
+def test_ai_check_can_refuse_done(rec):
+    p = make(rec, [step("Xabar", ["notify_lead"])])
+    rec.fake.scripts += [[("notify_lead", {"text": "x"}), ("step_done", {"summary": "ok"})],
+                         [("goal_not_met", {"progress": "Mezon: 5 ta, hozir 1 ta"})]]
+    tick(rec)
+    p = rec.db.get_plan(p["id"])
+    assert p["status"] == "running" and any("hali bajarilmadi" in n and "hozir 1 ta" in n for n in rec.notes)
+    verify = [c for c in rec.fake.calls if c["purpose"] == "plan_verify"][0]
+    assert "goal_met" in verify["tools"] and "notify_lead" not in verify["tools"]
+
+
+def test_ai_check_confirms_done(rec):
+    make(rec, [step("Xabar", ["notify_lead"])])
+    rec.fake.scripts += [[("notify_lead", {"text": "x"}), ("step_done", {"summary": "ok"})],
+                         [("goal_met", {"summary": "5 ta saralangan, ro'yxat yuborildi"})]]
+    tick(rec)
+    assert any("✅" in n and "5 ta saralangan" in n for n in rec.notes)
+
+
+def _deadline_plan(rec, deadline, *, new=True, realistic=True, note=""):
+    out = plan_out([step("Topshiriq", ["create_hiring_task"])])
+    out.deadline, out.needs_new_candidates, out.realistic, out.realistic_note = deadline, new, realistic, note
+    rec.fake.plans.append(out)
+    return asyncio.run(planner.create_plan(rec, "20 daqiqa ichida 2 ta harf yasovchi top", source="telegram",
+                                           created_by=str(OWNER), now=NOW))
+
+
+def test_short_deadline_asks_for_more_time(rec):
+    p = _deadline_plan(rec, "2026-12-15 11:20")
+    assert p["status"] == "needs_info" and p["questions"][0].startswith(planner.DEADLINE_MARK)
+    assert "20 daqiqa" in p["questions"][0] and "uzaytiraymi" in p["questions"][0]
+    assert p["meta"]["deadline_local"] == "15.12.2026 11:20" and p["meta"]["suggested"]
+    assert "Muddat" in planner.format_plan(p)
+    # rahbar javob berdi — muddat savoli qayta berilmaydi
+    out = plan_out([step("Topshiriq", ["create_hiring_task"])])
+    out.deadline, out.needs_new_candidates = "2026-12-18", True
+    rec.fake.plans.append(out)
+    p = asyncio.run(planner.revise_plan(rec, p["id"], "Mayli, 18-dekabrgacha", now=NOW))
+    assert p["status"] == "running" and p["questions"] == [] and p["meta"]["deadline_local"].startswith("18.12.2026")
+
+
+def test_realistic_deadline_starts_at_once(rec):
+    p = _deadline_plan(rec, "2026-12-19")
+    assert p["status"] == "running" and p["meta"]["deadline_local"].startswith("19.12.2026")
+    assert planner.plan_json(p)["deadline"].startswith("19.12.2026")
+
+
+def test_existing_candidates_short_deadline_ok_but_ai_doubt_asks(rec):
+    assert _deadline_plan(rec, "2026-12-15 15:00", new=False)["status"] == "running"
+    p = _deadline_plan(rec, "2026-12-20", realistic=False, note="bu soha bo'yicha mutaxassis kam")
+    assert p["status"] == "needs_info" and "mutaxassis kam" in p["questions"][0]
+
+
+def test_overdue_plan_tells_lead_once(rec):
+    p = _deadline_plan(rec, "2026-12-19")
+    rec.fake.scripts.append([("step_wait", {"recheck_minutes": 600, "reason": "kutilmoqda"})])
+    late = NOW + timedelta(days=5)
+    tick(rec, late)
+    tick(rec, late + timedelta(minutes=5))
+    notes = [n for n in rec.notes if "muddati" in n and "o'tdi" in n]
+    assert len(notes) == 1 and f"/reja_bekor {p['id']}" in notes[0]
+
+
+def test_post_approval_completes_lead_step(rec):
+    vac = _vac(rec)
+    p = make(rec, [step("E'lonni tasdiqlash", [], kind="manual", detail="Panelda e'lonni tasdiqlang"),
+                   step("Holat", ["pipeline_overview"])])
+    tick(rec)
+    post = rec.db.add_post(vac, "matn", ["@kanal"])
+    planner._meta_add(rec, p["id"], "post_ids", [post["id"]])
+    tick(rec)
+    assert rec.db.get_plan(p["id"])["status"] == "waiting_owner"     # hali tasdiqlanmagan
+    rec.db.update_post(post["id"], status="sent")
+    rec.fake.scripts.append([("step_done", {"summary": "ok"})])
+    tick(rec)
+    p = rec.db.get_plan(p["id"])
+    assert p["steps"][0]["status"] == "manual" and "tasdiqlandi" in p["steps"][0]["result"]
+    assert p["status"] == "done"
+
+
+def test_short_hiring_task_warns_agent(rec):
+    from recruiter import admin
+    from recruiter.hiring import _today
+    agent = admin.AdminAgent(rec)
+    res, _ = asyncio.run(agent._run_tool("create_hiring_task", {"vacancy": _vac(rec), "headcount": 2,
+                                                                 "deadline": _today(rec).isoformat()}))
+    assert "DIQQAT" in res and "muddat" in res
+    res, _ = asyncio.run(agent._run_tool("create_hiring_task", {
+        "vacancy": _vac(rec), "headcount": 2, "deadline": (_today(rec) + timedelta(days=5)).isoformat()}))
+    assert "DIQQAT" not in res

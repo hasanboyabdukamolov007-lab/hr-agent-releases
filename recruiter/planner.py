@@ -38,6 +38,9 @@ RETRY_MINUTES = (5, 20, 60)
 MAX_WAITS = 200                 # kutish qadami ko'pi bilan shuncha marta qayta tekshiriladi
 MAX_SENDS_PER_STEP = 15         # bitta qadamda odamlarga ko'pi bilan shuncha xabar/qo'ng'iroq
 STEPS_PER_TICK = 4              # bir daqiqada jami ko'pi bilan shuncha qadam (AI xarajati va tezlik uchun)
+MIN_SOURCING_HOURS = 48         # yangi nomzod topish (e'lon → javob → saralash) bundan tez bo'lmaydi
+GOAL_RECHECK_MINUTES = 60       # natija mezoni bajarilmagan "bajarildi" — shuncha daqiqadan keyin qayta tekshiriladi
+DEADLINE_MARK = "⏱"             # muddat savolining belgisi (rahbar javob bergach qayta so'ralmaydi)
 
 # Agent vositalari (admin.TOOLS) — reja qadamlarida ishlatilishi mumkin bo'lganlar.
 READ_TOOLS = {"pipeline_overview", "list_candidates", "candidate_details", "candidate_conversation",
@@ -47,6 +50,7 @@ INTERNAL_TOOLS = {"create_hiring_task", "set_stage", "set_ai_paused", "reevaluat
 # Odamlarga yetib boradigan amallar — reja rahbar tasdig'idan keyingina bajaradi
 REACH_TOOLS = {"message_candidate", "invite_to_interview", "reject_candidate", "approve_outreach", "schedule_call"}
 PLAN_TOOLS = READ_TOOLS | INTERNAL_TOOLS | REACH_TOOLS
+WAIT_TOOLS = ["list_hiring_tasks", "list_candidates", "pipeline_overview"]   # vositasiz kutish qadamiga beriladi
 TOOL_HELP = {
     "pipeline_overview": "umumiy holat: bosqichlar, vakansiyalar bo'yicha sonlar",
     "list_candidates": "nomzodlar ro'yxati (vakansiya/bosqich/ism bo'yicha filtr)",
@@ -72,10 +76,10 @@ TOOL_HELP = {
 }
 STATUS_LABEL = {"needs_info": "aniqlik kerak", "awaiting_approval": "tasdiq kutilmoqda", "running": "bajarilmoqda",
                 "paused": "pauza", "blocked": "to'xtadi — sizning qaroringiz kerak", "done": "bajarildi",
-                "cancelled": "bekor qilindi"}
+                "cancelled": "bekor qilindi", "waiting_owner": "sizning qadamingiz kutilmoqda"}
 STEP_ICON = {"pending": "○", "running": "◐", "waiting": "⏳", "done": "✓", "failed": "✗", "manual": "👤",
-             "skipped": "–"}
-ACTIVE = ("needs_info", "awaiting_approval", "running", "paused", "blocked")
+             "owner_wait": "👤⏳", "skipped": "–"}
+ACTIVE = ("needs_info", "awaiting_approval", "running", "waiting_owner", "paused", "blocked")
 
 
 # ================================================================ AI sxemasi
@@ -97,7 +101,16 @@ class PlanOut(BaseModel):
                                              "bo'yicha savollar (bo'lmasa bo'sh ro'yxat). Taxmin qilib bo'ladigan "
                                              "narsani so'rama")
     steps: list[PlanStepOut] = Field(description="bajarish tartibidagi qadamlar (12 tadan oshmasin)")
-    success: str = Field(description="topshiriq qachon bajarilgan hisoblanadi — bitta gap")
+    success: str = Field(description="topshiriq qachon bajarilgan hisoblanadi — bitta gap, o'lchanadigan "
+                                     "(masalan: 'harf yasovchi bo'yicha 6 ta saralangan nomzod rahbarga topshirildi')")
+    deadline: str = Field(default="", description="topshiriq muddati, mahalliy vaqt: 'YYYY-MM-DD HH:MM' (soat "
+                                                  "aytilmagan bo'lsa 'YYYY-MM-DD'); muddat aytilmagan bo'lsa bo'sh")
+    needs_new_candidates: bool = Field(default=False, description="natija uchun YANGI nomzodlar topish va saralash "
+                                                                  "kerakmi (bazada yetarli mos nomzod yo'q)")
+    realistic: bool = Field(default=True, description="shu muddatda natijaga erishish realmi (e'lon tasdig'i, "
+                                                      "nomzodlar javobi, suhbat va saralash vaqtini hisobga ol)")
+    realistic_note: str = Field(default="", description="realistic=false bo'lsa — nega, 1 gap, raqamlar bilan")
+    suggested_deadline: str = Field(default="", description="real muddat taklifi 'YYYY-MM-DD' (muddat yetmasa)")
 
 
 PLANNER_RULES = """
@@ -114,7 +127,13 @@ Rahbar senga HR topshirig'ini berdi. Uni bajarish uchun aniq, bosqichma-bosqich 
 - Kanal/guruhga e'lon: draft_vacancy_post (e'lon panelda tasdiqlangach chiqadi — buni detail da ayt).
 - Vakansiya hali yo'q bo'lsa — birinchi qadam propose_config_change (taklif), keyingi qadam "manual": rahbar
   taklifni tasdiqlaydi.
+- Kutish qadamiga (kind="wait") tekshirish vositalarini ber: list_hiring_tasks, list_candidates yoki pipeline_overview.
 - Oxirgi qadam odatda: natijani rahbarga yetkazish (shortlist_report va/yoki notify_lead).
+- success — o'lchanadigan mezon (nechta saralangan nomzod, qaysi vakansiya). Reja faqat shu mezon to'liq
+  bajarilganda yopiladi, bo'sh natija "bajarildi" hisoblanmaydi.
+- Muddatni baholang: deadline ga topshiriq muddatini yoz. Yangi nomzod topish kerak bo'lsa, e'lon tasdig'i,
+  nomzodlar javobi va saralash odatda kamida 2–3 kun oladi. Muddat yetmasa realistic=false, sababini
+  realistic_note ga, real muddatni suggested_deadline ga yoz — agent boshlashdan oldin rahbardan ko'proq vaqt so'raydi.
 - Bugungi sana va vakansiyalar yuqorida. Sanalarni YYYY-MM-DD ko'rinishida yoz.
 """
 
@@ -127,6 +146,17 @@ EXECUTOR_RULES = """
 - Qadam tugagach step_done ni chaqir: summary — rahbar uchun 1–3 qator natija (kim, nechta, qaysi raqamlar).
 - Kutish qadamida shart hali bajarilmagan bo'lsa — step_wait (recheck_minutes: 30–1440, reason: hozirgi holat).
 - Qadamni bajarib bo'lmasa (vakansiya yo'q, nomzod topilmadi, ruxsat yo'q) — step_failed (reason).
+- Bo'sh natijani "bajarildi" dema: 0 ta nomzod, ro'yxat bo'sh, hech narsa topilmagan bo'lsa — kutish yoki hisobot
+  qadamida step_wait (hozirgi holat raqamlar bilan), boshqa qadamda step_failed.
+- Kutish qadamida step_done ni FAQAT shart to'liq bajarilganda chaqir (masalan, 6 tadan 6 tasi saralangan).
+"""
+
+VERIFY_RULES = """
+# SEN HOZIR REJA NATIJASINI TEKSHIRYAPSAN (rahbar bilan gaplashmayapsan)
+Barcha qadamlar tugadi. Rahbar topshirig'ining natija mezoni HAQIQATAN to'liq bajarilganini vositalar bilan tekshir.
+- Bo'sh yoki qisman natija (0 ta nomzod, 1/2, hisobot shakllandi lekin nomzod yo'q) — goal_not_met.
+- goal_not_met progress: hozirgi holat raqamlar bilan (masalan: "2 tadan 0 tasi topildi, 0/6 saralangan").
+- Mezon to'liq bajarilgan bo'lsa — goal_met (summary: natija, raqamlar bilan). Raqamlarni o'ylab topma.
 """
 
 CONTROL_TOOLS = [
@@ -140,6 +170,14 @@ CONTROL_TOOLS = [
                       "required": ["recheck_minutes", "reason"], "additionalProperties": False}},
     {"name": "step_failed", "description": "Qadamni bajarib bo'lmadi — sababi.", "strict": True,
      "input_schema": {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"],
+                      "additionalProperties": False}},
+]
+GOAL_TOOLS = [
+    {"name": "goal_met", "description": "Natija mezoni to'liq bajarilgan.", "strict": True,
+     "input_schema": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"],
+                      "additionalProperties": False}},
+    {"name": "goal_not_met", "description": "Natija mezoni bajarilmagan yoki qisman.", "strict": True,
+     "input_schema": {"type": "object", "properties": {"progress": {"type": "string"}}, "required": ["progress"],
                       "additionalProperties": False}},
 ]
 EXTRA_TOOLS = [
@@ -180,6 +218,8 @@ def normalize_steps(raw: list) -> list[dict]:
         note = ""
         if kind == "manual":
             tools = []
+        elif not tools and kind == "wait":     # "javoblarni kutish" — agent o'zi tekshiradi, odamga tashlamaydi
+            tools = list(WAIT_TOOLS)
         elif not tools:
             kind, note = "manual", "Agentda bu qadam uchun vosita yo'q — buni odam bajaradi."
         if dropped:
@@ -210,11 +250,19 @@ def format_plan(plan: dict, *, with_results: bool = False) -> str:
                 lines.append(f"    → {s['result'][:600]}")
     if plan.get("success"):
         lines += ["", f"**Natija:** {plan['success']}"]
+    dl = (plan.get("meta") or {}).get("deadline_local")
+    if dl:
+        lines.append(f"**Muddat:** {dl}")
     if st == "awaiting_approval":
         lines += ["", "🔒 belgili qadamlar odamlarga yozadi yoki qo'ng'iroq qiladi, shuning uchun reja tasdig'ingizni "
                       f"kutadi. Boshlash: /reja_ok {plan['id']} yoki «ha» deb yozing. Bekor: /reja_bekor {plan['id']}."]
     elif st == "needs_info":
         lines += ["", "Javobingizni yozing — rejani yangilab yuboraman."]
+    elif st == "waiting_owner":
+        own = next((s for s in plan.get("steps") or [] if s["status"] == "owner_wait"), None)
+        if own:
+            lines += ["", f"👤 {own['n']}-qadam sizniki: {own['title']}. Bajarganingizdan keyin /reja_ok {plan['id']} "
+                          "yozing (panelda «Bajardim») — keyingi qadamlarni davom ettiraman."]
     elif st == "blocked" and plan.get("result"):
         lines += ["", f"⚠️ {plan['result']}", f"Qayta urinish: /reja_davom {plan['id']} · bekor: /reja_bekor {plan['id']}"]
     return "\n".join(lines)
@@ -224,19 +272,78 @@ def plan_json(plan: dict) -> dict:
     """Panel uchun."""
     steps = plan.get("steps") or []
     done = sum(1 for s in steps if s["status"] in ("done", "manual", "skipped"))
+    meta = plan.get("meta") or {}
     return {**plan, "status_label": STATUS_LABEL.get(plan["status"], plan["status"]),
-            "progress": {"done": done, "total": len(steps)}}
+            "progress": {"done": done, "total": len(steps)}, "deadline": meta.get("deadline_local") or ""}
 
 
 def _tools_text() -> str:
     return "\n".join(f"  - {k}: {v}" for k, v in TOOL_HELP.items())
 
 
+# ================================================================ muddat
+def _tz(rec: "Recruiter") -> timezone:
+    return timezone(timedelta(hours=rec.cfg.company.utc_offset_hours))
+
+
+def parse_deadline(rec: "Recruiter", text: str) -> datetime | None:
+    """'YYYY-MM-DD HH:MM' yoki 'YYYY-MM-DD' (mahalliy) → UTC. Faqat sana bo'lsa — ish kuni oxiri."""
+    text = (text or "").strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            d = datetime.strptime(text[:19] if fmt.endswith("%S") else text[:16], fmt)
+        except ValueError:
+            continue
+        if fmt == "%Y-%m-%d":
+            hh, mm = (rec.cfg.company.working_hours.end or "18:00").split(":")[:2]
+            d = d.replace(hour=int(hh), minute=int(mm))
+        return d.replace(tzinfo=_tz(rec)).astimezone(timezone.utc)
+    return None
+
+
+def _span(hours: float) -> str:
+    if hours < 1:
+        return f"{max(1, round(hours * 60))} daqiqa"
+    if hours < 48:
+        return f"{round(hours)} soat"
+    return f"{round(hours / 24)} kun"
+
+
+def deadline_check(rec: "Recruiter", out: PlanOut, now: datetime, *, ask: bool = True) -> tuple[str, dict]:
+    """Topshiriqni qabul qilishda muddat realmi? → (rahbarga savol yoki "", meta).
+    Yangi nomzod kerak va muddat MIN_SOURCING_HOURS dan qisqa, AI realistic=false dedi yoki muddat o'tgan — savol."""
+    dl = parse_deadline(rec, out.deadline)
+    if dl is None:
+        return "", {}
+    meta = {"deadline": dl.isoformat(timespec="seconds"),
+            "deadline_local": dl.astimezone(_tz(rec)).strftime("%d.%m.%Y %H:%M")}
+    if not ask:
+        return "", meta
+    hours = (dl - now).total_seconds() / 3600
+    if hours <= 0:
+        problem = f"Muddat ({meta['deadline_local']}) allaqachon o'tgan"
+    elif (out.needs_new_candidates and hours < MIN_SOURCING_HOURS) or not out.realistic:
+        problem = f"Muddatgacha {_span(hours)} qoldi"
+    else:
+        return "", meta
+    note = out.realistic_note.strip() or ("yangi nomzodlar uchun e'lon chiqishi, javoblar va saralash odatda "
+                                          "kamida 2–3 kun oladi")
+    suggest = parse_deadline(rec, out.suggested_deadline)
+    if suggest is None or suggest <= max(now, dl):
+        suggest = now + timedelta(hours=max(MIN_SOURCING_HOURS, 72))
+    sug = suggest.astimezone(_tz(rec)).strftime("%d.%m.%Y")
+    meta["suggested"] = sug
+    q = (f"{DEADLINE_MARK} {problem}: {note.rstrip('.')}. Bu muddatda to'liq natija chiqishi ehtimoli past. "
+         f"Muddatni {sug} gacha uzaytiraymi yoki shu muddatda imkon qadar harakat qilib, natijani boricha beraymi?")
+    return q, meta
+
+
 # ================================================================ reja tuzish
 async def build(rec: "Recruiter", instruction: str, context: str = "") -> PlanOut:
     from . import prompts
     system = prompts.admin_system(rec.cfg, rec.settings.report_lang) + "\n" + PLANNER_RULES.format(tools=_tools_text())
-    text = f"Rahbar topshirig'i:\n{instruction.strip()}"
+    local = _now().astimezone(_tz(rec)).strftime("%Y-%m-%d %H:%M")
+    text = f"Hozir (mahalliy vaqt): {local}\nRahbar topshirig'i:\n{instruction.strip()}"
     if context:
         text += f"\n\nQo'shimcha (rahbar javoblari va oldingi reja):\n{context.strip()}"
     try:
@@ -255,23 +362,26 @@ def _initial_status(steps: list[dict], questions: list[str]) -> tuple[str, bool]
 
 
 async def create_plan(rec: "Recruiter", instruction: str, *, source: str = "telegram",
-                      created_by: str | None = None) -> dict:
+                      created_by: str | None = None, now: datetime | None = None) -> dict:
     out = await build(rec, instruction)
     steps = normalize_steps(out.steps)
     questions = [q for q in out.questions if q.strip()][:5]
     if not steps and not questions:
         questions = ["Topshiriqni biroz batafsilroq yozing: nima kerak, nechta, qachongacha?"]
+    ask, meta = deadline_check(rec, out, now or _now())
+    if ask and steps:     # muddat real emas — boshlashdan oldin rahbardan ko'proq vaqt so'raymiz
+        questions = [ask, *questions][:5]
     status, needs = _initial_status(steps, questions)
     plan = rec.db.add_plan(instruction.strip(), understood=out.understood.strip(), success=out.success.strip(),
                            questions=questions, steps=steps, status=status, needs_approval=needs, source=source,
-                           created_by=created_by)
+                           created_by=created_by, meta=meta)
     if status == "running":
         plan = rec.db.update_plan(plan["id"], approved_at=now_iso())   # type: ignore[assignment]
     log.info("Reja #%s tuzildi: %s qadam, holat %s", plan["id"], len(steps), status)  # type: ignore[index]
     return plan  # type: ignore[return-value]
 
 
-async def revise_plan(rec: "Recruiter", pid: int, extra: str) -> dict:
+async def revise_plan(rec: "Recruiter", pid: int, extra: str, *, now: datetime | None = None) -> dict:
     """Rahbar savollarga javob berdi yoki rejani o'zgartirdi — reja qaytadan tuziladi (bajarilganlar saqlanadi)."""
     plan = rec.db.get_plan(pid)
     if not plan:
@@ -290,12 +400,22 @@ async def revise_plan(rec: "Recruiter", pid: int, extra: str) -> dict:
     for i, s in enumerate(steps, 1):
         s["n"] = i
     questions = [q for q in out.questions if q.strip()][:5]
+    # muddat savoliga rahbar javob berdi — uning qarori qabul qilinadi, qayta so'ralmaydi
+    answered = any(q.startswith(DEADLINE_MARK) for q in plan.get("questions") or [])
+    ask, dmeta = deadline_check(rec, out, now or _now(), ask=not answered)
+    if ask and steps:
+        questions = [ask, *questions][:5]
+    meta = {k: v for k, v in (plan.get("meta") or {}).items()
+            if k not in ("deadline", "deadline_local", "suggested", "overdue_noted")}
+    meta.update(dmeta)
+    if answered:
+        meta["deadline_ack"] = True
     status, needs = _initial_status(steps, questions)
     if status == "running" and not any(s["status"] != "done" for s in steps):
-        status = "done"
+        status = "running"       # qadam qolmagan — tick natija mezonini tekshirib yopadi
     return rec.db.update_plan(pid, instruction=f"{plan['instruction']}\n+ {extra.strip()}"[:4000],
                               understood=out.understood.strip(), success=out.success.strip(), questions=questions,
-                              steps=steps, status=status, needs_approval=needs, result="",
+                              steps=steps, status=status, needs_approval=needs, result="", meta=meta,
                               approved_at=now_iso() if status == "running" else None)  # type: ignore[return-value]
 
 
@@ -305,6 +425,12 @@ def approve(rec: "Recruiter", pid: int) -> dict:
         raise ValueError(f"Reja #{pid} topilmadi")
     if plan["status"] == "needs_info":
         raise ValueError(f"Reja #{pid} uchun avval savollarga javob bering.")
+    if plan["status"] == "waiting_owner":      # rahbar o'z qadamini bajardi — davom etamiz
+        steps = plan["steps"]
+        for s in steps:
+            if s["status"] == "owner_wait":
+                s.update(status="manual", result="Rahbar bajardi", finished_at=now_iso())
+        return rec.db.update_plan(pid, steps=steps, status="running")  # type: ignore[return-value]
     if plan["status"] not in ("awaiting_approval", "paused"):
         raise ValueError(f"Reja #{pid} holati: {STATUS_LABEL.get(plan['status'], plan['status'])}.")
     return rec.db.update_plan(pid, status="running", approved_at=plan.get("approved_at") or now_iso())  # type: ignore[return-value]
@@ -339,7 +465,9 @@ def resume(rec: "Recruiter", pid: int) -> dict:
     for s in steps:
         if s["status"] in ("failed", "running"):
             s.update(status="pending", attempts=0, wait_until=None)
-    return rec.db.update_plan(pid, status="running", steps=steps, result="")  # type: ignore[return-value]
+    meta = dict(plan.get("meta") or {})
+    meta["goal_rounds"] = 0          # natija mezoni yana kutiladi
+    return rec.db.update_plan(pid, status="running", steps=steps, result="", meta=meta)  # type: ignore[return-value]
 
 
 def recover(rec: "Recruiter") -> int:
@@ -355,6 +483,79 @@ def recover(rec: "Recruiter") -> int:
         if changed:
             rec.db.update_plan(plan["id"], steps=steps)
     return n
+
+
+# ================================================================ natija mezoni
+def _meta_add(rec: "Recruiter", pid: int, key: str, ids: list[int]) -> None:
+    """Reja yaratgan topshiriq/e'lon raqamlari — natijani deterministik tekshirish uchun."""
+    if not ids:
+        return
+    p = rec.db.get_plan(pid) or {}
+    meta = dict(p.get("meta") or {})
+    meta[key] = sorted(set(meta.get(key) or []) | set(ids))
+    rec.db.update_plan(pid, meta=meta)
+
+
+def tasks_goal(rec: "Recruiter", plan: dict) -> tuple[bool, str]:
+    """Reja yaratgan HR topshiriqlari bo'yicha (AI'siz): hammasi tayyormi? → (bajarildimi, holat matni)."""
+    from . import hiring
+    met, parts = True, []
+    for tid in (plan.get("meta") or {}).get("task_ids") or []:
+        t = rec.db.get_task(int(tid))
+        if not t or t["status"] == "cancelled":
+            continue
+        p = hiring.progress(rec, t)
+        ok = p["ready"] or t["status"] in ("ready", "delivered")
+        met = met and ok
+        parts.append(f"Topshiriq #{t['id']} ({t['vacancy']}): {p['shortlisted']}/{p['goal']} saralangan"
+                     + ("" if ok else f", jarayonda {p['in_work']} ta"))
+    return met, "; ".join(parts)
+
+
+async def ai_goal(rec: "Recruiter", plan: dict) -> tuple[bool | None, str]:
+    """AI vositalar bilan natija mezonini tekshiradi. Qaror bermasa yoki xato bo'lsa — (None, "")."""
+    from . import admin as admin_mod
+    from . import prompts
+    agent = admin_mod.AdminAgent(rec)
+    agent._owner = owner_key(plan)
+    verdict: list = [None, ""]
+
+    async def handler(name: str, args: dict) -> str:
+        if name == "goal_met":
+            verdict[:] = [True, str(args.get("summary") or "")[:800]]
+            return "Qabul qilindi. To'xta."
+        if name == "goal_not_met":
+            verdict[:] = [False, str(args.get("progress") or "")[:800]]
+            return "Qabul qilindi. To'xta."
+        if name not in READ_TOOLS:
+            return "Bu tekshiruvda faqat o'qish vositalari bor."
+        res, _files = await agent._run_tool(name, args)
+        return res
+
+    admin_tools = {t["name"]: t for t in admin_mod.TOOLS}
+    tools = [admin_tools[n] for n in sorted(READ_TOOLS - {"shortlist_report"}) if n in admin_tools] + GOAL_TOOLS
+    lines = [f"{s['n']}. {s['title']} — {s['status']}: {s.get('result') or ''}" for s in plan["steps"]]
+    user = (f"Rahbar topshirig'i: {plan['instruction']}\nTushunilgan maqsad: {plan.get('understood')}\n"
+            f"NATIJA MEZONI: {plan.get('success')}\n\nQadamlar natijasi:\n" + "\n".join(lines))
+    system = prompts.admin_system(rec.cfg, rec.settings.report_lang) + "\n" + VERIFY_RULES
+    try:
+        await rec.llm.run_tools(system=system, messages=[{"role": "user", "content": user}], tools=tools,
+                                handler=handler, purpose="plan_verify", effort="low", max_iterations=6)
+    except Exception as e:  # noqa: BLE001 — tekshiruv bo'lmasa deterministik natija bilan qolamiz
+        log.info("Reja #%s natijasini AI tekshira olmadi: %s", plan["id"], e)
+        return None, ""
+    return verdict[0], verdict[1]
+
+
+async def check_goal(rec: "Recruiter", plan: dict) -> tuple[bool, str]:
+    """Reja haqiqatan bajarildimi: avval topshiriqlar (deterministik), keyin AI tekshiruvi."""
+    ok, why = tasks_goal(rec, plan)
+    if not ok:
+        return False, why
+    verdict, text = await ai_goal(rec, plan)
+    if verdict is False:
+        return False, text or why
+    return True, text or why
 
 
 # ================================================================ bajarish
@@ -407,11 +608,15 @@ async def execute_step(rec: "Recruiter", plan: dict, step: dict, *, apply_link: 
             if slug not in rec.cfg.vacancies:
                 return f"Vakansiya topilmadi. Mavjud: {', '.join(rec.cfg.vacancies) or 'yo`q'}"
             post = await hiring.draft_post(rec, slug, None, apply_link(0) if apply_link else "")
+            _meta_add(rec, plan["id"], "post_ids", [post["id"]])
             return f"E'lon qoralamasi #{post['id']} panel «Tasdiqlar» bo'limida — kanalga tasdiqlangach chiqadi."
         if name == "notify_lead":
             await rec.notify(f"📋 Reja #{plan['id']}: {str(args.get('text') or '')[:3500]}")
             return "Rahbarga yuborildi."
+        before = max((t["id"] for t in rec.db.list_tasks(None)), default=0) if name == "create_hiring_task" else 0
         res, files = await agent._run_tool(name, args)
+        if name == "create_hiring_task":
+            _meta_add(rec, plan["id"], "task_ids", [t["id"] for t in rec.db.list_tasks(None) if t["id"] > before])
         if files:
             await rec.notify(f"📋 Reja #{plan['id']} — {step['title']}: fayllar", files)
             res += f"\n({len(files)} ta fayl rahbarga yuborildi)"
@@ -437,8 +642,13 @@ def _reaches_people(step: dict) -> bool:
     return any(t in REACH_TOOLS for t in step["tools"])
 
 
-def _final_report(plan: dict) -> str:
-    lines = [f"✅ **Reja #{plan['id']} bajarildi**", f"{plan.get('understood') or plan['instruction']}", ""]
+def _final_report(plan: dict, verified: str = "") -> str:
+    lines = [f"✅ **Reja #{plan['id']} bajarildi**", f"{plan.get('understood') or plan['instruction']}"]
+    if plan.get("success"):
+        lines.append(f"**Natija mezoni bajarildi:** {plan['success']}")
+    if verified:
+        lines.append(f"**Tekshiruv:** {verified}")
+    lines.append("")
     for s in plan["steps"]:
         lines.append(f"{STEP_ICON.get(s['status'], '•')} {s['n']}. {s['title']}")
         if s.get("result"):
@@ -449,6 +659,50 @@ def _final_report(plan: dict) -> str:
     return "\n".join(lines)
 
 
+async def finish(rec: "Recruiter", pid: int) -> dict:
+    """Qadamlar tugadi: natija mezoni HAQIQATAN bajarilgandagina "bajarildi". Aks holda reja ochiq qoladi —
+    mezonni kutish qadami qo'shiladi (bir marta); yana bajarilmasa — rahbarga halol holat va savol."""
+    plan = rec.db.get_plan(pid)
+    assert plan is not None
+    ok, why = await check_goal(rec, plan)
+    if ok:
+        plan = rec.db.update_plan(pid, status="done", result=f"Natija mezoni bajarildi. {why}".strip())  # type: ignore[assignment]
+        await rec.notify(_final_report(plan, why))  # type: ignore[arg-type]
+        return plan  # type: ignore[return-value]
+    meta = dict(plan.get("meta") or {})
+    why = why or "natija mezoni hali bajarilmagan"
+    if int(meta.get("goal_rounds") or 0) < 1:
+        meta["goal_rounds"] = int(meta.get("goal_rounds") or 0) + 1
+        steps = plan["steps"]
+        deliver = sorted({t for s in steps for t in s.get("tools") or [] if t in ("shortlist_report", "notify_lead")})
+        extra = [{"title": "Natija mezoniga yetishni kutish", "tools": list(WAIT_TOOLS), "kind": "wait",
+                  "detail": f"Mezon: {plan.get('success')}. Hozir: {why}. Mezon to'liq bajarilmaguncha step_done "
+                            "chaqirma — step_wait bilan holatni yoz."},
+                 {"title": "Tayyor natijani rahbarga topshirish", "tools": deliver or ["shortlist_report", "notify_lead"],
+                  "kind": "auto", "detail": "Saralangan nomzodlar ro'yxatini barcha muhim ma'lumotlari va fayllari "
+                                            "bilan rahbarga yubor."}]
+        new = normalize_steps(extra)
+        for i, s in enumerate(new, len(steps) + 1):
+            s["n"] = i
+        plan = rec.db.update_plan(pid, steps=steps + new, meta=meta, status="running")  # type: ignore[assignment]
+        dl = meta.get("deadline_local")
+        await rec.notify(f"⏳ Reja #{pid} hali bajarilmadi: {why}.\nMezon: {plan.get('success')}\n"  # type: ignore[union-attr]
+                         "Mezonga yetguncha nomzodlarni kuzatib boraman, tayyor bo'lgach to'liq ro'yxatni yuboraman."
+                         + (f" Muddat: {dl}." if dl else ""))
+        return plan  # type: ignore[return-value]
+    reason = f"Natija mezoniga yetilmadi: {why}"
+    plan = rec.db.update_plan(pid, status="blocked", result=reason)  # type: ignore[assignment]
+    await rec.notify(f"⚠️ Reja #{pid} yakunlanmadi. {why}\nMezon: {plan.get('success')}\n"  # type: ignore[union-attr]
+                     f"Nima qilay: muddatni uzaytirish uchun yangi sanani yozing (kutishni davom ettiraman: "
+                     f"/reja_davom {pid}) yoki bekor qiling: /reja_bekor {pid}.")
+    return plan  # type: ignore[return-value]
+
+
+def _reports_goal(step: dict) -> bool:
+    """Bu qadamning "bajarildi"si natija mezoniga bog'liq: kutish yoki saralanganlar hisoboti."""
+    return step["kind"] == "wait" or "shortlist_report" in (step.get("tools") or [])
+
+
 async def run_plan_step(rec: "Recruiter", plan: dict, *, apply_link: Callable | None = None,
                         now: datetime | None = None) -> bool:
     """Rejaning navbatdagi qadami. Qadam bajarilgan bo'lsa True (kutish/vaqt kelmagan bo'lsa False)."""
@@ -456,12 +710,19 @@ async def run_plan_step(rec: "Recruiter", plan: dict, *, apply_link: Callable | 
     steps = plan["steps"]
     step = next((s for s in steps if s["status"] in ("pending", "waiting", "running")), None)
     if step is None:
-        plan = rec.db.update_plan(plan["id"], status="done", result="Barcha qadamlar bajarildi")  # type: ignore[assignment]
-        await rec.notify(_final_report(plan))  # type: ignore[arg-type]
+        await finish(rec, plan["id"])
         return True
     due = parse_iso(step.get("wait_until"))
     if due and due > now:
         return False
+    if step["kind"] == "manual" and any(s["kind"] != "manual" for s in steps if s["n"] > step["n"]):
+        # rahbar qadami keyingi ishlardan oldin — reja uni kutadi (o'tib ketib "bajarildi" demaydi)
+        step.update(status="owner_wait", result=step.get("result") or "Rahbar/HR bajaradi")
+        rec.db.update_plan(plan["id"], steps=steps, status="waiting_owner")
+        await rec.notify(f"👤 Reja #{plan['id']}, {step['n']}-qadam sizniki: {step['title']}\n{step['detail']}\n"
+                         f"Bajarganingizdan keyin /reja_ok {plan['id']} yozing (panelda «Bajardim») — keyingi "
+                         "qadamlarni davom ettiraman.")
+        return True
     if step["kind"] == "manual":
         step.update(status="manual", finished_at=now_iso(), result=step.get("result") or "Rahbar/HR bajaradi")
         rec.db.update_plan(plan["id"], steps=steps)
@@ -496,6 +757,11 @@ async def run_plan_step(rec: "Recruiter", plan: dict, *, apply_link: Callable | 
         step["status"] = "pending" if latest["status"] == "paused" else step["status"]
         rec.db.update_plan(plan["id"], steps=steps)
         return True
+    if out.kind == "done" and _reports_goal(step):
+        ok, why = tasks_goal(rec, latest or plan)
+        if not ok:       # AI "bajarildi" dedi, lekin topshiriq mezoni to'lmagan — kutishda davom
+            out.kind, out.minutes = "wait", GOAL_RECHECK_MINUTES
+            out.text = f"{why} (mezon hali to'lmagan)"
     if out.kind == "done":
         step.update(status="done", result=out.text, finished_at=now_iso(), wait_until=None)
     elif out.kind == "wait":
@@ -518,15 +784,44 @@ async def run_plan_step(rec: "Recruiter", plan: dict, *, apply_link: Callable | 
         return True
     rec.db.update_plan(plan["id"], steps=steps)
     if out.kind == "done" and not any(s["status"] in ("pending", "waiting", "running") for s in steps):
-        plan = rec.db.update_plan(plan["id"], status="done", result="Barcha qadamlar bajarildi")  # type: ignore[assignment]
-        await rec.notify(_final_report(plan))  # type: ignore[arg-type]
+        await finish(rec, plan["id"])
     return True
+
+
+async def _watch(rec: "Recruiter", now: datetime) -> None:
+    """Muddati o'tgan rejalar — rahbarga bir marta halol xabar; rahbar qadami (e'lon tasdig'i) bajarilgan bo'lsa —
+    reja o'zi davom etadi."""
+    for plan in rec.db.list_plans(("running", "waiting_owner")):
+        meta = dict(plan.get("meta") or {})
+        dl = parse_iso(meta.get("deadline"))
+        if dl and now > dl and not meta.get("overdue_noted"):
+            meta["overdue_noted"] = True
+            rec.db.update_plan(plan["id"], meta=meta)
+            _ok, why = tasks_goal(rec, plan)
+            await rec.notify(f"⏰ Reja #{plan['id']} muddati ({meta.get('deadline_local')}) o'tdi, natija mezoni hali "
+                             f"bajarilmagan{': ' + why if why else ''}.\nIshni davom ettiryapman. Muddatni uzaytirish "
+                             f"uchun yangi sanani yozing yoki bekor qiling: /reja_bekor {plan['id']}.")
+        if plan["status"] != "waiting_owner" or not meta.get("post_ids"):
+            continue
+        own = next((s for s in plan["steps"] if s["status"] == "owner_wait"), None)
+        text = f"{own['title']} {own['detail']}".lower() if own else ""
+        if not own or not any(w in text for w in ("e'lon", "elon", "eʼlon", "e`lon", "объявлен", "post")):
+            continue
+        posts = [rec.db.get_post(int(i)) for i in meta["post_ids"]]
+        if posts and all(p and p["status"] in ("sending", "sent") for p in posts):
+            own.update(status="manual", result="E'lon panelda tasdiqlandi va kanallarga chiqarildi",
+                       finished_at=now_iso())
+            rec.db.update_plan(plan["id"], steps=plan["steps"], status="running")
 
 
 async def tick(rec: "Recruiter", apply_link: Callable | None = None, now: datetime | None = None) -> int:
     """Scheduler chaqiradi: faol rejalar bo'yicha bir nechta qadam. Bajarilgan qadamlar soni."""
     if rec.paused or rec.llm.blocked():
         return 0
+    try:
+        await _watch(rec, now or _now())
+    except Exception:  # noqa: BLE001
+        log.exception("Rejalar muddatini tekshirishda xato")
     n = 0
     for plan in sorted(rec.db.list_plans(("running",)), key=lambda p: p["id"]):
         while n < STEPS_PER_TICK and plan and plan["status"] == "running":   # ketma-ket qadamlar kutmasdan

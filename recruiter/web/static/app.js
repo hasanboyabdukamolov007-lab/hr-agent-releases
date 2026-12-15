@@ -500,10 +500,10 @@ async function pageTasks() {
 }
 
 // ------------------------------------------------------------------ rahbar topshiriqlari (reja bilan)
-const PLAN_ICON = {pending: "○", running: "◐", waiting: "⏳", done: "✓", failed: "✗", manual: "👤", skipped: "–"};
-const PLAN_BADGE = {needs_info: "warn", awaiting_approval: "warn", running: "", paused: "", blocked: "bad", done: "ok", cancelled: ""};
+const PLAN_ICON = {pending: "○", running: "◐", waiting: "⏳", done: "✓", failed: "✗", manual: "👤", owner_wait: "👤⏳", skipped: "–"};
+const PLAN_BADGE = {needs_info: "warn", awaiting_approval: "warn", waiting_owner: "warn", running: "", paused: "", blocked: "bad", done: "ok", cancelled: ""};
 function planCard(p) {
-  const st = p.status, active = ["needs_info", "awaiting_approval", "running", "paused", "blocked"].includes(st);
+  const st = p.status, active = ["needs_info", "awaiting_approval", "waiting_owner", "running", "paused", "blocked"].includes(st);
   const steps = (p.steps || []).map((s) => {
     const tag = s.needs_approval ? " 🔒" : s.kind === "manual" ? ` <span class="faint">(${t("plan.manual")})</span>` : s.kind === "wait" ? ` <span class="faint">(${t("plan.wait")})</span>` : "";
     return `<li><span title="${esc(s.status)}">${PLAN_ICON[s.status] || "○"}</span> <b>${esc(s.title)}</b>${tag}
@@ -512,6 +512,7 @@ function planCard(p) {
   const qs = st === "needs_info" && (p.questions || []).length ? `<div class="notice small"><b>${t("plan.questions")}:</b><ol style="margin:6px 0 0 18px;padding:0">${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : "";
   const btns = [];
   if (st === "awaiting_approval") btns.push(`<button class="btn sm primary" data-pa="approve">${t("plan.approve")}</button>`);
+  if (st === "waiting_owner") btns.push(`<button class="btn sm primary" data-pa="approve">${t("plan.owner_done")}</button>`);
   if (st === "running") btns.push(`<button class="btn sm" data-pa="pause">${t("plan.pause")}</button>`);
   if (st === "paused" || st === "blocked") btns.push(`<button class="btn sm primary" data-pa="resume">${t("plan.resume")}</button>`);
   if (active) btns.push(`<button class="btn sm bad" data-pa="cancel">${t("plan.cancel")}</button>`);
@@ -522,8 +523,9 @@ function planCard(p) {
     <div style="margin:6px 0"><span class="faint small">${t("plan.understood")}:</span> ${esc(p.understood || p.instruction)}</div>
     ${qs}${steps ? `<ol style="list-style:none;margin:6px 0;padding:0;display:grid;gap:6px">${steps}</ol>` : ""}
     ${p.success ? `<div class="small muted">${t("plan.success")}: ${esc(p.success)}</div>` : ""}
+    ${p.deadline ? `<div class="small muted">${t("plan.deadline")}: <b>${esc(p.deadline)}</b></div>` : ""}
     ${st === "awaiting_approval" && (p.steps || []).some((s) => s.needs_approval) ? `<div class="hint small">${t("plan.approve_hint")}</div>` : ""}
-    ${p.result && st === "done" ? `<div class="notice small" style="white-space:pre-wrap">${esc(p.result)}</div>` : ""}
+    ${p.result && (st === "done" || st === "blocked") ? `<div class="notice small" style="white-space:pre-wrap">${esc(p.result)}</div>` : ""}
     ${active ? `<div class="row" style="margin-top:8px"><input class="input" data-pr placeholder="${esc(t("plan.answer_ph"))}"><button class="btn sm" data-pa="revise">${t("plan.revise")}</button></div>` : ""}
     ${btns.length ? `<div class="row wrap" style="margin-top:8px">${btns.join("")}</div>` : ""}
     ${pr.total ? `<div class="bar ${st === "blocked" ? "bad" : st === "done" ? "ok" : ""}"><i style="width:${Math.max(2, Math.round(100 * pr.done / pr.total))}%"></i></div>` : ""}</div>`;
