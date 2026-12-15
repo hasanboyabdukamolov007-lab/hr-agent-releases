@@ -215,3 +215,8 @@ if __name__ == "__main__":
                 failed += 1
                 print(f"✘ {name}: {type(e).__name__}: {e}")
     sys.exit(1 if failed else 0)
+
+
+def test_updater_checks_every_15_minutes():
+    from recruiter import updater
+    assert updater.INTERVAL == 15 * 60
