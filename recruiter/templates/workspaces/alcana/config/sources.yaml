@@ -1,0 +1,24 @@
+# NOMZOD MANBALARI — kuzatiladigan Telegram kanal/guruhlari, outreach limitlari, kunlik hisobot.
+
+monitor_chats: []
+keywords:
+- ish qidir
+- ish kerak
+- ishga kiraman
+- rezyume
+- rezume
+- ishu rabotu
+- ishchu rabotu
+- ischu rabotu
+- tajribam
+- opyt raboty
+- '#ishqidiraman'
+min_match_score: 60
+auto_outreach: false
+daily_outreach_limit: 15
+outreach_interval_seconds:
+- 120.0
+- 300.0
+allow_phone_outreach: false
+post_chats: []
+daily_report_time: 09:00

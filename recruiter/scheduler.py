@@ -1,0 +1,143 @@
+"""Fon vazifalari: javobsiz qolgan xabarlar, eslatmalar, kunlik hisobot, outreach."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+from . import hiring, reports
+from .db import parse_iso
+from .stages import IN_PROGRESS
+from .textutil import local_now, within_hours
+
+if TYPE_CHECKING:
+    from .core import Recruiter
+    from .telegram_agent import TelegramAgent
+
+log = logging.getLogger("recruiter.scheduler")
+RECOVER_AFTER = timedelta(minutes=3)
+
+
+class Scheduler:
+    def __init__(self, rec: "Recruiter", telegram: "TelegramAgent | None" = None, interval: float = 60):
+        self.rec = rec
+        self.telegram = telegram
+        self.interval = interval
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception:  # noqa: BLE001
+                log.exception("Scheduler xatosi")
+            await asyncio.sleep(self.interval)
+
+    async def tick(self) -> None:
+        if self.rec.llm.blocked():          # AI limiti tugagan — faqat AI'siz hisobotlar
+            await self._daily_report()
+            return
+        await self._retry_evaluations()
+        link = self.telegram.apply_link if self.telegram is not None else None
+        try:
+            await hiring.tick(self.rec, link)
+        except Exception:  # noqa: BLE001
+            log.exception("Topshiriqlar tekshiruvi xatosi")
+        if self.rec.paused:
+            await self._daily_report()
+            return
+        if self.telegram is not None:
+            await self._recover_unanswered()
+            c = self.rec.cfg.company
+            if within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end):
+                await self._followups()
+                await self._rejections()
+                await self.telegram.outreach_step()
+        await self._daily_report()
+
+    async def _retry_evaluations(self) -> None:
+        """Xato yoki limit sababli chala qolgan baholashlarni qayta urinish (har biriga ko'pi bilan 5 marta)."""
+        for c in self.rec.db.list_candidates(limit=2000, order="updated"):
+            prog = c.get("progress") or {}
+            if prog.get("eval_pending") and int(prog.get("eval_attempts", 0)) < 5 and c.get("vacancy"):
+                log.info("Baholash qayta urinilmoqda: nomzod #%s", c["id"])
+                await self.rec.evaluate_and_notify(c["id"])
+                if self.rec.llm.blocked():
+                    return
+
+    async def _rejections(self) -> None:
+        """Rad etilganlarga muloyim javob — kompaniya sozlamasida notify_rejected yoqilgan bo'lsa."""
+        c = self.rec.cfg.company
+        if not c.notify_rejected:
+            return
+        now = datetime.now(timezone.utc)
+        for cand in self.rec.db.list_candidates(channel="telegram", stages=["rejected"], limit=500, order="updated"):
+            if cand["ai_paused"] or cand["opted_out"] or (cand.get("progress") or {}).get("rejection_sent"):
+                continue
+            ev = self.rec.db.latest_evaluation(cand["id"])
+            done = parse_iso(ev["created_at"]) if ev else None
+            if not done or now - done < timedelta(hours=c.reject_after_hours):
+                continue
+            try:
+                await self.rec.send_rejection(cand["id"])
+            except Exception:  # noqa: BLE001
+                log.exception("Rad javobi yuborilmadi #%s", cand["id"])
+
+    async def _recover_unanswered(self) -> None:
+        """Dastur qayta ishga tushganda yoki xato bo'lganda javobsiz qolgan nomzodlarga javob berish."""
+        now = datetime.now(timezone.utc)
+        for c in self.rec.db.list_candidates(channel="telegram", limit=2000, order="updated"):
+            if not self.rec.should_reply(c) or (c.get("progress") or {}).get("fails", 0) >= 3:
+                continue
+            last = parse_iso(c.get("last_candidate_at"))
+            if not last or now - last < RECOVER_AFTER or self.telegram.is_busy(c["id"]):  # type: ignore[union-attr]
+                continue
+            if self.rec.has_unanswered(c["id"]):
+                log.info("Javobsiz xabar: nomzod #%s", c["id"])
+                await self.rec.process(c["id"])
+
+    async def _followups(self) -> None:
+        f = self.rec.cfg.company.followup
+        now = datetime.now(timezone.utc)
+        for c in self.rec.db.list_candidates(channel="telegram", stages=IN_PROGRESS, limit=2000, order="updated"):
+            if c["ai_paused"] or c["opted_out"]:
+                continue
+            last_msg = self.rec.db.last_message(c["id"])
+            if not last_msg or last_msg["role"] not in ("agent", "hr"):
+                continue
+            last_agent = parse_iso(c.get("last_agent_at"))
+            if not last_agent:
+                continue
+            idle = now - last_agent
+            if c["followups"] < f.max_count and idle >= timedelta(hours=f.after_hours):
+                # Hisoblagichni oldin oshiramiz: xato bo'lsa ham nomzodga qayta-qayta yozib yubormaslik uchun
+                self.rec.db.update_candidate(c["id"], followups=c["followups"] + 1)
+                try:
+                    res = await self.rec.interviewer.followup(c)
+                    if res.reply:
+                        await self.rec.deliver(c, res.reply, kind="followup")
+                except Exception:  # noqa: BLE001
+                    log.exception("Eslatma yuborilmadi #%s", c["id"])
+            elif c["followups"] >= f.max_count and idle >= timedelta(hours=f.unresponsive_after_hours):
+                self.rec.db.set_stage(c["id"], "unresponsive", f"{f.unresponsive_after_hours:g} soat javob yo'q")
+
+    async def _daily_report(self) -> None:
+        at = (self.rec.cfg.sources.daily_report_time or "").strip()
+        if not at or not self.rec.notifiers:
+            return
+        now = local_now(self.rec.cfg.company.utc_offset_hours)
+        try:
+            hh, mm = (int(x) for x in at.split(":"))
+        except ValueError:
+            log.error("sources.yaml: daily_report_time noto'g'ri ('%s'), HH:MM bo'lishi kerak", at)
+            return
+        today = now.strftime("%Y-%m-%d")
+        if (now.hour, now.minute) < (hh, mm) or self.rec.db.kv_get("last_daily_report") == today:
+            return
+        self.rec.db.kv_set("last_daily_report", today)
+        text = reports.pipeline_text(self.rec.cfg, self.rec.db)
+        for v in self.rec.cfg.open_vacancies():
+            if reports.ranked(self.rec.db, v.slug, ("shortlisted",)):
+                text += "\n\n" + reports.shortlist_text(self.rec.cfg, self.rec.db, v.slug, 3)
+        xlsx = reports.export_xlsx(self.rec.cfg, self.rec.db, self.rec.settings.reports_dir)
+        await self.rec.notify(text, [xlsx])

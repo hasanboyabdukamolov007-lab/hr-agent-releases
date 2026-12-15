@@ -1,0 +1,312 @@
+"""Ilova sozlamalari, agentlar (workspace) va fayl yo'llari.
+
+Har bir panel foydalanuvchisining o'z agenti (workspace) bor: o'z Telegram akkaunti, vakansiyalari, nomzodlar bazasi.
+    <DATA>/app.db                         foydalanuvchilar, sessiyalar, sozlamalar (store.py)
+    <DATA>/workspaces/<slug>/config/      kompaniya, vakansiyalar, bilimlar bazasi (YAML/MD)
+    <DATA>/workspaces/<slug>/skills/      (ixtiyoriy) kompaniyaga xos metodika
+    <DATA>/<slug>/                        recruiter.db, media, nomzod fayllari, hisobotlar
+<DATA> — Windows'da %LOCALAPPDATA%\\HR-Agent (o'rnatilgan dastur papkasiga hech narsa yozilmaydi).
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = PACKAGE_DIR.parent
+TEMPLATES_DIR = PACKAGE_DIR / "templates" / "workspaces"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+APP_NAME = "HR-Agent"
+
+# Gemini modellari (2026-yil dekabr holatiga ko'ra Google hujjatlarida yangi loyihalar uchun tavsiya etilganlar)
+DEFAULT_MODEL = "gemini-3.8-flash"            # baholash, vakansiya tuzish, rahbar buyruqlari — sifat
+DEFAULT_CHAT_MODEL = "gemini-3.5-flash-lite"  # nomzod bilan yozishma, kanal postlarini saralash — tez va arzon
+DEFAULT_STT_MODEL = "gemini-3.5-flash-lite"   # ovozli xabar → matn
+DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts"    # matn → ovoz (o'zbek, rus, ingliz)
+DEFAULT_LIVE_MODEL = "gemini-4-live"          # jonli ovozli qo'ng'iroq (Gemini Live, nutq → nutq)
+DEFAULT_LIVE_MAX_MINUTES = 10                 # bitta qo'ng'iroqning eng uzoq davomiyligi
+DEFAULT_LIVE_SILENCE_MS = 2000                # suhbatdosh shuncha jim tursa — agent javob beradi (Gemini VAD)
+LIVE_SILENCE_RANGE = (500, 5000)
+
+
+class WorkspaceError(ValueError):
+    pass
+
+
+def _default_data_root() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
+    return Path.home() / ".local" / "share" / APP_NAME.lower()
+
+
+def data_root() -> Path:
+    return Path(os.environ.get("HR_AGENT_DATA") or os.environ.get("DATA_DIR") or _default_data_root()).expanduser()
+
+
+def workspaces_dir() -> Path:
+    return data_root() / "workspaces"
+
+
+_STORE = None
+
+
+def get_store():
+    """Jarayon uchun yagona AppStore (data_root o'zgarsa — yangisi)."""
+    global _STORE
+    from .store import AppStore
+    path = data_root() / "app.db"
+    if _STORE is None or _STORE.path != path:
+        _STORE = AppStore(path)
+    return _STORE
+
+
+def slugify(name: str) -> str:
+    from .textutil import to_latin
+    s = re.sub(r"[^a-z0-9]+", "-", to_latin(name).replace("'", "")).strip("-")
+    return (s or "agent")[:40].strip("-")
+
+
+def list_templates() -> list[str]:
+    if not TEMPLATES_DIR.is_dir():
+        return []
+    return sorted(p.name for p in TEMPLATES_DIR.iterdir() if (p / "config" / "company.yaml").exists())
+
+
+def list_workspaces() -> list[str]:
+    d = workspaces_dir()
+    if not d.is_dir():
+        return []
+    return sorted(p.name for p in d.iterdir()
+                  if p.is_dir() and not p.name.startswith(("_", ".")) and (p / "config" / "company.yaml").exists())
+
+
+def create_workspace(slug: str, *, template: str | None = None, company_name: str | None = None) -> Path:
+    """Yangi agent papkasi: shablondan (masalan, alcana) nusxa yoki bo'sh kompaniya profili."""
+    if not SLUG_RE.match(slug):
+        raise WorkspaceError(f"Noto'g'ri agent kodi: '{slug}'")
+    ws = workspaces_dir() / slug
+    if (ws / "config" / "company.yaml").exists():
+        return ws
+    ws.mkdir(parents=True, exist_ok=True)
+    src = TEMPLATES_DIR / template if template else None
+    if src and (src / "config").is_dir():
+        shutil.copytree(src / "config", ws / "config", dirs_exist_ok=True)
+        if (src / "skills").is_dir():
+            shutil.copytree(src / "skills", ws / "skills", dirs_exist_ok=True)
+        if company_name:
+            import yaml
+            p = ws / "config" / "company.yaml"
+            data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            if data.get("name") != company_name:
+                data["name"] = company_name
+                p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
+    else:
+        from .configio import create_config
+        create_config(ws / "config", company_name or slug)
+    return ws
+
+
+def unique_slug(base: str) -> str:
+    base = slugify(base) or "agent"
+    if len(base) < 2:
+        base = f"{base}-agent"
+    existing = set(list_workspaces())
+    slug, n = base, 2
+    while slug in existing:
+        slug = f"{base}-{n}"
+        n += 1
+    return slug
+
+
+def _ids(raw) -> list[int]:
+    if isinstance(raw, list):
+        raw = ",".join(str(x) for x in raw)
+    out: list[int] = []
+    for part in str(raw or "").replace(";", ",").split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit():
+            out.append(int(part))
+    return out
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+@dataclass
+class Settings:
+    workspace: str
+    workspace_dir: Path
+    model: str
+    fast_model: str
+    data_dir: Path
+    tg_api_id: int | None
+    tg_api_hash: str | None
+    tg_owner_ids: list[int]
+    tg_report_chat: str | None
+    tg_handle_existing: bool
+    transcriber: str
+    gemini_api_key: str | None
+    gemini_model: str
+    gemini_rpm: int
+    tts_model: str
+    whisper_model: str
+    web_host: str = "127.0.0.1"
+    web_port: int = 8765
+    web_token: str = ""
+    report_lang: str = "uz"                  # baholash/hisobot matnlari tili (HR paneli tili)
+    tg_session: str | None = None             # Telethon StringSession (maxfiy)
+    live_calls: bool = False                  # Telegram qo'ng'iroqlariga jonli AI javobi (ixtiyoriy, standart — o'chiq)
+    live_model: str = DEFAULT_LIVE_MODEL
+    live_max_minutes: int = DEFAULT_LIVE_MAX_MINUTES
+    live_silence_ms: int = DEFAULT_LIVE_SILENCE_MS
+    extra: dict = field(default_factory=dict)
+
+    @property
+    def config_dir(self) -> Path:
+        return self.workspace_dir / "config"
+
+    @property
+    def skills_dir(self) -> Path:
+        return self.workspace_dir / "skills"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "recruiter.db"
+
+    @property
+    def media_dir(self) -> Path:
+        return self.data_dir / "media"
+
+    @property
+    def files_dir(self) -> Path:
+        return self.data_dir / "files"
+
+    @property
+    def reports_dir(self) -> Path:
+        return self.data_dir / "reports"
+
+    @property
+    def history_dir(self) -> Path:
+        return self.workspace_dir / "config_history"
+
+    @property
+    def telegram_enabled(self) -> bool:
+        return bool(self.tg_api_id and self.tg_api_hash and self.tg_session)
+
+    def refresh_gemini_key(self) -> str | None:
+        """Kalit panelda qo'shilsa yoki almashtirilsa — qayta ishga tushirmasdan ishlaydi."""
+        key = read_gemini_key(self.workspace)
+        if key:
+            self.gemini_api_key = key
+        return self.gemini_api_key
+
+
+def read_gemini_key(workspace: str | None = None) -> str | None:
+    try:
+        key = get_store().get(workspace or "_global", "gemini_api_key")
+    except Exception:  # noqa: BLE001
+        key = None
+    return (key or _env("GEMINI_API_KEY")) or None
+
+
+def _minutes(raw) -> int:
+    try:
+        return min(60, max(1, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_LIVE_MAX_MINUTES
+
+
+def _silence_ms(raw) -> int:
+    try:
+        return min(LIVE_SILENCE_RANGE[1], max(LIVE_SILENCE_RANGE[0], int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_LIVE_SILENCE_MS
+
+
+def live_settings(workspace: str) -> dict:
+    """Jonli qo'ng'iroq sozlamalari — har chaqiruvda ombordan yangidan o'qiladi (panelda o'zgarsa darhol kuchga kiradi).
+    Kalitlar (app.db, agent doirasida): live_calls (bool), live_model (str), live_max_minutes (int),
+    live_silence_ms (int, javobdan oldingi pauza)."""
+    try:
+        store = get_store()
+        raw = {k: store.get(workspace, k) for k in ("live_calls", "live_model", "live_max_minutes",
+                                                       "live_silence_ms")}
+    except Exception:  # noqa: BLE001
+        raw = {}
+    on = raw.get("live_calls")
+    return {"live_calls": on is True or str(on).strip().lower() in ("1", "true", "yes", "on"),
+            "live_model": str(raw.get("live_model") or _env("GEMINI_LIVE_MODEL") or DEFAULT_LIVE_MODEL),
+            "live_max_minutes": _minutes(raw.get("live_max_minutes") or DEFAULT_LIVE_MAX_MINUTES),
+            "live_silence_ms": _silence_ms(raw.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS)}
+
+
+def missing_key_message() -> str:
+    return ("Gemini API kaliti kiritilmagan. Sozlamalar → AI bo'limida kalitni kiriting "
+            "(aistudio.google.com → Get API key). Kalit saqlangach agent bir daqiqa ichida o'zi ishlay boshlaydi.")
+
+
+def load_settings(workspace: str | None = None) -> Settings:
+    """Agent sozlamalari: panel ombori (app.db) → muhit o'zgaruvchilari (ishlab chiquvchi uchun) → standart."""
+    store = get_store()
+    existing = list_workspaces()
+    slug = (workspace or _env("RECRUITER_WORKSPACE") or "").strip()
+    if not slug:
+        if len(existing) == 1:
+            slug = existing[0]
+        elif not existing:
+            raise WorkspaceError("Hali birorta agent yaratilmagan — panelda ro'yxatdan o'ting.")
+        else:
+            raise WorkspaceError("Bir nechta agent bor — tanlang: -w <kod>. Mavjud: " + ", ".join(existing))
+    if not SLUG_RE.match(slug):
+        raise WorkspaceError(f"Noto'g'ri agent kodi: '{slug}'")
+    ws_dir = workspaces_dir() / slug
+    if not (ws_dir / "config" / "company.yaml").exists():
+        raise WorkspaceError(f"'{slug}' agenti topilmadi (mavjud: {', '.join(existing) or 'yo`q'})")
+    data_dir = ws_dir / "data"
+    for d in (data_dir, data_dir / "media", data_dir / "files", data_dir / "reports"):
+        d.mkdir(parents=True, exist_ok=True)
+
+    def g(key: str, env: str = "", default=None):
+        v = store.get(slug, key)
+        if v in (None, ""):
+            v = _env(env) if env else None
+        return v if v not in (None, "") else default
+
+    api_id = str(g("tg_api_id", "TG_API_ID", "") or "")
+    rpm = str(g("gemini_rpm", "GEMINI_RPM", "") or "")
+    return Settings(
+        workspace=slug,
+        workspace_dir=ws_dir,
+        model=g("model", "RECRUITER_MODEL", DEFAULT_MODEL),
+        fast_model=g("chat_model", "RECRUITER_FAST_MODEL", DEFAULT_CHAT_MODEL),
+        data_dir=data_dir,
+        tg_api_id=int(api_id) if api_id.isdigit() else None,
+        tg_api_hash=g("tg_api_hash", "TG_API_HASH"),
+        tg_owner_ids=_ids(g("tg_owner_ids", "TG_OWNER_IDS", "")),
+        tg_report_chat=g("tg_report_chat", "TG_REPORT_CHAT"),
+        tg_handle_existing=bool(g("tg_handle_existing", "", False)),
+        transcriber=str(g("transcriber", "TRANSCRIBER", "auto")).lower(),
+        gemini_api_key=read_gemini_key(slug),
+        gemini_model=g("stt_model", "GEMINI_MODEL", DEFAULT_STT_MODEL),
+        gemini_rpm=int(rpm) if rpm.isdigit() and int(rpm) > 0 else 10,
+        tts_model=g("tts_model", "GEMINI_TTS_MODEL", DEFAULT_TTS_MODEL),
+        whisper_model=g("whisper_model", "WHISPER_MODEL", "small"),
+        report_lang=g("report_lang", "", "uz"),
+        tg_session=g("tg_session"),
+        **live_settings(slug),
+        extra={"ai_paused": bool(g("ai_paused", "", False))},
+    )
+
+
+def workspace_name(slug: str) -> str:
+    """Agent (kompaniya) nomi — company.yaml dan."""
+    import yaml
+    p = workspaces_dir() / slug / "config" / "company.yaml"
+    try:
+        return str((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("name") or slug)
+    except Exception:  # noqa: BLE001
+        return slug

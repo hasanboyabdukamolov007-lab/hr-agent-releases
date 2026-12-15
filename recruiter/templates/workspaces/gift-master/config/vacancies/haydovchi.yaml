@@ -1,0 +1,98 @@
+# VAKANSIYA. must_have — majburiy talablar (bajarilmasa rad); criteria — baholash mezonlari
+# (vazn, 0–5 rubrika); test — amaliy savollar (ideal javob nomzodga ko'rinmaydi).
+
+slug: haydovchi
+title: Haydovchi
+status: open
+playbook: haydovchi-logistika
+aliases:
+- haydovchi
+- shofyor
+- voditel
+- dostavka
+- yetkazib berish
+- kuryer
+location: '{address} (shahar bo''ylab yetkazib berish)'
+schedule: 09:00–18:00, haftasiga 6 kun (6/1)
+salary:
+  min: 4000000
+  max: 4500000
+  currency: so'm
+  note: ''
+duties:
+- Xizmat avtomobilini xavfsiz boshqarish
+- Buyurtmalarni mijozlarga o'z vaqtida yetkazib berish
+- Avtomobilning texnik sozligi va tozaligini nazorat qilish
+conditions:
+- Xizmat mashinasi (Changan) kompaniya tomonidan beriladi
+- Tushlik ishxona hisobidan
+description: ''
+must_have:
+- id: license_b
+  text: B toifali (yoki undan yuqori) haydovchilik guvohnomasi bor
+  ask: Haydovchilik guvohnomangiz qaysi toifada?
+- id: driving_1y
+  text: Kamida 1 yillik haydovchilik tajribasi
+  ask: Necha yildan beri mashina haydaysiz?
+- id: schedule_fit
+  text: 09:00–18:00, 6/1 grafikda ishlay oladi
+  ask: 09:00–18:00, haftada 6 kunlik grafik sizga to'g'ri keladimi?
+screening:
+- id: driving_jobs
+  ask: Oldin haydovchi bo'lib qayerda ishlagansiz (taksi, yetkazib berish, kompaniya)?
+- id: city_knowledge
+  ask: Toshkent ko'chalarini qanchalik yaxshi bilasiz, navigatordan foydalanasizmi?
+- id: violations
+  ask: So'nggi yillarda jiddiy YPH yoki jarimalar bo'lganmi?
+criteria:
+- id: experience
+  title: Haydovchilik tajribasi
+  weight: 30.0
+  rubric: 0 — tajriba yo'q; 2 — 1 yil atrofida; 3 — 1–3 yil; 4 — 3+ yil; 5 — 3+ yil va yetkazib berish/taksi/kompaniya
+    haydovchisi sifatida ishlagan
+- id: city_knowledge
+  title: Shaharni bilishi
+  weight: 15.0
+  rubric: 0 — bilmaydi; 3 — navigator bilan yo'l topadi; 5 — Toshkentni yaxshi biladi va navigatordan unumli foydalanadi
+- id: reliability
+  title: Ishonchlilik va intizom
+  weight: 20.0
+  rubric: Avvalgi ish joylarida ishlash muddati, ketish sabablari, jarima/YPH tarixi. 0 — tez-tez ish almashtirgan
+    yoki jiddiy qoidabuzarliklar; 5 — barqaror ish tarixi, toza haydash
+- id: responsibility
+  title: Mas'uliyat (vaziyatli savollar)
+  weight: 15.0
+  rubric: Kutilmagan holatda rahbarni va mijozni ogohlantiradimi, o'zboshimchalik qilmaydimi
+- id: salary_fit
+  title: Maosh kutilmasi byudjetga mosligi
+  weight: 10.0
+  rubric: 5 — 4–4.5 mln oralig'ida yoki undan past; 3 — 5 mln gacha; 1 — 5–6 mln; 0 — 6 mln dan yuqori
+- id: commute
+  title: Ish joyiga qatnov
+  weight: 10.0
+  rubric: 5 — ish joyimiz ({address}) tumanida yoki qo'shni tumanda yashaydi; 3 — shahar ichida, qatnov qulay; 1 — viloyatdan, qatnov qiyin
+test:
+- id: t1
+  question: Mijozga buyurtma olib ketayotganingizda mashina yo'lda buzilib qoldi, mijoz 1 soat ichida kutyapti.
+    Birinchi navbatda nima qilasiz?
+  ideal: Xavfsiz joyda to'xtaydi; darhol rahbar/logistga xabar beradi; mijozni kechikish haqida ogohlantiradi; muqobil
+    yetkazish (boshqa mashina, taksi) bo'yicha rahbar bilan kelishadi; o'zboshimchalik qilmaydi.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: Yetkazib bergan buyurtmangizda mijoz mahsulot soni kam deb norozi bo'ldi. Qanday yo'l tutasiz?
+  ideal: Xotirjam qoladi, bahslashmaydi; nakladnoy/hujjat bo'yicha birga sanab tekshiradi; rahbarga darhol xabar
+    beradi; hal qilinishini va'da qilib, kompaniya qarorini kutadi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Ombordan shahar chetidagi mijozga kunduzi, tirbandlik paytida qaysi yo'l bilan borardingiz va taxminan
+    qancha vaqt ketadi?
+  ideal: Aniq yo'nalishni yoki muqobil yo'llarni ayta oladi, navigatordan (Yandex/Google) tirbandlikni hisobga olib
+    foydalanishini aytadi, vaqtni real baholaydi (taxminan 40–70 daqiqa).
+  kind: situational
+  weight: 1.0
+test_weight: 0.3
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

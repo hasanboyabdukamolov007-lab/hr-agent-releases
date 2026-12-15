@@ -1,0 +1,96 @@
+# VAKANSIYA. must_have — majburiy talablar (bajarilmasa rad); criteria — baholash mezonlari
+# (vazn, 0–5 rubrika); test — amaliy savollar (ideal javob nomzodga ko'rinmaydi).
+
+slug: pechatnik
+title: Pechatnik (bosma uskunalari operatori)
+status: open
+playbook: ishlab-chiqarish-ombor
+aliases:
+- pechatnik
+- pechat
+- bosma
+- printer
+- sublimatsiya
+- gravyura
+- gravirovka
+- shelkografiya
+- poligrafiya
+- dtf
+location: '{address} (ishlab chiqarish sexi)'
+schedule: 09:00–18:00, haftasiga 6 kun (6/1)
+salary:
+  min: null
+  max: null
+  currency: so'm
+  note: tajribaga qarab kelishiladi
+duties:
+- Mahsulotlarga (krujka, bloknot, futbolka, ruchka va h.k.) logotip va dizayn tushirish
+- Bosma uskunalarini sozlash, sinov nusxa (probnik) chiqarish, sifatni nazorat qilish
+- Buyurtmalarni muddatida va braksiz topshirish
+conditions:
+- Tushlik ishxona hisobidan
+- Tajribali ustalar yonida malaka oshirish imkoniyati
+description: ''
+must_have:
+- id: print_experience
+  text: Bosma (pechat) yoki poligrafiya sohasida kamida 6 oy amaliy tajriba
+  ask: Pechat/poligrafiya sohasida qancha tajribangiz bor?
+- id: schedule_fit
+  text: 09:00–18:00, 6/1 grafikda ishlay oladi
+  ask: 09:00–18:00, haftada 6 kunlik grafik sizga to'g'ri keladimi?
+screening:
+- id: equipment
+  ask: Qaysi uskunalarda ishlagansiz (UV-printer, sublimatsiya, termopress, shelkografiya, lazer gravyura, DTF)?
+- id: materials
+  ask: Qaysi mahsulotlarga bosma qilgansiz (krujka, mato, qog'oz, metall, plastik)?
+- id: software
+  ask: Dizayn dasturlarida (CorelDRAW, Photoshop, Illustrator) maketni tayyorlay olasizmi?
+criteria:
+- id: equipment_skill
+  title: Uskunalar bo'yicha tajriba
+  weight: 30.0
+  rubric: 0 — ishlamagan; 2 — bitta uskunada oz tajriba; 3 — 1–2 uskunada 1 yil; 5 — 3+ turdagi uskunada mustaqil
+    ishlay oladi
+- id: quality_control
+  title: Sifat nazorati (test)
+  weight: 20.0
+  rubric: Probnik, rang mosligi, braklarni ajratish, nosozlik sabablarini topishni biladimi
+- id: software
+  title: Maket/dizayn dasturlari
+  weight: 15.0
+  rubric: 0 — bilmaydi; 3 — tayyor maketni moslay oladi; 5 — maketni noldan tayyorlay oladi
+- id: reliability
+  title: Ishonchlilik va intizom
+  weight: 15.0
+  rubric: Ish tarixi barqarorligi, ketish sabablari, muddatlarga munosabati
+- id: deadline
+  title: Muddat bosimida ishlash (test)
+  weight: 10.0
+  rubric: Rahbarni oldindan ogohlantiradimi, ustuvorlik qo'yadimi, sifatni saqlaydimi
+- id: commute
+  title: Ish joyiga qatnov
+  weight: 10.0
+  rubric: 5 — ish joyimiz ({address}) tumanida yoki qo'shni tumanda; 3 — shahar ichida; 1 — viloyatdan, qatnov qiyin
+test:
+- id: t1
+  question: 100 ta krujkaga mijoz logotipini tushirish kerak. Ishni boshlashdan oldin nimalarni tekshirasiz?
+  ideal: Maket mijoz bilan tasdiqlanganini, o'lcham va ranglar (CMYK/Pantone) mosligini, material/krujka sifatini
+    tekshiradi; avval 1–2 ta sinov nusxa (probnik) chiqaradi; harorat/vaqt rejimini sozlaydi; sonini sanaydi.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: Partiya o'rtasida bosma rangi xira chiqa boshladi. Sababi nima bo'lishi mumkin va nima qilasiz?
+  ideal: 'Ishni to''xtatadi; sabablarni sanaydi: siyoh/bo''yoq tugashi, bosh (dyuza) tiqilishi, harorat/bosim, qog''oz/material;
+    tekshirib bartaraf etadi; brak mahsulotni ajratadi; rahbarga xabar beradi.'
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Buyurtma ertaga topshirilishi kerak, lekin ish hajmi bir kunga sig'maydi. Nima qilasiz?
+  ideal: Rahbarni darhol oldindan ogohlantiradi; ish rejasini tuzadi va ustuvorlik qo'yadi; qo'shimcha vaqt ishlashga
+    tayyorligini aytadi; sifatni pasaytirmaydi.
+  kind: situational
+  weight: 1.0
+test_weight: 0.3
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

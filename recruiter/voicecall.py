@@ -1,0 +1,795 @@
+"""Telegram shaxsiy ovozli qo'ng'iroqlariga jonli AI javobi (Gemini Live, nutq → nutq). IXTIYORIY.
+
+Nomzod agent akkauntiga qo'ng'iroq qiladi → agent qabul qiladi va matnli suhbatdagi bilimlar bilan (kompaniya,
+vakansiya, nomzod bilan yozishma) jonli gaplashadi → qo'ng'iroq matni nomzod tarixiga yoziladi (kind="call").
+
+Kutubxonalar (py-tgcalls, ntgcalls, google-genai) faqat kerak bo'lganda yuklanadi: o'rnatilmagan yoki yuklanmasa
+(masalan, DLL xatosi) — bitta ogohlantirish va ilovaning qolgan qismi avvalgidek ishlaydi.
+Sozlamalar: settings.live_settings() — live_calls (standart o'chiq), live_model, live_max_minutes, live_silence_ms.
+HR rahbari (tg_owner_ids) qo'ng'iroq qilsa — nomzod yaratilmaydi, agent rahbar bilan rekruting holati haqida gaplashadi.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import Counter, deque
+from dataclasses import dataclass
+from typing import Any, Callable
+
+import numpy as np
+
+from .settings import DEFAULT_LIVE_SILENCE_MS, live_settings
+
+log = logging.getLogger("recruiter.voicecall")
+
+TG_RATE = 48000            # Telegram qo'ng'iroq audiosi: 48 kHz, mono, PCM16LE
+IN_RATE = 16000            # Gemini Live kirishi
+OUT_RATE = 24000           # Gemini Live chiqishi
+FRAME_MS = 10
+FRAME_BYTES = TG_RATE * FRAME_MS // 1000 * 2   # 960 bayt
+SILENCE = bytes(FRAME_BYTES)
+GOODBYE_BEFORE_S = 30      # vaqt chegarasidan shuncha oldin xayrlashish so'raladi
+END_QUIET_S = 1.0          # end_call dan keyin: turn_complete kelmasa, shuncha vaqt yangi audio bo'lmasa — tugatiladi
+STOP_GRACE_S = 3.0         # agent to'xtaganda qo'ng'iroq o'zi yopilib, matni saqlanishi uchun kutish
+OPENING_WAIT_S = 3.0       # ulangach avval tinglaymiz; suhbatdosh shuncha vaqt jim tursa — agent o'zi salomlashadi
+ECHO_HOLD_S = 0.4          # agent ovozi tugagach shuncha vaqt suhbatdosh audiosi Geminiga yuborilmaydi (aks-sado)
+PREFIX_PADDING_MS = 300    # Gemini VAD: nutq boshlanishidan oldingi saqlanadigan audio
+RING_TIMEOUT_S = 40        # chiquvchi qo'ng'iroq: shuncha vaqt javob bo'lmasa — no_answer
+
+CALL_STYLE = """
+# BU SAFAR — JONLI TELEFON QO'NG'IROG'I (yozishma emas)
+Nomzod kompaniyaning Telegram akkauntiga qo'ng'iroq qildi va sen u bilan ovozda gaplashyapsan. Yuqoridagi
+"Chiqish maydonlari", JSON, status va boshqa maydonlar bu yerda YO'Q — faqat tabiiy gapirasan.
+- Birinchi gapingda salomlash va o'zingni tanishtir: sen "{company}" kompaniyasining AI HR-yordamchisisan.
+- Nomzod qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda gapir; u tilni almashtirsa, sen ham almashtir.
+- Og'zaki uslub: qisqa, sodda jumlalar; bir gapda bitta savol; ro'yxat, raqamlash, emoji yo'q.
+{turns}- Quyidagi [HOLAT] dagi hali javob olinmagan skrining savollari va test savollarini birma-bir so'ra; nomzod
+  yozishmada allaqachon aytgan narsani qayta so'rama.
+- Faqat yuqorida yozilgan faktlarni ayt, hech narsani o'ylab topma va va'da berma; bilmagan savolingni
+  HR mutaxassisiga yetkazishingni ayt.
+- Hamma savollar tugasa yoki nomzod xayrlashsa — rahmat ayt, natijani HR mutaxassisi aytishini ayt va xayrlash.
+- Qo'ng'iroq ko'pi bilan {minutes} daqiqa davom etadi; vaqt tugayotgani haqida tizim xabari kelsa — darhol
+  muloyim xayrlash va qo'ng'iroqni tugat.
+"""
+TURN_RULES = """- Navbat qoidasi: savol berganingdan keyin gapingni SHU YERDA tugat va javobni to'liq kut. Bitta navbatda savol
+  bilan birga keyingi savolni, xulosani yoki xayrlashuvni aytma. Suhbatdoshni bo'lma.
+- Funksiya va asbob nomlarini (masalan, end_call) HECH QACHON ovoz chiqarib aytma — ular faqat chaqiriladi.
+- Go'shakni qo'yish (end_call funksiyasini chaqirish) faqat suhbatdosh oxirgi savolingga javob berib bo'lgach va
+  ikkala tomon xayrlashgandan keyin, yoki vaqt tugayotgani haqida tizim xabari kelganda mumkin.
+- Agar eshitgan gaping aynan o'zing hozirgina aytgan gapning takrori bo'lsa — bu aks-sado (echo), unga javob berma
+  va uni suhbatdoshning javobi deb hisoblama; uning haqiqiy javobini kut.
+"""
+OWNER_STYLE = """
+# BU SAFAR — JONLI TELEFON QO'NG'IROG'I: HR RAHBARI QO'NG'IROQ QILDI (nomzod EMAS)
+Sen "{company}" kompaniyasining AI HR-yordamchisisan. Hozir sen bilan kompaniyaning HR rahbari (rahbaring) ovozda
+gaplashyapti. U sendan rekruting jarayoni, nomzodlar va vakansiyalar haqida so'raydi.
+- Birinchi gapingda qisqa salomlash va o'zingni tanishtir.
+- Rahbar qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda, qisqa va aniq javob ber; ro'yxat o'qima, eng
+  muhimini ayt.
+- Nomzodlar haqida erkin gapirishing mumkin (ism, bosqich, ball, xulosa) — bu ichki suhbat.
+- Faqat quyidagi ma'lumotlarga tayan; bilmagan narsangni bilmasligingni ayt, hech narsani o'ylab topma.
+- Bu qo'ng'iroqda hech qanday amal bajarmaysan (nomzodga yozish, bosqichni o'zgartirish va h.k. yo'q) — bunday
+  so'rovni Telegramda matn bilan yozishni yoki panelda bajarishni tavsiya qil.
+{turns}- Qo'ng'iroq ko'pi bilan {minutes} daqiqa davom etadi; rahbar xayrlashsa yoki vaqt tugayotgani haqida tizim xabari
+  kelsa — qisqa xayrlash va qo'ng'iroqni tugat.
+"""
+OPENING_CUE = ("(Tizim: qo'ng'iroq ulandi, lekin suhbatdosh hali gapirmadi. Nomzodga salom ber va o'zingni "
+               "tanishtir.)")
+OWNER_OPENING_CUE = "(Tizim: qo'ng'iroq ulandi, lekin rahbar hali gapirmadi. Unga salom ber.)"
+GOODBYE_CUE = ("(Tizim: qo'ng'iroq vaqti tugayapti. Nomzodga hozir qisqa rahmat ayt, ma'lumotlari HR mutaxassisiga "
+               "yetkazilishini ayt, xayrlash va end_call ni chaqir.)")
+OWNER_GOODBYE_CUE = "(Tizim: qo'ng'iroq vaqti tugayapti. Rahbar bilan qisqa xayrlash va end_call ni chaqir.)"
+OUTBOUND_OWNER = """
+# BU QO'NG'IROQNI SEN O'ZING QILDING (rahbar so'ragan vaqtda)
+Yuqoridagi "rahbar qo'ng'iroq qildi" degan gapni hisobga olma: bu safar sen rahbarga qo'ng'iroq qilding.
+Qo'ng'iroq maqsadi: {purpose}
+Rahbar javob bergach birinchi bo'lib sen gapirasan: salom ber, o'zingni tanishtir va nima uchun qo'ng'iroq
+qilganingni qisqa ayt, keyin maqsad bo'yicha gaplash.
+"""
+OUTBOUND_CANDIDATE = """
+# BU QO'NG'IROQNI SEN O'ZING QILDING (nomzod qo'ng'iroq qilmadi)
+Yuqoridagi "nomzod qo'ng'iroq qildi" degan gapni hisobga olma: bu safar sen nomzodga qo'ng'iroq qilding.
+Qo'ng'iroq maqsadi: {purpose}
+- Nomzod javob bergach (u faqat "Alo" deyishi mumkin) birinchi bo'lib sen gapirasan: salom ber, kompaniya nomidan
+  qo'ng'iroq qilayotganingni va maqsadni qisqa ayt, so'ng hozir gaplashishga qulaymi — so'ra.
+- Qulay bo'lmasa — boshqa vaqt taklif qil; nomzod vaqtni aytsa, reschedule_call funksiyasini (when: mahalliy vaqt,
+  masalan "ertaga 15:00" yoki "2026-12-16 10:00") chaqir, vaqtni tasdiqla, xayrlash va end_call ni chaqir.
+"""
+OUTBOUND_CUE = ("(Tizim: sen {who} qo'ng'iroq qilding va u hozir javob berdi — balki faqat \"Alo\" dedi. Birinchi "
+                "bo'lib gapir: salom ber, o'zingni tanishtir va qo'ng'iroq sababini qisqa ayt: {purpose}{extra})")
+RESCHEDULE_DECL = {
+    "name": "reschedule_call",
+    "description": "Nomzod hozir gaplasha olmasa: qo'ng'iroqni u aytgan vaqtga ko'chiradi.",
+    "parameters": {"type": "OBJECT", "properties": {"when": {
+        "type": "STRING", "description": "mahalliy vaqt: 'YYYY-MM-DD HH:MM', 'bugun HH:MM' yoki 'ertaga HH:MM'"}},
+        "required": ["when"]},
+}
+END_CALL_TOOL = {"function_declarations": [{
+    "name": "end_call",
+    "description": "Xayrlashib bo'lgach qo'ng'iroqni tugatadi (go'shakni qo'yadi).",
+}]}
+
+
+# ================================================================== audio
+def resample(pcm: bytes, src: int, dst: int, prev: int | None = None) -> bytes:
+    """PCM16LE mono ni src → dst chastotaga o'tkazadi (nutq uchun yetarli). Toza funksiya.
+
+    Pasaytirish (masalan 48→16 kHz, butun nisbat): har N ta namuna o'rtachasi — oddiy anti-alias filtri, keyin
+    siyraklashtirish; bo'lak ichida tugaydi (holat kerak emas). Butun bo'lmagan nisbat — chiziqli interpolyatsiya.
+    Oshirish (masalan 24→48 kHz): chiziqli interpolyatsiya; bo'lakning oxirgi chiqish namunasi aynan oxirgi kirish
+    namunasiga tushadi (takrorlanmaydi), boshidagi oraliq esa `prev` — oldingi bo'lakning oxirgi namunasi bilan
+    to'ldiriladi (oqim boshida prev=None → birinchi namuna)."""
+    if src == dst or not pcm:
+        return pcm
+    x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float64)
+    if x.size == 0:
+        return b""
+    if dst < src and src % dst == 0:
+        f = src // dst
+        pad = -x.size % f
+        if pad:
+            x = np.concatenate([x, np.full(pad, x[-1])])
+        y = x.reshape(-1, f).mean(axis=1)
+    elif dst < src:
+        n = max(1, int(round(x.size * dst / src)))
+        y = np.interp(np.arange(n) * (src / dst), np.arange(x.size), x)
+    else:
+        xe = np.concatenate([[x[0] if prev is None else float(prev)], x])
+        n = max(1, int(round(x.size * dst / src)))
+        y = np.interp((np.arange(n) + 1) * (src / dst), np.arange(xe.size), xe)
+    return np.clip(np.round(y), -32768, 32767).astype("<i2").tobytes()
+
+
+def split_frames(pcm: bytes, size: int = FRAME_BYTES) -> tuple[list[bytes], bytes]:
+    """→ (to'liq size baytli kadrlar, ortib qolgan qism)."""
+    n = len(pcm) // size * size
+    return [pcm[i:i + size] for i in range(0, n, size)], pcm[n:]
+
+
+# ============================================================ kutubxonalar
+@dataclass
+class Deps:
+    PyTgCalls: Any
+    MediaStream: Any
+    RecordStream: Any
+    ExternalMedia: Any
+    AudioParameters: Any
+    Device: Any
+    Direction: Any
+    ChatUpdate: Any
+    StreamFrames: Any
+    genai: Any
+    NotInCallError: Any = None     # pytgcalls.exceptions.NotInCallError (nomzod allaqachon uzilgan)
+    CallConfig: Any = None         # pytgcalls.types.CallConfig (chiquvchi qo'ng'iroq: timeout)
+
+
+_DEPS: Deps | None = None
+_DEPS_ERROR: str | None = None
+
+
+def load_deps() -> Deps | None:
+    """py-tgcalls / ntgcalls / google-genai ni yuklaydi. Bo'lmasa — None va bitta ogohlantirish (xato ko'tarmaydi)."""
+    global _DEPS, _DEPS_ERROR
+    if _DEPS is not None or _DEPS_ERROR is not None:
+        return _DEPS
+    try:
+        import ntgcalls  # noqa: F401
+        from google import genai
+        from pytgcalls import PyTgCalls
+        from pytgcalls.exceptions import NotInCallError
+        from pytgcalls.types import (CallConfig, ChatUpdate, Device, Direction, ExternalMedia, MediaStream,
+                                     RecordStream, StreamFrames)
+        from pytgcalls.types.raw import AudioParameters
+    except BaseException as e:  # noqa: BLE001 — ImportError, OSError (DLL), SystemExit ...
+        if isinstance(e, (KeyboardInterrupt, asyncio.CancelledError)):
+            raise
+        _DEPS_ERROR = f"{type(e).__name__}: {e}"
+        log.warning("Jonli qo'ng'iroqlar o'chirildi: py-tgcalls / ntgcalls / google-genai yuklanmadi (%s). "
+                    "Ilovaning qolgan qismi odatdagidek ishlaydi.", _DEPS_ERROR)
+        return None
+    _DEPS = Deps(PyTgCalls, MediaStream, RecordStream, ExternalMedia, AudioParameters, Device, Direction,
+                 ChatUpdate, StreamFrames, genai, NotInCallError, CallConfig)
+    return _DEPS
+
+
+def available() -> bool:
+    return load_deps() is not None
+
+
+# ============================================================ prompt
+def system_instruction(rec, cand: dict, minutes: int) -> str:
+    """Matnli suhbatdagi interviewer prompti + nomzod holati + yozishma + qo'ng'iroq uslubi."""
+    iv = rec.interviewer
+    parts = [iv.system]
+    try:
+        parts.append(iv.state_message(cand, iv.plan(cand)))
+    except Exception:  # noqa: BLE001
+        log.warning("Qo'ng'iroq: nomzod holati tayyorlanmadi", exc_info=True)
+    try:
+        hist = iv.history(cand["id"])
+    except Exception:  # noqa: BLE001
+        hist = []
+    if hist:
+        who = {"user": "Nomzod", "assistant": "Kompaniya"}
+        lines = [f"{who.get(m['role'], m['role'])}: {m['content']}" for m in hist[-40:]]
+        parts.append("[Shu nomzod bilan avvalgi yozishma]\n" + "\n".join(lines))
+    parts.append(CALL_STYLE.format(company=rec.cfg.company.name, minutes=minutes, turns=TURN_RULES))
+    return "\n\n".join(parts)
+
+
+def owner_instruction(rec, minutes: int) -> str:
+    """HR rahbari qo'ng'iroq qilganda: rekruting holati, ochiq topshiriqlar va so'nggi nomzodlar (faqat o'qish)."""
+    from . import reports
+    from .hiring import tasks_with_progress
+    from .stages import label
+    from .textutil import short
+    db = rec.db
+    parts = [OWNER_STYLE.format(company=rec.cfg.company.name, minutes=minutes, turns=TURN_RULES)]
+    try:
+        parts.append(reports.pipeline_text(rec.cfg, db))
+    except Exception:  # noqa: BLE001
+        log.warning("Qo'ng'iroq: rekruting holati tayyorlanmadi", exc_info=True)
+    try:
+        tasks = tasks_with_progress(rec, ("active", "ready"))
+        if tasks:
+            parts.append("[Ochiq topshiriqlar]\n" + "\n".join(
+                f"- #{t['id']} {t['vacancy_title']}: {t['headcount']} kishi, muddat {t['deadline']}, holat {t['status']}"
+                for t in tasks))
+    except Exception:  # noqa: BLE001
+        log.warning("Qo'ng'iroq: topshiriqlar tayyorlanmadi", exc_info=True)
+    try:
+        rows = []
+        for c in db.list_candidates(limit=30, order="updated"):
+            if c["stage"] in ("lead", "not_candidate"):
+                continue
+            ev = db.latest_evaluation(c["id"]) or {}
+            summary = str((ev.get("data") or {}).get("summary") or "").strip()
+            bits = [f"#{c['id']} {reports.display_name(c)}", f"vakansiya: {c.get('vacancy') or '—'}",
+                    f"bosqich: {label(c['stage'])}"]
+            if c.get("score") is not None:
+                bits.append(f"ball: {c['score']}")
+            if summary:
+                bits.append(f"xulosa: {short(summary, 160)}")
+            bits.append(f"so'nggi faollik: {str(c.get('last_candidate_at') or c.get('updated_at') or '')[:16]}")
+            rows.append("- " + "; ".join(bits))
+        if rows:
+            parts.append("[So'nggi nomzodlar (oxirgi yangilanganlar)]\n" + "\n".join(rows))
+    except Exception:  # noqa: BLE001
+        log.warning("Qo'ng'iroq: nomzodlar ro'yxati tayyorlanmadi", exc_info=True)
+    return "\n\n".join(parts)
+
+
+def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SILENCE_MS, *,
+                owner: bool = False, purpose: str | None = None) -> dict:
+    """purpose berilsa — chiquvchi qo'ng'iroq (agent o'zi qildi): prompt maqsad bilan to'ldiriladi."""
+    instr = owner_instruction(rec, minutes) if owner else system_instruction(rec, cand, minutes)
+    tools = [END_CALL_TOOL]
+    if purpose is not None:
+        instr += (OUTBOUND_OWNER if owner else OUTBOUND_CANDIDATE).format(purpose=purpose or "—")
+        if not owner:
+            tools = [{"function_declarations": [*END_CALL_TOOL["function_declarations"], RESCHEDULE_DECL]}]
+    return {
+        "response_modalities": ["AUDIO"],
+        "system_instruction": instr,
+        # Navbat: suhbatdosh silence_ms jim tursagina gapi tugagan hisoblanadi (LOW — gap oralig'idagi qisqa
+        # pauzalarni "tugadi" deb olmaydi).
+        "realtime_input_config": {"automatic_activity_detection": {
+            "disabled": False,
+            "end_of_speech_sensitivity": "END_SENSITIVITY_LOW",
+            "prefix_padding_ms": PREFIX_PADDING_MS,
+            "silence_duration_ms": int(silence_ms),
+        }},
+        "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": rec.cfg.company.voice.voice}}},
+        "input_audio_transcription": {},
+        "output_audio_transcription": {},
+        "context_window_compression": {"sliding_window": {}},
+        "tools": tools,
+    }
+
+
+def default_live_factory(rec, model: str, config: dict):
+    """→ async context manager (Gemini Live sessiyasi)."""
+    deps = load_deps()
+    key = rec.settings.refresh_gemini_key()
+    if not key:
+        raise RuntimeError("Gemini API kaliti yo'q")
+    client = deps.genai.Client(api_key=key, http_options={"api_version": "v1beta"})
+    return client.aio.live.connect(model=model, config=config)
+
+
+# ============================================================ qo'ng'iroq
+class CallSession:
+    """Bitta qo'ng'iroq: Telegram audio ↔ Gemini Live ko'prigi, vaqt chegarasi, matnni saqlash."""
+
+    def __init__(self, mgr: "CallManager", chat_id: int, cand: dict, model: str, minutes: int,
+                 silence_ms: int = DEFAULT_LIVE_SILENCE_MS):
+        self.mgr, self.chat_id, self.cand, self.model, self.minutes = mgr, chat_id, cand, model, minutes
+        self.silence_ms = silence_ms
+        self.owner = False                   # HR rahbari qo'ng'iroq qildi (nomzod emas)
+        self.purpose: str | None = None      # chiquvchi qo'ng'iroq (agent o'zi qildi) — maqsad
+        self.dial_result = ""                # chiquvchi: no_answer | busy | failed (ulanmasa)
+        self._tool_replies: list[dict] = []  # Gemini funksiya chaqiruvlariga javoblar (reschedule_call)
+        self.frames_by_device: Counter[str] = Counter()   # kiruvchi kadrlar (aks-sado tashxisi uchun)
+        self.forwarded = self.dropped_echo = 0
+        self._heard = asyncio.Event()         # suhbatdosh gapirdi (yoki model javob bera boshladi)
+        self._last_play = float("-inf")       # agentning oxirgi ovozli kadri yuborilgan payt
+        self.out: deque[bytes] = deque()     # 10 ms li 48 kHz kadrlar (nomzodga)
+        self._out_rest = b""
+        self.inq: asyncio.Queue[bytes] = asyncio.Queue(maxsize=500)
+        self.turns: list[list[str]] = []     # [[role, text], ...]
+        self.usage = {"in": 0, "out": 0, "cached": 0}
+        self.ended = asyncio.Event()
+        self.reason = ""
+        self.started = time.monotonic()
+        self.connected = False               # qabul qilindi va Gemini sessiyasi ochildi
+        self._end_after_drain = False
+        self._turn_complete = False          # oxirgi audiodan keyin turn_complete keldimi
+        self._last_audio = time.monotonic()  # Geminidan oxirgi audio kelgan payt
+        self._out_prev: int | None = None    # oldingi chiqish bo'lagining oxirgi namunasi (resample uchun)
+
+    @property
+    def who(self) -> str:
+        return "rahbar" if self.owner else f"nomzod #{self.cand['id']}"
+
+    # --------------------------------------------------- Telegram → Gemini
+    def agent_speaking(self) -> bool:
+        """Yarim dupleks: agent ovozi navbatda yoki tugaganiga ECHO_HOLD_S bo'lmagan — suhbatdosh audiosi
+        Geminiga yuborilmaydi (telefon karnayidan qaytgan aks-sado agentning o'z gapi deb eshitilmasin)."""
+        return bool(self.out) or time.monotonic() - self._last_play < ECHO_HOLD_S
+
+    def feed(self, pcm48: bytes) -> None:
+        if self.ended.is_set():
+            return
+        if self.agent_speaking():
+            self.dropped_echo += 1
+            return   # Gemini uzluksiz audio talab qilmaydi (VAD), shuning uchun hech narsa yuborilmaydi
+        self.forwarded += 1
+        try:
+            self.inq.put_nowait(resample(pcm48, TG_RATE, IN_RATE))
+        except asyncio.QueueFull:
+            pass  # tarmoq sekin — eski audio o'rniga yangisini kutamiz
+
+    async def _sender(self, live) -> None:
+        while True:
+            chunk = await self.inq.get()
+            await live.send_realtime_input(audio={"data": chunk, "mime_type": f"audio/pcm;rate={IN_RATE}"})
+
+    # --------------------------------------------------- Gemini → Telegram
+    def queue_audio(self, pcm24: bytes) -> None:
+        self._last_audio = time.monotonic()
+        up = resample(pcm24, OUT_RATE, TG_RATE, prev=self._out_prev)
+        n = len(pcm24) // 2 * 2
+        if n:
+            self._out_prev = int.from_bytes(pcm24[n - 2:n], "little", signed=True)
+        frames, self._out_rest = split_frames(self._out_rest + up)
+        self.out.extend(frames)
+
+    def flush(self) -> None:
+        """Nomzod gapni bo'ldi (barge-in) — hali aytilmagan audio tashlanadi."""
+        self.out.clear()
+        self._out_rest = b""
+        self._out_prev = None
+
+    def note(self, role: str, text: str | None) -> None:
+        if not text:
+            return
+        if self.turns and self.turns[-1][0] == role:
+            self.turns[-1][1] += text
+        else:
+            self.turns.append([role, text])
+
+    def handle_message(self, m) -> None:
+        data = getattr(m, "data", None)
+        if data:
+            self.queue_audio(data)
+            self._turn_complete = False
+            self._heard.set()      # model javob beryapti — salomlashish signali kerak emas
+        sc = getattr(m, "server_content", None)
+        if sc is not None:
+            if getattr(sc, "interrupted", False):
+                self.flush()
+            if getattr(sc, "turn_complete", False):
+                self._turn_complete = True
+            it, ot = getattr(sc, "input_transcription", None), getattr(sc, "output_transcription", None)
+            if getattr(it, "text", None):
+                self._heard.set()
+            self.note("candidate", getattr(it, "text", None))
+            self.note("agent", getattr(ot, "text", None))
+        um = getattr(m, "usage_metadata", None)
+        if um is not None:
+            self.usage["in"] += getattr(um, "prompt_token_count", 0) or 0
+            self.usage["out"] += getattr(um, "response_token_count", 0) or 0
+            self.usage["cached"] += getattr(um, "cached_content_token_count", 0) or 0
+        tc = getattr(m, "tool_call", None)
+        for f in (getattr(tc, "function_calls", None) or []) if tc is not None else []:
+            name = getattr(f, "name", "")
+            if name == "end_call":
+                self._end_after_drain = True
+            elif name == "reschedule_call":
+                result = self.mgr.reschedule(self, dict(getattr(f, "args", None) or {}))
+                self._tool_replies.append({"id": getattr(f, "id", None), "name": name,
+                                           "response": {"result": result}})
+        if getattr(m, "go_away", None) is not None:
+            log.warning("Qo'ng'iroq: Gemini Live sessiyasi tugayapti (go_away)")
+            self._end_after_drain = True
+
+    async def _receiver(self, live) -> None:
+        while not self.ended.is_set():
+            got = False
+            async for m in live.receive():   # receive() har navbat oxirida (turn_complete) to'xtaydi
+                got = True
+                self.handle_message(m)
+                if self._tool_replies:
+                    replies, self._tool_replies = self._tool_replies, []
+                    await live.send_tool_response(function_responses=replies)
+            if not got:
+                self.end("model_closed")
+                return
+
+    async def _pacer(self) -> None:
+        """Har 10 ms da bitta kadr (real vaqt tezligida); navbat bo'sh bo'lsa — sukunat."""
+        call, dev = self.mgr.call, self.mgr.deps.Device.MICROPHONE
+        nxt = time.monotonic()
+        nic = self.mgr.deps.NotInCallError
+        while not self.ended.is_set():
+            frame = self.out.popleft() if self.out else None
+            if frame is None and self._end_after_drain and (
+                    self._turn_complete or time.monotonic() - self._last_audio >= END_QUIET_S):
+                # end_call / go_away: navbat bo'sh VA model gapini tugatgan (turn_complete yoki 1 s jimlik)
+                await asyncio.sleep(0.5)
+                self.end("agent_hangup")
+                return
+            if frame is not None:
+                self._last_play = time.monotonic()
+            try:
+                await call.send_frame(self.chat_id, dev, frame or SILENCE)
+            except Exception as e:  # noqa: BLE001
+                if nic is not None and isinstance(e, nic):   # nomzod DISCARDED dan oldin uzilib ketdi
+                    log.info("Qo'ng'iroq: nomzod bilan aloqa uzildi (NotInCallError)")
+                    self.end("candidate_hangup")
+                    return
+                raise
+            nxt += FRAME_MS / 1000
+            delay = nxt - time.monotonic()
+            if delay < -0.1:      # kechikib qoldik — soatni qayta tenglaymiz
+                nxt, delay = time.monotonic(), 0
+            await asyncio.sleep(max(0.0, delay))
+
+    async def _opening(self, live) -> None:
+        """Avval tinglaymiz: suhbatdosh gapirsa, model o'zi (salomlashib) javob beradi. OPENING_WAIT_S jim tursa —
+        model o'zi salomlashadi."""
+        try:
+            await asyncio.wait_for(self._heard.wait(), OPENING_WAIT_S)
+            return
+        except asyncio.TimeoutError:
+            pass
+        cue = OWNER_OPENING_CUE if self.owner else OPENING_CUE
+        await live.send_client_content(turns={"role": "user", "parts": [{"text": cue}]}, turn_complete=True)
+
+    async def _timer(self, live) -> None:
+        total = self.minutes * 60
+        await asyncio.sleep(max(1.0, total - GOODBYE_BEFORE_S))
+        try:
+            cue = OWNER_GOODBYE_CUE if self.owner else GOODBYE_CUE
+            await live.send_client_content(turns={"role": "user", "parts": [{"text": cue}]},
+                                           turn_complete=True)
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(min(GOODBYE_BEFORE_S, total))
+        self.end("time_limit")
+
+    def outbound_cue(self) -> str:
+        extra = "" if self.owner else ". Keyin hozir gaplashishga qulaymi — so'ra."
+        return OUTBOUND_CUE.format(who="rahbarga" if self.owner else "nomzodga", purpose=self.purpose or "—",
+                                   extra=extra)
+
+    def end(self, reason: str) -> None:
+        if not self.ended.is_set():
+            self.reason = reason
+            self.ended.set()
+
+    # --------------------------------------------------- asosiy sikl
+    async def _answer(self) -> bool:
+        """Qo'ng'iroqni qabul qiladi (play + record). Nomzod shu payt go'shakni qo'ysa — darhol to'xtaydi → False."""
+        mgr, deps = self.mgr, self.mgr.deps
+
+        async def connect() -> None:
+            media = deps.MediaStream(deps.ExternalMedia.AUDIO, deps.AudioParameters(TG_RATE, 1))
+            if self.purpose is not None:
+                # Chiquvchi: play() shaxsiy chat (user_id > 0) uchun P2P qo'ng'iroq so'raydi va javobni kutadi.
+                await mgr.call.play(self.chat_id, media, deps.CallConfig(timeout=RING_TIMEOUT_S))
+            else:
+                await mgr.call.play(self.chat_id, media)
+            await mgr.call.record(self.chat_id, deps.RecordStream(True, deps.AudioParameters(TG_RATE, 1)))
+
+        answer = asyncio.create_task(connect())
+        waiter = asyncio.create_task(self.ended.wait())
+        try:
+            await asyncio.wait({answer, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in (answer, waiter):
+                t.cancel()
+            await asyncio.gather(answer, waiter, return_exceptions=True)
+        if self.ended.is_set():
+            return False
+        if self.purpose is not None and answer.exception() is not None:
+            e = answer.exception()
+            name = type(e).__name__
+            self.dial_result = {"TimedOutAnswer": "no_answer", "CallDeclined": "no_answer",
+                                "CallBusy": "busy"}.get(name, "failed")
+            log.info("Chiquvchi qo'ng'iroq ulanmadi (%s): %s", self.who, name)
+            self.end(self.dial_result)
+            return False
+        answer.result()   # play/record xatosi shu yerda ko'tariladi
+        return True
+
+    async def run(self) -> None:
+        mgr = self.mgr
+        try:
+            # Avval qabul qilamiz, keyin Gemini: jiringlash paytida go'shak qo'yilsa Live sessiyasi ochilmaydi.
+            if not await self._answer():
+                return
+            self.started = time.monotonic()
+            log.info("Qo'ng'iroq qabul qilindi: %s", self.who)
+            config = live_config(mgr.rec, self.cand, self.minutes, self.silence_ms, owner=self.owner,
+                                 purpose=self.purpose)
+            async with mgr.live_factory(mgr.rec, self.model, config) as live:
+                self.connected = True
+                if self.purpose is not None:   # chiquvchi: agent birinchi gapiradi (suhbatdosh "Alo" deyishi mumkin)
+                    await live.send_client_content(turns={"role": "user", "parts": [{"text": self.outbound_cue()}]},
+                                                   turn_complete=True)
+                # Vazifalar Live sessiyasi yopilishidan OLDIN to'xtatiladi (yopilgan sessiyaga yozmasin).
+                tasks: list[asyncio.Task] = []
+                try:
+                    tasks += [asyncio.create_task(c) for c in
+                              (self._sender(live), self._receiver(live), self._pacer(), self._timer(live))]
+                    tasks.append(asyncio.create_task(self._opening(live) if self.purpose is None
+                                                     else asyncio.sleep(0)))
+                    opening = tasks[-1]
+                    waiter = asyncio.create_task(self.ended.wait())
+                    tasks.append(waiter)
+                    while True:
+                        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                        failed = [t for t in done if t is not waiter and not t.cancelled() and t.exception()]
+                        for t in failed:
+                            log.error("Qo'ng'iroq xatosi: %r", t.exception())
+                            self.end("error")
+                        if self.ended.is_set() or failed or done != {opening}:
+                            break
+                        tasks.remove(opening)   # salomlashish vazifasi o'z ishini tugatdi — kutishda davom etamiz
+                    self.end(self.reason or "finished")
+                finally:
+                    for t in tasks:
+                        t.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+        except Exception:  # noqa: BLE001
+            log.exception("Qo'ng'iroq xatosi (%s)", self.who)
+            self.end("error")
+        finally:
+            try:
+                await mgr.hang_up(self.chat_id)
+            finally:
+                self.save()
+
+    def save(self) -> None:
+        rec, cid = self.mgr.rec, self.cand["id"]
+        secs = int(time.monotonic() - self.started) if self.connected else 0
+        dur = f"{secs // 60}:{secs % 60:02d}"
+        log.info("Qo'ng'iroq kadrlari (%s): qurilmalar %s, Geminiga yuborildi %d, aks-sado sababli tashlandi %d",
+                 self.who, dict(self.frames_by_device) or "{}", self.forwarded, self.dropped_echo)
+        if self.owner:
+            self._save_owner(secs, dur)
+            return
+        try:
+            spoken = [(role, text.strip()) for role, text in self.turns if text.strip()]
+            for role, text in spoken:
+                rec.db.add_message(cid, role, text, kind="call")
+            # Yakunlovchi qayd (agent nomidan): nomzodning so'nggi gapi "javobsiz xabar" bo'lib qolib,
+            # fon vazifasi unga avtomatik matnli javob yubormasin. Faqat qo'ng'iroq haqiqatan bo'lgan bo'lsa —
+            # ulanmagan qo'ng'iroq (kalit yo'q, play xatosi, Gemini xatosi) javobsiz matnni "yutib" yubormasin.
+            if self.connected and (spoken or secs > 0):
+                rec.db.add_message(cid, "agent", f"[Telefon qo'ng'irog'i yakunlandi — {dur}]", kind="call")
+            rec.db.log(cid, "call", f"{secs}s, {self.model}, {self.reason}")
+            if any(self.usage.values()):
+                rec.db.add_usage(self.model, "call", self.usage["in"], self.usage["out"], self.usage["cached"], 0)
+        except Exception:  # noqa: BLE001
+            log.exception("Qo'ng'iroq matni saqlanmadi (nomzod #%s)", cid)
+        log.info("Qo'ng'iroq tugadi: nomzod #%s, davomiyligi %s, model %s, sabab %s", cid, dur, self.model,
+                 self.reason)
+
+    def _save_owner(self, secs: int, dur: str) -> None:
+        """Rahbar qo'ng'irog'i: nomzod yozishmasiga hech narsa yozilmaydi — faqat hodisa va xarajat."""
+        rec = self.mgr.rec
+        try:
+            if self.connected:
+                rec.db.log(None, "owner_call", f"{secs}s, {self.model}, {self.reason}")
+            if any(self.usage.values()):
+                rec.db.add_usage(self.model, "call", self.usage["in"], self.usage["out"], self.usage["cached"], 0)
+        except Exception:  # noqa: BLE001
+            log.exception("Rahbar qo'ng'irog'i qaydi saqlanmadi")
+        log.info("Rahbar qo'ng'irog'i tugadi: davomiyligi %s, model %s, sabab %s", dur, self.model, self.reason)
+
+
+class CallManager:
+    """PyTgCalls ni Telethon mijoziga ulaydi va kiruvchi qo'ng'iroqlarni boshqaradi (bir vaqtda bitta)."""
+
+    def __init__(self, rec, client, *, deps: Deps | None = None, live_factory: Callable | None = None,
+                 settings_reader: Callable[[], dict] | None = None, get_user: Callable | None = None):
+        self.rec, self.client = rec, client
+        self.deps = deps
+        self.live_factory = live_factory or default_live_factory
+        self.settings_reader = settings_reader or (lambda: live_settings(rec.settings.workspace))
+        self.get_user = get_user or client.get_entity
+        self.call = None
+        self.active: CallSession | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._stopping = False
+
+    @property
+    def busy(self) -> bool:
+        """Jonli qo'ng'iroq davom etmoqda (yoki ulanmoqda) — arzon tekshiruv (masalan, yangilanishdan oldin)."""
+        return self.active is not None
+
+    @property
+    def ready(self) -> bool:
+        """Chiquvchi qo'ng'iroq qilish mumkin: PyTgCalls ishga tushgan va sozlama hozir ham yoqilgan."""
+        return self.call is not None and bool(self.settings_reader().get("live_calls"))
+
+    async def place_call(self, user_id: int, *, owner: bool, cand: dict | None, purpose: str) -> str:
+        """Chiquvchi shaxsiy qo'ng'iroq. → "done" | "no_answer" | "busy" | "failed" | "busy_local" | "disabled".
+        Agent javobdan keyin birinchi gapiradi (maqsadni aytadi). Bir vaqtda bitta qo'ng'iroq."""
+        if self.active is not None:
+            return "busy_local"
+        if not self.ready:
+            return "disabled"
+        conf = self.settings_reader()
+        session = CallSession(self, int(user_id), cand if (cand and not owner) else {"id": None},
+                              conf["live_model"], int(conf["live_max_minutes"]),
+                              int(conf.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS))
+        session.owner, session.purpose = bool(owner), purpose or ""
+        self.active = session
+        try:
+            await session.run()
+        except Exception:  # noqa: BLE001
+            log.exception("Chiquvchi qo'ng'iroq xatosi")
+            return "failed"
+        finally:
+            self.active = None
+        if session.connected:
+            return "done"
+        return session.dial_result or "failed"
+
+    def reschedule(self, session: "CallSession", args: dict) -> str:
+        """Gemini reschedule_call: nomzod aytgan vaqtga yangi rejalashtirilgan qo'ng'iroq."""
+        from . import callsched
+        cid = (session.cand or {}).get("id")
+        if session.owner or cid is None:
+            return "Faqat nomzod qo'ng'irog'ida mumkin."
+        try:
+            row = callsched.schedule(self.rec, target="candidate", when=str(args.get("when") or ""),
+                                     purpose=session.purpose or "", candidate_id=cid, created_by="call")
+        except ValueError as e:
+            return str(e)
+        return f"Qo'ng'iroq {callsched.local_str(self.rec, row['due_at'])} ga ko'chirildi."
+
+    async def start(self) -> bool:
+        """Sozlama yoqilgan va kutubxonalar yuklangan bo'lsa — PyTgCalls ishga tushadi. Aks holda hech narsa qilmaydi."""
+        if not self.settings_reader().get("live_calls"):
+            return False
+        self.deps = self.deps or load_deps()
+        if self.deps is None:
+            return False
+        self.call = self.deps.PyTgCalls(self.client)
+        self.call.on_update()(self.on_update)
+        await self.call.start()
+        log.info("Jonli qo'ng'iroqlar yoqildi (model: %s)", self.settings_reader().get("live_model"))
+        return True
+
+    async def on_update(self, _client, update) -> None:
+        d = self.deps
+        try:
+            if isinstance(update, d.StreamFrames):
+                s = self.active
+                if s and update.chat_id == s.chat_id and update.direction == d.Direction.INCOMING:
+                    dev = getattr(update.device, "name", str(update.device))
+                    s.frames_by_device[dev] += len(update.frames)
+                    # record(RecordStream) PLAYBACK rejimida faqat MICROPHONE manbasini o'rnatadi (speaker=None):
+                    # suhbatdoshning ovozi — INCOMING/MICROPHONE. SPEAKER kadrlari kutilmaydi va o'zimizning chiqish
+                    # ovozimiz (loopback) bo'lishi mumkin — Geminiga yuborilmaydi, faqat sanaladi.
+                    if update.device == d.Device.MICROPHONE:
+                        for f in update.frames:
+                            s.feed(f.frame)
+            elif isinstance(update, d.ChatUpdate):
+                st = update.status
+                if st & d.ChatUpdate.Status.INCOMING_CALL and not self._stopping:
+                    t = asyncio.create_task(self.handle_incoming(update.chat_id))
+                    self._tasks.add(t)
+                    t.add_done_callback(self._tasks.discard)
+                elif st & d.ChatUpdate.Status.DISCARDED_CALL and self.active and update.chat_id == self.active.chat_id:
+                    s = self.active
+                    if s.purpose is not None and not s.connected and not s.dial_result:
+                        # chiquvchi qo'ng'iroq jiringlash paytida rad etildi / band
+                        s.dial_result = "busy" if st & d.ChatUpdate.Status.BUSY_CALL else "no_answer"
+                    s.end("candidate_hangup")
+        except Exception:  # noqa: BLE001
+            log.exception("Qo'ng'iroq hodisasi xatosi")
+
+    async def stop(self) -> None:
+        """Agent to'xtaydi / qayta ishga tushadi (Telethon uzilishidan OLDIN chaqiriladi): faol qo'ng'iroq tugatiladi
+        (matni saqlanadi), vazifalar bekor qilinib kutiladi, qo'ng'iroqdan chiqiladi. Xatolar yutiladi."""
+        self._stopping = True
+        try:
+            s = self.active
+            if s is not None:
+                s.end("agent_stopped")
+            tasks = list(self._tasks)
+            if tasks:
+                await asyncio.wait(tasks, timeout=STOP_GRACE_S)   # odatda o'zi yopilib, matnni saqlaydi
+                for t in tasks:
+                    t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            if s is not None:
+                await self.hang_up(s.chat_id)
+        except Exception:  # noqa: BLE001
+            log.warning("Jonli qo'ng'iroqlarni to'xtatishda xato", exc_info=True)
+
+    async def hang_up(self, chat_id: int) -> None:
+        try:
+            await self.call.leave_call(chat_id)
+        except Exception:  # noqa: BLE001 — qo'ng'iroq allaqachon tugagan bo'lishi mumkin
+            pass
+
+    def is_owner(self, user) -> bool:
+        """HR rahbari (settings.tg_owner_ids) yoki akkauntning o'zi."""
+        return bool(getattr(user, "is_self", False)) or getattr(user, "id", None) in (self.rec.settings.tg_owner_ids or [])
+
+    async def resolve_candidate(self, chat_id: int, user=None) -> dict | None:
+        """Matnli xabardagidek: Telegram ID → @username bo'yicha topadi, bo'lmasa yangi nomzod yaratadi."""
+        from .telegram_agent import tg_name
+        db = self.rec.db
+        user = user if user is not None else await self.get_user(chat_id)
+        if getattr(user, "bot", False) or getattr(user, "is_self", False):
+            return None
+        uname = getattr(user, "username", None)
+        cand = db.find_candidate("telegram", user.id)
+        if cand is None and uname:
+            cand = db.find_candidate("telegram", f"@{uname.lower()}")
+            if cand:
+                db.update_external_id(cand["id"], user.id)
+        if cand is None:
+            cand = db.create_candidate("telegram", user.id, username=uname, full_name=tg_name(user),
+                                       stage="new", source="inbound")
+        return db.get_candidate(cand["id"])
+
+    async def handle_incoming(self, chat_id: int) -> str:
+        """→ "disabled" | "busy" | "skipped" | "done" (testlar uchun)."""
+        conf = self.settings_reader()
+        if not conf.get("live_calls"):
+            return "disabled"          # Telegram odatdagidek jiringlaydi
+        if self.active is not None:
+            await self.hang_up(chat_id)  # band — ikkinchi qo'ng'iroq rad etiladi
+            log.info("Qo'ng'iroq rad etildi (boshqa qo'ng'iroq davom etyapti): %s", chat_id)
+            return "busy"
+        session = CallSession(self, chat_id, {"id": None}, conf["live_model"], int(conf["live_max_minutes"]),
+                              int(conf.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS))
+        self.active = session          # nomzodni topish paytida ham band hisoblanadi
+        try:
+            user = await self.get_user(chat_id)
+            if self.is_owner(user):
+                session.owner = True   # rahbar: nomzod yaratilmaydi, should_reply tekshirilmaydi
+            else:
+                cand = await self.resolve_candidate(chat_id, user)
+                if cand is None or not self.rec.should_reply(cand):
+                    return "skipped"   # HR qo'lda boshqaryapti / AI pauzada — qabul qilinmaydi
+                session.cand = cand
+            if session.ended.is_set():
+                return "skipped"       # nomzodni topish paytida go'shakni qo'ydi — run() chaqirilmaydi
+            await session.run()
+            return "done"
+        except Exception:  # noqa: BLE001
+            log.exception("Kiruvchi qo'ng'iroq xatosi")
+            await self.hang_up(chat_id)
+            return "error"
+        finally:
+            self.active = None

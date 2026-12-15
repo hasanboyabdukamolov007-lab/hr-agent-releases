@@ -1,0 +1,88 @@
+# VAKANSIYA (ALCANA). must_have — majburiy talablar; criteria — baholash mezonlari; test — amaliy savollar.
+
+slug: dizayner
+title: Grafik dizayner (reklama va poligrafiya)
+status: open
+playbook: marketing-dizayn
+aliases:
+- dizayner
+- designer
+- дизайнер
+- grafik dizayn
+- maket
+- corel
+- korel
+- illustrator
+- photoshop
+location: '{address} (ofis)'
+schedule: 09:00–18:00, 6/1
+salary:
+  min: null
+  max: null
+  currency: so'm
+  note: tajriba va natijaga qarab kelishiladi
+duties:
+- Tashqi reklama, peshlavha, banner va poligrafiya uchun maket tayyorlash
+- Mijoz talabiga ko'ra variantlar, vizualizatsiya (fotomontaj) qilish
+- Maketni ishlab chiqarishga texnik to'g'ri tayyorlash (o'lcham, rang, qirqish konturi)
+conditions: []
+description: ''
+must_have:
+- id: corel
+  text: CorelDRAW yoki Illustrator’da professional darajada ishlaydi
+  ask: CorelDRAW va Illustrator’da qay darajada ishlaysiz?
+- id: portfolio
+  text: Portfoliosi bor
+  ask: Ishlaringizdan namunalar (portfolio) yubora olasizmi?
+screening:
+- id: experience
+  ask: Reklama yoki poligrafiya sohasida dizayner bo'lib qancha ishlagansiz?
+- id: production
+  ask: Maketni ishlab chiqarishga (bosma, frezer, lazer) tayyorlashni bilasizmi?
+- id: visual
+  ask: Fasadga peshlavha vizualizatsiyasini (fotomontaj) qila olasizmi?
+criteria:
+- id: portfolio
+  title: Portfolio sifati
+  weight: 30.0
+  rubric: 0 — yo'q; 3 — oddiy ishlar; 5 — kuchli kompozitsiya, reklama ishlari bor
+- id: prepress
+  title: Ishlab chiqarishga tayyorlash (test)
+  weight: 25.0
+  rubric: O'lcham 1:1, CMYK, konturlar, vylet, shriftni krivoyga o'tkazish
+- id: speed
+  title: Tezlik va mijoz bilan ishlash
+  weight: 15.0
+  rubric: Bir kunda nechta maket, tuzatishlarga munosabat
+- id: software
+  title: Dasturlar
+  weight: 15.0
+  rubric: CorelDRAW, Illustrator, Photoshop; 5 — hammasida erkin
+- id: reliability
+  title: Barqarorlik va intizom
+  weight: 15.0
+  rubric: Ish tarixi barqarorligi (tez-tez ish almashtirmaganmi), ketish sabablari, uzoq muddat ishlash niyati
+test:
+- id: t1
+  question: Mijoz 4 metrlik hajmli harf peshlavhasi uchun maket so'radi. Frezerga topshirishdan oldin faylda nimalarni
+    tayyorlaysiz?
+  ideal: 1:1 masshtab, yopiq vektor konturlar, shriftlar krivoyga o'tkazilgan, ortiqcha tugunlar yo'q, material
+    qalinligi va ichki/tashqi kontur ajratilgan, mijoz tasdiqlagan.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: Mijoz maketni 5-marta o'zgartirishni so'rayapti, muddat yaqin. Qanday yo'l tutasiz?
+  ideal: Xotirjam, aniq tuzatishlar ro'yxatini oladi, menejer bilan kelishadi, yakuniy tasdiqni yozma oladi, muddat
+    xavfini oldindan aytadi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Bannerga mijoz past sifatli (kichik) logotip yubordi. Nima qilasiz?
+  ideal: Kattalashtirilganda xira chiqishini tushuntiradi, vektor versiyasini so'raydi yoki logotipni qayta chizishni
+    taklif qiladi.
+  kind: situational
+  weight: 1.0
+test_weight: 0.3
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

@@ -1,0 +1,82 @@
+# VAKANSIYA. must_have — majburiy talablar (bajarilmasa rad); criteria — baholash mezonlari
+# (vazn, 0–5 rubrika); test — amaliy savollar (ideal javob nomzodga ko'rinmaydi).
+
+slug: ishchi_xodim
+title: Ishchi xodim (ishlab chiqarish yordamchisi)
+status: open
+playbook: ishlab-chiqarish-ombor
+aliases:
+- ishchi
+- yordamchi
+- rabochiy
+- podsobnik
+- qadoqlash
+- upakovka
+- sklad
+- ombor
+location: '{address} (ishlab chiqarish sexi va ombor)'
+schedule: 09:00–18:00, haftasiga 6 kun (6/1), to'liq kunlik
+salary:
+  min: 3000000
+  max: 4000000
+  currency: so'm
+  note: ''
+duties:
+- Uskunalar va ishlab chiqarish jarayoniga ko'maklashish (ish to'liq o'rgatiladi)
+- Tayyor mahsulotni qadoqlash, omborga joylash, sanash
+- Ish joyi ozodaligi va mahsulot butunligini ta'minlash
+conditions:
+- Tajriba talab etilmaydi — ish o'rgatiladi
+- Tushlik ishxona hisobidan
+description: ''
+must_have:
+- id: full_time
+  text: To'liq kunlik (09:00–18:00, 6/1) ishlay oladi — kunduzgi o'qish bilan bir vaqtda emas
+  ask: To'liq kunlik, 09:00–18:00, haftada 6 kun ishlay olasizmi?
+screening:
+- id: physical_work
+  ask: Qadoqlash, yuk tashish kabi jismoniy ishga tayyormisiz?
+- id: long_term
+  ask: Bizda qancha muddat ishlashni rejalashtiryapsiz?
+criteria:
+- id: reliability
+  title: Ishonchlilik va intizom
+  weight: 30.0
+  rubric: Avvalgi ishlarda qancha ishlagan, ketish sabablari, kechikish/vaqtga munosabat (test). 5 — barqaror, mas'uliyatli
+- id: honesty
+  title: Halollik va mas'uliyat (test)
+  weight: 25.0
+  rubric: Xatosini yashirmaydimi, rahbarga o'zi aytadimi
+- id: work_organization
+  title: Ishni tashkil qilish (test)
+  weight: 15.0
+  rubric: Vazifani bosqichlarga bo'lib, tartib bilan bajarish haqida aniq fikr yurita oladimi
+- id: long_term
+  title: Uzoq muddatli ishlash niyati
+  weight: 15.0
+  rubric: 0 — vaqtincha, 1–2 oyga; 3 — aniq emas; 5 — uzoq muddat ishlash niyati, o'sishga qiziqadi
+- id: commute
+  title: Ish joyiga qatnov
+  weight: 15.0
+  rubric: 5 — ish joyimiz ({address}) tumanida yoki qo'shni tumanda; 3 — shahar ichida; 1 — viloyatdan, qatnov qiyin
+test:
+- id: t1
+  question: Ish paytida bitta tayyor mahsulotni bilmasdan sindirib qo'ydingiz, hech kim ko'rmadi. Nima qilasiz?
+  ideal: Darhol rahbarga o'zi aytadi, yashirmaydi; singan mahsulotni ajratib qo'yadi; keyin ehtiyot bo'lishini aytadi.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: 500 ta mahsulotni qadoqlash kerak, siz yolg'izsiz va vaqt kam. Ishni qanday tashkil qilasiz?
+  ideal: Joy va materiallarni oldindan tayyorlaydi, ishni bosqichlarga bo'ladi, sanab boradi, ulgurmasa rahbarni
+    oldindan ogohlantiradi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Ertalab ishga kech qolishingiz aniq bo'lib qoldi. Nima qilasiz?
+  ideal: Ish boshlanishidan oldin rahbarga qo'ng'iroq qilib/yozib ogohlantiradi, sababini va qachon kelishini aytadi.
+  kind: situational
+  weight: 1.0
+test_weight: 0.4
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

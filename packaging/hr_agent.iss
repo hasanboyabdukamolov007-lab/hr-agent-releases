@@ -1,0 +1,91 @@
+; HR-Agent o'rnatuvchisi (Inno Setup 6). Avval PyInstaller bilan dist\HR-Agent papkasini yarating.
+; Kompilyatsiya: ISCC.exe /DAppVer=X.Y.Z packaging\hr_agent.iss  (build_windows.bat versiyani recruiter\__init__.py dan oladi)
+;
+; Avtomatik yangilanish: ilova (recruiter/updater.py) shu o'rnatuvchini
+;   /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /AUTORELAUNCH
+; bilan ishga tushiradi va o'zi yopiladi. /AUTORELAUNCH bo'lsa o'rnatuvchi ilova jarayoni tugashini
+; (AppRunningMutex yo'qolishini) kutadi, yangilaydi va HR-Agent.exe ni qayta ochadi.
+#ifndef AppVer
+  #error AppVer berilmagan: ISCC /DAppVer=X.Y.Z (yoki packaging\build_windows.bat) bilan kompilyatsiya qiling
+#endif
+#define AppName "HR-Agent"
+#define AppVersion AppVer
+#define AppPublisher "ALCANA"
+; recruiter/__main__.py INSTANCE_MUTEX bilan bir xil bo'lishi shart
+#define AppRunningMutex "HR-Agent-App-Running"
+
+[Setup]
+AppId={{6B1F3C2E-5A7D-4C1B-9E2A-3D8F0A9C7B41}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher={#AppPublisher}
+DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultGroupName={#AppName}
+PrivilegesRequired=lowest
+DisableProgramGroupPage=yes
+OutputDir=..\dist
+OutputBaseFilename=HR-Agent-Setup-{#AppVersion}
+SetupIconFile=hr_agent.ico
+UninstallDisplayIcon={app}\HR-Agent.exe
+Compression=lzma2/ultra
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Jim yangilashda fayllarni ushlab turgan HR-Agent jarayonini Restart Manager yopadi (qayta ochishni o'zimiz qilamiz)
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll,*.pyd
+RestartApplications=no
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart"; Description: "Windows bilan birga ishga tushirish / Запускать вместе с Windows"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "..\dist\HR-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\HR-Agent.exe"
+Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Tasks: desktopicon
+Name: "{userstartup}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Tasks: autostart
+
+[Run]
+Filename: "{app}\HR-Agent.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Ilova ichidan jim yangilash: jim rejimda ham ishlaydi (skipifsilent yo'q), faqat /AUTORELAUNCH bilan
+Filename: "{app}\HR-Agent.exe"; WorkingDir: "{app}"; Flags: nowait; Check: AutoRelaunch
+
+[Code]
+function AutoRelaunch(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/AUTORELAUNCH') = 0 then
+      Result := True;
+end;
+
+function InitializeSetup(): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  { Ilova o'zini to'g'ri yopishi (Telegram, qo'ng'iroqlar uzilishi) uchun 30 soniyagacha kutamiz;
+    keyin ham ochiq bo'lsa /CLOSEAPPLICATIONS uni yopadi. }
+  if AutoRelaunch() then
+  begin
+    I := 0;
+    while CheckForMutexes('{#AppRunningMutex}') and (I < 60) do
+    begin
+      Sleep(500);
+      I := I + 1;
+    end;
+  end;
+end;
+
+; Foydalanuvchi ma'lumotlari (%LOCALAPPDATA%\HR-Agent) o'chirishda saqlanib qoladi — nomzodlar va sozlamalar yo'qolmaydi.

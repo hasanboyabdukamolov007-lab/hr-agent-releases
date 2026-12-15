@@ -1,0 +1,2 @@
+# Ish stoli oynasi (Windows: Edge WebView2). O'rnatilmasa panel oddiy brauzerda ochiladi.
+pywebview>=5.0

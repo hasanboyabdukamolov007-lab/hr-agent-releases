@@ -1,0 +1,23 @@
+.env*
+*.session
+__pycache__/
+.venv/
+build/
+dist/
+.ruff_cache/
+.pytest_cache/
+
+# Mahalliy ma'lumotlar va maxfiy fayllar (repoga tushmasin)
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
+logs/
+data/
+*.exe
+*.sha256
+*.pem
+*.key
+.vscode/
+.idea/

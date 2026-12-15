@@ -1,0 +1,275 @@
+"""Rahbar/HR uchun AI-yordamchi: tabiiy tilda savol-buyruqlar, vositalar (tools) orqali bazaga murojaat."""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from . import prompts, reports
+from .llm import LLMError
+from .stages import STAGES, label
+
+if TYPE_CHECKING:
+    from .core import Recruiter
+
+log = logging.getLogger("recruiter.admin")
+HISTORY_TURNS = 12
+
+
+def _tool(name: str, description: str, props: dict, required: list[str] | None = None) -> dict:
+    return {"name": name, "description": description, "strict": True,
+            "input_schema": {"type": "object", "properties": props,
+                             "required": required if required is not None else list(props),
+                             "additionalProperties": False}}
+
+
+NULL_STR = {"type": ["string", "null"]}
+TOOLS = [
+    _tool("pipeline_overview", "Umumiy holat: bosqichlar va vakansiyalar bo'yicha nomzodlar soni, e'tibor talab "
+          "qiladiganlar, AI xarajati.", {}),
+    _tool("list_candidates", "Nomzodlar ro'yxati (ball bo'yicha tartiblangan). Filtrlar ixtiyoriy (null).",
+          {"vacancy": {**NULL_STR, "description": "vakansiya slug'i yoki null"},
+           "stage": {**NULL_STR, "description": "bosqich kodi yoki null"},
+           "name_query": {**NULL_STR, "description": "ism/username/telefon bo'yicha qidiruv yoki null"},
+           "limit": {"type": "integer", "description": "nechta (1–50)"}}),
+    _tool("candidate_details", "Bitta nomzod: profil, baholash (mezonlar, dalillar), so'nggi yozishma.",
+          {"candidate_id": {"type": "integer"}}),
+    _tool("shortlist_report", "Vakansiya bo'yicha eng mos nomzodlar va moslik mezonlari. with_files=true bo'lsa "
+          "Excel va Word hisobot fayllari ham yuboriladi.",
+          {"vacancy": {"type": "string"}, "top_n": {"type": "integer"}, "with_files": {"type": "boolean"}}),
+    _tool("set_stage", "Nomzod bosqichini o'zgartirish (masalan: hired, rejected, reserve).",
+          {"candidate_id": {"type": "integer"}, "stage": {"type": "string", "enum": list(STAGES)},
+           "note": {"type": "string"}}),
+    _tool("invite_to_interview", "Nomzodni yuzma-yuz suhbatga taklif qilish: nomzodga xabar yuboriladi va bosqich "
+          "'Suhbat belgilangan' bo'ladi.",
+          {"candidate_id": {"type": "integer"}, "when": {"type": "string", "description": "sana va vaqt, masalan "
+                                                                                          "'11-dekabr, 15:00'"},
+           "extra": {"type": "string", "description": "qo'shimcha ma'lumot yoki bo'sh qator"}}),
+    _tool("message_candidate", "Nomzodga HR nomidan aniq matnli xabar yuborish.",
+          {"candidate_id": {"type": "integer"}, "text": {"type": "string"}}),
+    _tool("set_ai_paused", "Shu nomzod bilan AI suhbatini to'xtatish (paused=true) yoki qayta yoqish (false).",
+          {"candidate_id": {"type": "integer"}, "paused": {"type": "boolean"}}),
+    _tool("reevaluate", "Nomzodni qayta baholash (yozishma o'zgargan bo'lsa).", {"candidate_id": {"type": "integer"}}),
+    _tool("vacancy_post", "Vakansiya uchun Telegram e'lon matnini tayyorlash.", {"vacancy": {"type": "string"}}),
+    _tool("approve_outreach", "Kanallardan topilgan nomzodlarga (Topilgan bosqichi) agent yozishini tasdiqlash.",
+          {"vacancy": {**NULL_STR, "description": "vakansiya yoki null (hammasi)"},
+           "limit": {"type": "integer"}}),
+    _tool("reject_candidate", "Nomzodni rad etish: bosqich 'Rad etilgan' bo'ladi va nomzodga muloyim javob "
+          "yuboriladi (sabab va ball aytilmaydi).", {"candidate_id": {"type": "integer"}}),
+    _tool("create_hiring_task", "HR rahbari topshirig'i: N ta xodim, dedlayn bilan. Agent shu vakansiya bo'yicha "
+          "nomzod qidiradi, suhbatlashadi, saralaydi va tayyor ro'yxatni topshiradi.",
+          {"vacancy": {"type": "string", "description": "vakansiya slug'i (mavjudlaridan)"},
+           "headcount": {"type": "integer"}, "deadline": {"type": "string", "description": "YYYY-MM-DD"},
+           "note": {"type": "string", "description": "qo'shimcha talab yoki bo'sh qator"}}),
+    _tool("propose_config_change", "Sozlamani o'zgartirish taklifini tayyorlash (saqlamaydi): yangi vakansiya, maosh, "
+          "talablar, testlar, ish tartibi, FAQ, vakansiyani yopish va h.k. Rahbar yuborgan fayllar ham hisobga "
+          "olinadi. Natijani rahbarga ko'rsatib, tasdiq so'ra.",
+          {"instruction": {"type": "string", "description": "rahbar ko'rsatmasi, uning so'zlariga yaqin"}}),
+    _tool("apply_config_change", "Tayyorlangan sozlama taklifini saqlash (confirm=true) yoki bekor qilish (false). "
+          "FAQAT rahbar aniq tasdiqlagandan keyin.", {"confirm": {"type": "boolean"}}),
+]
+
+
+@dataclass
+class AdminReply:
+    text: str
+    files: list[Path] = field(default_factory=list)
+
+
+class AdminAgent:
+    def __init__(self, rec: "Recruiter"):
+        self.rec = rec
+        self.system = prompts.admin_system(rec.cfg, rec.settings.report_lang)
+        self.files: dict[str, list[tuple[str, Path]]] = {}   # rahbar yuborgan fayllar (sozlash uchun)
+        self._owner = ""
+
+    def add_file(self, owner_key: str, name: str, path: Path) -> None:
+        lst = self.files.setdefault(owner_key, [])
+        lst.append((name, path))
+        del lst[:-5]
+
+    # -------------------------------------------------------------- tezkor
+    def quick(self, text: str) -> AdminReply | None:
+        """LLM'siz tezkor buyruqlar (self._owner handle() da o'rnatiladi)."""
+        rec = self.rec
+        t = text.strip()
+        cmd, _, arg = t.partition(" ")
+        cmd = cmd.lower().split("@")[0]
+        if cmd in ("/start", "/yordam", "/help"):
+            return AdminReply("AI-Recruiter buyruqlari:\n"
+                              "/holat — umumiy hisobot\n"
+                              "/saralangan <vakansiya> — eng mos nomzodlar (fayllar bilan)\n"
+                              "/excel — barcha nomzodlar Excel'da\n"
+                              "/ai_on <id> · /ai_off <id> — nomzod bilan AI suhbatini yoqish/to'xtatish\n"
+                              "/tasdiq · /bekor — tayyorlangan sozlama taklifini saqlash yoki bekor qilish\n"
+                              "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
+                              "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
+                              "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"yangi vakansiya qo'sh: buxgalter, "
+                              "6 mln, 1C bilishi shart\". Vakansiya faylini (PDF/Word) ham yuborishingiz mumkin.")
+        if cmd == "/tasdiq":
+            try:
+                return AdminReply(rec.apply_config(self._key()))
+            except ValueError as e:
+                return AdminReply(str(e))
+        if cmd == "/bekor":
+            rec.discard_config(self._key())
+            return AdminReply("Sozlama taklifi bekor qilindi.")
+        if cmd == "/holat":
+            return AdminReply(reports.pipeline_text(rec.cfg, rec.db))
+        if cmd == "/saralangan":
+            if not rec.cfg.vacancies:
+                return AdminReply("Hali vakansiyalar yo'q. Vakansiyani oddiy so'z bilan tasvirlab yozing — sozlab beraman.")
+            slug = arg.strip() or next(iter(rec.cfg.vacancies))
+            if slug not in rec.cfg.vacancies:
+                return AdminReply(f"Vakansiya topilmadi. Mavjud: {', '.join(rec.cfg.vacancies)}")
+            files = [reports.export_xlsx(rec.cfg, rec.db, rec.settings.reports_dir, slug),
+                     reports.export_docx(rec.cfg, rec.db, rec.settings.reports_dir, slug)]
+            return AdminReply(reports.shortlist_text(rec.cfg, rec.db, slug, 5), files)
+        if cmd == "/excel":
+            return AdminReply("Barcha nomzodlar:", [reports.export_xlsx(rec.cfg, rec.db, rec.settings.reports_dir)])
+        if cmd in ("/ai_on", "/ai_off") and arg.strip().isdigit():
+            cid = int(arg.strip())
+            if not rec.db.get_candidate(cid):
+                return AdminReply(f"#{cid} topilmadi")
+            on = cmd == "/ai_on"
+            rec.db.update_candidate(cid, ai_paused=not on, **({"needs_human": None} if on else {}))
+            rec.db.log(cid, "ai_paused", "off" if on else "on")
+            return AdminReply(f"#{cid}: AI suhbati {'yoqildi' if on else 'to`xtatildi'}.")
+        return None
+
+    def _key(self) -> str:
+        return f"admin:{self._owner}"
+
+    # ------------------------------------------------------------------ LLM
+    async def handle(self, owner_key: str, text: str) -> AdminReply:
+        self._owner = owner_key
+        q = self.quick(text)
+        if q is not None:
+            return q
+        files: list[Path] = []
+        hist_key = f"admin_history:{owner_key}"
+        history: list[dict] = self.rec.db.kv_get(hist_key, [])
+        messages = [*history, {"role": "user", "content": text}]
+
+        async def handler(name: str, args: dict) -> str:
+            out, new_files = await self._run_tool(name, args)
+            files.extend(new_files)
+            return out
+
+        try:
+            answer = await self.rec.llm.run_tools(system=self.system, messages=messages, tools=TOOLS,
+                                                  handler=handler, purpose="admin", effort="medium")
+        except LLMError as e:
+            return AdminReply(f"Kechirasiz, so'rovni bajarib bo'lmadi: {e}")
+        history = [*history, {"role": "user", "content": text},
+                   {"role": "assistant", "content": (answer or "—")[:3000]}]
+        self.rec.db.kv_set(hist_key, history[-2 * HISTORY_TURNS:])
+        return AdminReply(answer or "Bajarildi.", files)
+
+    async def _run_tool(self, name: str, a: dict) -> tuple[str, list[Path]]:
+        rec, db, cfg = self.rec, self.rec.db, self.rec.cfg
+        if name == "propose_config_change":
+            files = self.files.pop(self._owner, [])
+            prop = await rec.propose_config(self._key(), a.get("instruction", ""), files)
+            return ("TAKLIF (hali saqlanmagan — rahbar tasdiqlashi kerak; tasdiqlash: /tasdiq yoki 'ha'):\n\n"
+                    + prop.text), []
+        if name == "apply_config_change":
+            if not a.get("confirm"):
+                rec.discard_config(self._key())
+                return "Taklif bekor qilindi.", []
+            try:
+                return rec.apply_config(self._key()), []
+            except ValueError as e:
+                return str(e), []
+        if name == "create_hiring_task":
+            from datetime import date
+            if a.get("vacancy") not in cfg.vacancies:
+                return (f"Vakansiya topilmadi. Mavjud: {', '.join(cfg.vacancies) or 'yo`q'}. Avval vakansiyani "
+                        "yaratish kerak (propose_config_change).", [])
+            try:
+                date.fromisoformat(a["deadline"])
+            except ValueError:
+                return "Dedlayn sanasi noto'g'ri (YYYY-MM-DD kerak).", []
+            t = db.add_task(a["vacancy"], int(a.get("headcount") or 1), a["deadline"], note=a.get("note", ""),
+                            created_by=self._owner)
+            return f"Topshiriq #{t['id']} yaratildi: {a['vacancy']} ×{t['headcount']}, dedlayn {t['deadline']}.", []
+        if name == "reject_candidate":
+            cid = int(a["candidate_id"])
+            if not db.get_candidate(cid):
+                return "Nomzod topilmadi", []
+            db.set_stage(cid, "rejected", "HR: rad etildi")
+            reply = await rec.send_rejection(cid)
+            return f"#{cid} rad etildi." + (f" Nomzodga yuborildi: {reply}" if reply else " (Oldin javob yuborilgan.)"), []
+        if name == "pipeline_overview":
+            return reports.pipeline_text(cfg, db), []
+        if name == "list_candidates":
+            vac = a.get("vacancy") if a.get("vacancy") in cfg.vacancies else None
+            stage = a.get("stage") if a.get("stage") in STAGES else None
+            limit = max(1, min(50, int(a.get("limit") or 10)))
+            rows = db.list_candidates(vacancy=vac, stages=[stage] if stage else None, limit=1000)
+            q = (a.get("name_query") or "").lower().strip().lstrip("@")
+            if q:
+                rows = [c for c in rows if q in " ".join(str(c.get(k) or "") for k in
+                                                          ("full_name", "username", "phone")).lower()]
+            out = [{"id": c["id"], "ism": reports.display_name(c), "vakansiya": c.get("vacancy"),
+                    "bosqich": label(c["stage"]), "ball": c.get("score"), "telefon": c.get("phone"),
+                    "username": c.get("username"), "ai_paused": c["ai_paused"]} for c in rows[:limit]]
+            return json.dumps({"jami": len(rows), "nomzodlar": out}, ensure_ascii=False), []
+        if name == "candidate_details":
+            c = db.get_candidate(int(a["candidate_id"]))
+            if not c:
+                return "Nomzod topilmadi", []
+            ev = db.latest_evaluation(c["id"])
+            msgs = [f"{m['role']}: {m['text'][:400]}" for m in db.get_messages(c["id"], limit=16) if m["role"] != "note"]
+            return json.dumps({
+                "id": c["id"], "ism": reports.display_name(c), "telefon": c.get("phone"), "username": c.get("username"),
+                "vakansiya": c.get("vacancy"), "bosqich": label(c["stage"]), "manba": c.get("source"),
+                "profil": {k: v.get("value") for k, v in (c.get("profile") or {}).items()},
+                "baholash": ev and {"ball": ev["total"], "qaror": ev["verdict"], **ev["data"]},
+                "ai_paused": c["ai_paused"], "suhbat_vaqti": c.get("interview_at"),
+                "songgi_yozishma": msgs}, ensure_ascii=False), []
+        if name == "shortlist_report":
+            slug = a["vacancy"]
+            if slug not in cfg.vacancies:
+                return f"Vakansiya topilmadi. Mavjud: {', '.join(cfg.vacancies)}", []
+            text = reports.shortlist_text(cfg, db, slug, max(1, min(20, int(a.get("top_n") or 5))))
+            files = []
+            if a.get("with_files"):
+                files = [reports.export_xlsx(cfg, db, rec.settings.reports_dir, slug),
+                         reports.export_docx(cfg, db, rec.settings.reports_dir, slug)]
+            return text, files
+        if name == "set_stage":
+            cid = int(a["candidate_id"])
+            if not db.get_candidate(cid):
+                return "Nomzod topilmadi", []
+            db.set_stage(cid, a["stage"], f"HR: {a.get('note', '')}")
+            return f"#{cid} bosqichi: {label(a['stage'])}", []
+        if name == "invite_to_interview":
+            text = await rec.invite_to_interview(int(a["candidate_id"]), a["when"], a.get("extra", ""))
+            return f"Taklif yuborildi. Matn: {text}", []
+        if name == "message_candidate":
+            cid = int(a["candidate_id"])
+            if not db.get_candidate(cid):
+                return "Nomzod topilmadi", []
+            await rec.send_from_hr(cid, a["text"])
+            return "Yuborildi.", []
+        if name == "set_ai_paused":
+            cid = int(a["candidate_id"])
+            db.update_candidate(cid, ai_paused=bool(a["paused"]), **({} if a["paused"] else {"needs_human": None}))
+            return f"#{cid}: AI {'to`xtatildi' if a['paused'] else 'yoqildi'}", []
+        if name == "reevaluate":
+            res = await rec.evaluate_and_notify(int(a["candidate_id"]))
+            return json.dumps(res or {"xato": "baholab bo'lmadi"}, ensure_ascii=False)[:3000], []
+        if name == "vacancy_post":
+            return await rec.generate_vacancy_post(a["vacancy"]), []
+        if name == "approve_outreach":
+            vac = a.get("vacancy") if a.get("vacancy") in cfg.vacancies else None
+            leads = [c for c in db.list_candidates(vacancy=vac, stages=["lead"], limit=500) if not c["outreach_approved"]]
+            n = max(1, min(100, int(a.get("limit") or 10)))
+            for c in leads[:n]:
+                db.update_candidate(c["id"], outreach_approved=True)
+            return (f"{min(n, len(leads))} ta topilgan nomzodga yozish tasdiqlandi (kunlik limit: "
+                    f"{cfg.sources.daily_outreach_limit}).", [])
+        return f"Noma'lum vosita: {name}", []

@@ -1,0 +1,323 @@
+"""Suhbat dvigateli: kod suhbat rejasini boshqaradi (skrining → talablar → test → yakun),
+AI (Gemini) esa har navbatda tabiiy javob yozadi va faktlarni tuzilmali ajratib beradi."""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from . import prompts
+from .config import AppConfig, Vacancy
+from .db import DB, now_iso
+from .llm import LLM
+from .schemas import InterviewTurn
+from .stages import EVALUATED, label
+from .textutil import human_now, match_vacancy, normalize_phone, short
+
+log = logging.getLogger("recruiter.interviewer")
+
+ROLE_MAP = {"candidate": "user", "agent": "assistant", "hr": "assistant"}
+
+VOICE_STYLE = ("BU JAVOB OVOZLI XABAR BO'LIB O'QILADI. Og'zaki nutqqa mos yoz: raqamlangan ro'yxat, punktlar, emoji "
+               "va qavs ishlatma; qisqa, sodda jumlalar; bitta xabarda ko'pi bilan 1–2 savol; jami 2–5 gap. "
+               "Imlo odatdagidek to'g'ri bo'lsin: o', g' dagi apostrof, vergul, nuqta va so'roq belgisi albatta qolsin "
+               "(matn nomzodga ovoz ostida yozuv sifatida ham ko'rinadi).")
+
+
+@dataclass
+class Plan:
+    vacancy: Vacancy | None
+    phase: str                      # identify | screening | testing | closing | after
+    remaining_musts: list = field(default_factory=list)
+    remaining_topics: list = field(default_factory=list)
+    awaiting_test: object = None    # berilgan, lekin javob olinmagan test savoli
+    next_test: object = None        # hali berilmagan keyingi test savoli
+    tests_done: int = 0
+
+
+@dataclass
+class TurnResult:
+    reply: str
+    status: str
+    stage: str
+    finished: bool                  # baholashga tayyor
+    turn: InterviewTurn | None = None
+
+
+class Interviewer:
+    def __init__(self, cfg: AppConfig, db: DB, llm: LLM, skills: dict | None = None):
+        self.cfg = cfg
+        self.db = db
+        self.llm = llm
+        self.system = prompts.interviewer_system(cfg, skills or {})
+        self.greeting = prompts.default_greeting(cfg)
+        self.aliases = {v.slug: [v.title, *v.aliases] for v in cfg.open_vacancies()}
+
+    # ------------------------------------------------------------------ reja
+    def plan(self, cand: dict) -> Plan:
+        v = self.cfg.vacancy(cand.get("vacancy"))
+        if cand["stage"] in EVALUATED or cand["stage"] in ("interview", "hired"):
+            return Plan(vacancy=v, phase="after")
+        if v is None:
+            return Plan(vacancy=None, phase="identify")
+        prog = cand.get("progress") or {}
+        known = set(prog.get("covered") or []) | set((cand.get("profile") or {}).keys())
+        musts = [m for m in self.cfg.must_haves(v) if m.id not in known]
+        topics = [t for t in self.cfg.topics(v) if t.id not in known]
+        if musts or topics:
+            return Plan(vacancy=v, phase="screening", remaining_musts=musts, remaining_topics=topics)
+        asked = list(prog.get("test_asked") or [])
+        answered = set((prog.get("test_answers") or {}).keys())
+        pending = [t for t in v.test if t.id not in answered]
+        if pending:
+            awaiting = next((t for t in pending if t.id in asked), None)
+            nxt = next((t for t in pending if t.id not in asked and t is not awaiting), None)
+            return Plan(vacancy=v, phase="testing", awaiting_test=awaiting, next_test=nxt,
+                        tests_done=len(answered))
+        return Plan(vacancy=v, phase="closing", tests_done=len(answered))
+
+    def _instruction(self, cand: dict, plan: Plan) -> str:
+        c = self.cfg.company
+        turns = (cand.get("progress") or {}).get("agent_turns", 0)
+        first = turns == 0
+        if plan.phase == "identify":
+            opener = (f"Bu suhbatdagi birinchi javobing: salomlash va o'zingni tanishtir: \"{self.greeting}\". "
+                      if first else "")
+            return (opener + "Nomzodni qaysi vakansiya qiziqtirishini aniqla: ochiq vakansiyalarni (nomi va maoshi) "
+                    "qisqa sanab, qaysi biri qiziqtirishini so'ra. Agar nomzod xabaridan vakansiya allaqachon aniq "
+                    "bo'lsa — vacancy ni belgila va darhol skriningni boshla (vakansiyani 1–2 gapda tanishtirib, "
+                    "birinchi savollarni ber).")
+        if plan.phase == "screening":
+            items = [f"[{m.id}] (MAJBURIY) {m.ask or m.text}" for m in plan.remaining_musts]
+            items += [f"[{t.id}] {t.ask}" for t in plan.remaining_topics]
+            asked_before = sum(1 for m in self.db.get_messages(cand["id"]) if m["role"] == "agent")
+            head = ""
+            if first:
+                head = f"Birinchi javobing — avval qisqa salomlash va tanishtirish: \"{self.greeting}\". "
+            if asked_before <= 1:
+                head += ("Vakansiyani 1–2 gapda tanishtir (maosh, grafik, joy) va quyidagi ro'yxatdan eng "
+                         "muhim 3–5 tasini raqamlangan qisqa ro'yxat qilib so'ra. ")
+            else:
+                head += "Quyidagi ro'yxatdan keyingi 1–2 tasini so'ra (avval MAJBURIY talablarni). "
+            return head + "Qolgan mavzular:\n" + "\n".join(f"  {i}" for i in items)
+        if plan.phase == "testing":
+            parts = []
+            if plan.awaiting_test is not None:
+                a = plan.awaiting_test
+                parts.append(f"Nomzod [{a.id}] test savoliga javob berishi kerak edi: \"{a.question}\". "
+                             f"Oxirgi xabari shu savolga javob bo'lsa — test_answers ga yoz. Javob umuman "
+                             f"bo'lmasa yoki juda noaniq bo'lsa — savolni muloyim qayta so'ra (bir marta). "
+                             f"Nomzod javob berishdan bosh tortsa yoki ikkinchi marta ham javob bermasa — "
+                             f"test_answers ga \"javob bermadi\" deb yoz va davom et.")
+                if plan.next_test is not None:
+                    n = plan.next_test
+                    parts.append(f"Javob olingan bo'lsa — shu xabarning o'zida keyingi savolni ber: [{n.id}] "
+                                 f"\"{n.question}\" (test_asked=[\"{n.id}\"]).")
+                else:
+                    parts.append("Javob olingan bo'lsa — bu oxirgi test savoli edi: nomzodga rahmat ayt, "
+                                 f"ma'lumotlari HR mutaxassisiga yuborilganini va natija {c.response_sla} ichida "
+                                 "ma'lum qilinishini ayt, status=finished.")
+            elif plan.next_test is not None:
+                n = plan.next_test
+                if plan.tests_done == 0:
+                    parts.append("Skrining tugadi. Endi 1 gapda bir nechta qisqa amaliy savol berishingni ayt "
+                                 "(to'g'ri-noto'g'ri yo'q, o'z tajribangizdan javob bering) va birinchi savolni ber: ")
+                else:
+                    parts.append("Keyingi test savolini ber: ")
+                parts[-1] += f"[{n.id}] \"{n.question}\" (test_asked=[\"{n.id}\"])."
+            return " ".join(parts)
+        if plan.phase == "closing":
+            return ("Barcha ma'lumot yig'ildi. Nomzodga rahmat ayt, ma'lumotlari HR mutaxassisiga yuborilganini va "
+                    f"natija {c.response_sla} ichida ma'lum qilinishini ayt. status=finished.")
+        # after
+        stage = cand["stage"]
+        extra = ""
+        if stage == "interview" and cand.get("interview_at"):
+            extra = (f" Nomzod yuzma-yuz suhbatga taklif qilingan: {cand['interview_at']}, joy: {c.interview.place}. "
+                     f"O'zi bilan olib kelsin: {c.interview.what_to_bring}.")
+        return ("Suhbat yakunlangan, ma'lumotlar HR'da (natijani nomzodga AYTMA)." + extra +
+                " Nomzod savoliga qisqa javob ber; yangi ma'lumot bersa — facts ga yoz. Ortiqcha savol berma. "
+                "status=continue.")
+
+    def state_message(self, cand: dict, plan: Plan, next_step: str = "") -> str:
+        c = self.cfg.company
+        prof = cand.get("profile") or {}
+        prog = cand.get("progress") or {}
+        facts = "\n".join(f"  - {k}: {f.get('value')}" for k, f in prof.items()) or "  —"
+        v = plan.vacancy
+        vac_line = f"{v.slug} — {v.title}" if v else "ANIQLANMAGAN"
+        if v and prog.get("vacancy_guess") and not prog.get("vacancy_confirmed"):
+            vac_line += " (kalit so'z bo'yicha taxmin — nomzod boshqasini nazarda tutsa, to'g'rila)"
+        src = cand.get("source") or "inbound"
+        src_line = "nomzod o'zi yozdi" if src == "inbound" else f"{src}"
+        lines = [
+            "[HOLAT — tizim xabari, nomzodga ko'rinmaydi]",
+            f"Hozir: {human_now(c.utc_offset_hours)} (mahalliy vaqt)",
+            f"Nomzod: {cand.get('full_name') or '—'} @{cand.get('username') or '—'}; manba: {src_line}; "
+            f"bosqich: {label(cand['stage'])}",
+            f"Vakansiya: {vac_line}",
+            f"Yig'ilgan faktlar:\n{facts}",
+        ]
+        if cand.get("source_text"):
+            lines.append(f"Nomzod e'loni (biz uni shu orqali topganmiz): \"{short(cand['source_text'], 600)}\"")
+        if v and v.test:
+            answered = list((prog.get("test_answers") or {}).keys())
+            lines.append(f"Test: javob olingan — {', '.join(answered) or 'yo`q'}; jami {len(v.test)} ta")
+        lines.append(f"Agent xabarlari: {prog.get('agent_turns', 0)} / {c.max_agent_turns}")
+        lines.append(f"KEYINGI QADAM: {next_step or self._instruction(cand, plan)}")
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------- xabarlar
+    def history(self, cid: int) -> list[dict]:
+        msgs: list[dict] = []
+        for m in self.db.get_messages(cid):
+            role = ROLE_MAP.get(m["role"])
+            if role is None:
+                continue
+            text = m["text"].strip()
+            if not text:
+                continue
+            if msgs and msgs[-1]["role"] == role:
+                msgs[-1]["content"] += "\n" + text
+            else:
+                msgs.append({"role": role, "content": text})
+        if msgs and msgs[0]["role"] == "assistant":
+            msgs.insert(0, {"role": "user", "content": "(Suhbatni kompaniya tomoni boshlagan.)"})
+        return msgs
+
+    # ------------------------------------------------------------------ navbat
+    async def respond(self, cand: dict, *, extra_instruction: str = "", next_step: str = "",
+                      voice: bool = False) -> TurnResult:
+        """Nomzodning so'nggi xabarlariga javob tayyorlaydi va profilni yangilaydi.
+        next_step — rejadagi keyingi qadam o'rniga (masalan, rad javobi yoki suhbatga taklif).
+        voice — javob ovozli xabar bo'lib o'qiladi: og'zaki uslub, tezroq javob."""
+        if voice:
+            extra_instruction = (VOICE_STYLE + (" " + extra_instruction if extra_instruction else "")).strip()
+        cid = cand["id"]
+        # 1) Vakansiyani kalit so'z bo'yicha oldindan aniqlash (LLM keyin tasdiqlaydi yoki to'g'rilaydi)
+        if not cand.get("vacancy"):
+            text = " ".join(m["text"] for m in self.db.get_messages(cid) if m["role"] == "candidate")
+            guess = match_vacancy(text, self.aliases)
+            if guess:
+                prog = dict(cand.get("progress") or {})
+                prog["vacancy_guess"] = guess
+                cand = self.db.update_candidate(cid, vacancy=guess, progress=prog)
+
+        plan = self.plan(cand)
+        messages = self.history(cid)
+        if not messages or messages[-1]["role"] != "user":
+            messages.append({"role": "user", "content": "(Nomzoddan yangi xabar yo'q.)"})
+        state = self.state_message(cand, plan, next_step)
+        if extra_instruction:
+            state += f"\nQO'SHIMCHA KO'RSATMA: {extra_instruction}"
+        messages = self.llm.add_system_note(messages, state)
+
+        # Suhbat — tezkor "chat" modelida (Sozlamalar → AI): nomzod javobni soniyalarda oladi va arzon.
+        # Yakuniy baholash baribir asosiy (kuchliroq) modelda bo'ladi (evaluator).
+        turn = await self.llm.parse(system=self.system, messages=messages, schema=InterviewTurn,
+                                    purpose="interview", effort="medium", max_tokens=6000,
+                                    fast=True, hedge=15.0)
+        return self.apply(cand, plan, turn)
+
+    def apply(self, cand: dict, plan: Plan, turn: InterviewTurn) -> TurnResult:
+        cid = cand["id"]
+        prof = dict(cand.get("profile") or {})
+        prog = dict(cand.get("progress") or {})
+        ts = now_iso()
+        for f in turn.facts:
+            key = f.key.strip()
+            if key and f.value.strip():
+                prof[key] = {"value": f.value.strip(), "evidence": f.evidence.strip(), "at": ts}
+
+        updates: dict = {"profile": prof, "language": turn.language}
+        # Vakansiya
+        vac = turn.vacancy if turn.vacancy in self.cfg.vacancies else None
+        if vac and vac != cand.get("vacancy"):
+            updates["vacancy"] = vac
+            prog["test_asked"], prog["test_answers"] = [], {}
+            self.db.log(cid, "vacancy", f"{cand.get('vacancy')} → {vac}")
+        if vac:
+            prog["vacancy_confirmed"] = True
+
+        covered = set(prog.get("covered") or [])
+        covered.update(c.strip() for c in turn.covered if c.strip())
+        prog["covered"] = sorted(covered)
+
+        # Test savollari
+        v = self.cfg.vacancy(updates.get("vacancy") or cand.get("vacancy"))
+        valid_tests = {t.id for t in v.test} if v else set()
+        answers = dict(prog.get("test_answers") or {})
+        for a in turn.test_answers:
+            if a.question_id in valid_tests and a.answer.strip():
+                prev = answers.get(a.question_id)
+                answers[a.question_id] = f"{prev}\n{a.answer.strip()}" if prev else a.answer.strip()
+        prog["test_answers"] = answers
+        asked = list(prog.get("test_asked") or [])
+        newly = [t for t in turn.test_asked if t in valid_tests and t not in asked]
+        if not newly and plan.phase == "testing" and plan.next_test is not None and turn.status == "continue" \
+                and "vacancy" not in updates and turn.reply.strip():
+            awaiting_done = plan.awaiting_test is None or plan.awaiting_test.id in answers
+            if awaiting_done:
+                newly = [plan.next_test.id]  # ko'rsatma bo'yicha savol berildi deb hisoblaymiz
+        prog["test_asked"] = asked + newly
+
+        if turn.reply.strip():
+            prog["agent_turns"] = int(prog.get("agent_turns", 0)) + 1
+        updates["progress"] = prog
+
+        new_keys = {f.key.strip() for f in turn.facts}
+        # Nomzod o'zi aytgan ism Telegram profilidagi taxallusdan ustun
+        if "full_name" in prof and ("full_name" in new_keys or not cand.get("full_name")):
+            updates["full_name"] = prof["full_name"]["value"]
+        if "phone" in prof:
+            raw = prof["phone"]["value"]
+            updates["phone"] = normalize_phone(raw, self.cfg.company.phone_country_code) or raw
+        if turn.hr_note.strip():
+            self.db.add_message(cid, "note", f"[AI izohi] {turn.hr_note.strip()}", kind="note")
+
+        status = turn.status
+        stage = cand["stage"]
+        finished = False
+        if status == "finished":
+            finished = stage not in EVALUATED and stage not in ("interview", "hired")
+        elif status == "declined":
+            stage = "declined"
+        elif status == "opt_out":
+            stage = "declined"
+            updates["opted_out"] = True
+        elif status == "not_candidate":
+            stage = "not_candidate"
+            updates["ai_paused"] = True
+        elif status == "needs_human":
+            updates["needs_human"] = turn.hr_note.strip() or "Nomzod HR mutaxassisini so'radi"
+            updates["ai_paused"] = True
+        if status in ("continue", "needs_human") and stage in ("new", "lead", "screening", "testing"):
+            stage = "testing" if prog["test_asked"] else "screening"
+
+        # Juda uzun suhbat — yakunlab baholashga yuboramiz
+        if status == "continue" and prog["agent_turns"] >= self.cfg.company.max_agent_turns \
+                and stage in ("screening", "testing"):
+            finished = True
+            self.db.log(cid, "max_turns", "Agent xabarlari limiti — baholashga yuborildi")
+
+        updated = self.db.update_candidate(cid, **updates)
+        if stage != cand["stage"]:
+            updated = self.db.set_stage(cid, stage, f"AI: {status}")
+        # Barcha ma'lumot va test javoblari yig'ilgan bo'lsa — model "continue" desa ham baholashga o'tamiz
+        if status == "continue" and not finished and stage in ("screening", "testing") \
+                and self.plan(updated).phase == "closing":
+            finished = True
+        return TurnResult(reply=turn.reply.strip(), status=status, stage=stage, finished=finished, turn=turn)
+
+    # ----------------------------------------------------------- maxsus holat
+    async def opening(self, cand: dict) -> TurnResult:
+        """Topilgan nomzodga (outreach) birinchi xabar."""
+        note = ("Bu nomzodga biz BIRINCHI yozyapmiz (u bizga yozmagan). U yuqoridagi e'lonni joylagan. "
+                "Qisqa salomlash, o'zingni tanishtir, e'lonini ko'rganingni ayt, mos vakansiyani 1–2 gapda taklif qil "
+                "va qiziqsa bir nechta savol berishga ruxsat so'ra. Bu xabarda skrining savollarini HALI BERMA. "
+                "Bosim o'tkazma, 3–4 gapdan oshmasin.")
+        return await self.respond(cand, extra_instruction=note)
+
+    async def followup(self, cand: dict) -> TurnResult:
+        note = ("Nomzod bir kundan beri javob bermadi. Bitta qisqa, muloyim eslatma yoz: suhbatni davom ettirishga "
+                "qiziqishini so'ra va oxirgi berilgan savolni qisqa eslat. Bosim o'tkazma. status=continue.")
+        return await self.respond(cand, extra_instruction=note)

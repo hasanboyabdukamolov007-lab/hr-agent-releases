@@ -1,0 +1,94 @@
+# VAKANSIYA (ALCANA). must_have — majburiy talablar; criteria — baholash mezonlari; test — amaliy savollar.
+
+slug: pechatnik
+title: Pechatnik (keng formatli bosma operatori)
+status: open
+playbook: ishlab-chiqarish-ombor
+aliases:
+- pechatnik
+- pechat
+- bosma
+- printer
+- shirokoformat
+- широкоформат
+- banner
+- orakal
+- plotter
+- uv printer
+- печатник
+location: '{address} (sex)'
+schedule: 09:00–18:00, 6/1
+salary:
+  min: null
+  max: null
+  currency: so'm
+  note: tajriba va natijaga qarab kelishiladi
+duties:
+- Banner, orakal, setka, plyonka va boshqa materiallarga keng formatli bosma chiqarish
+- Printer va plotterni sozlash, rang profilini tekshirish, profilaktika
+- Laminatsiya, qirqish (plotter) va tayyor mahsulotni topshirish
+conditions:
+- Tajribali ustalar yonida malaka oshirish
+description: ''
+must_have:
+- id: print_experience
+  text: Keng formatli bosma yoki poligrafiyada kamida 6 oy tajriba
+  ask: Keng formatli bosma (banner, orakal) bo'yicha qancha tajribangiz bor?
+- id: schedule_fit
+  text: 09:00–18:00, haftasiga 6 kun grafikda ishlay oladi
+  ask: 09:00–18:00, haftasiga 6 kun ish grafigi sizga to'g'ri keladimi?
+screening:
+- id: equipment
+  ask: Qaysi printer/plotterlarda ishlagansiz (solvent, ekosolvent, UV, rezka plotter)?
+- id: software
+  ask: Qaysi dasturlarda maket tayyorlab, chop etishga yuborasiz (CorelDRAW, Photoshop, RIP)?
+- id: materials
+  ask: Qaysi materiallarga bosma qilgansiz?
+criteria:
+- id: equipment_skill
+  title: Uskunalar bo'yicha tajriba
+  weight: 35.0
+  rubric: 0 — ishlamagan; 3 — bitta turdagi printerda 1 yil; 5 — bir nechta printer va plotterni mustaqil sozlaydi
+- id: color
+  title: Rang va sifat nazorati (test)
+  weight: 20.0
+  rubric: Rang profili, probnik, banding/polosa sabablarini biladi
+- id: software
+  title: Maket va RIP dasturlari
+  weight: 15.0
+  rubric: 0 — bilmaydi; 3 — tayyor faylni chop etadi; 5 — maketni o'zi tayyorlaydi va to'g'rilaydi
+- id: reliability
+  title: Barqarorlik va intizom
+  weight: 15.0
+  rubric: Ish tarixi barqarorligi (tez-tez ish almashtirmaganmi), ketish sabablari, uzoq muddat ishlash niyati
+- id: deadline
+  title: Muddat bosimida ishlash (test)
+  weight: 10.0
+  rubric: Rahbarni oldindan ogohlantiradi, ustuvorlik qo'yadi, sifatni saqlaydi
+- id: commute
+  title: Ish joyiga qatnov
+  weight: 5.0
+  rubric: 5 — ish joyimiz ({address}) tumanida yoki qo'shni tumanda; 3 — shahar ichida; 1 — viloyatdan, qatnov qiyin
+test:
+- id: t1
+  question: 6×3 metrlik banner chiqarish kerak. Bosishdan oldin nimalarni tekshirasiz?
+  ideal: Fayl o'lchami va ruxsatini (dpi), CMYK, mijoz tasdig'ini, material zaxirasini, siyoh va bosh holatini (test
+    print) tekshiradi; kerak bo'lsa laminatsiya va ko'zcha (lyuvers) joyini belgilaydi.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: Bosmada chiziq-chiziq (polosa) paydo bo'ldi. Sabab va yechim?
+  ideal: Bosh (dyuza) tiqilgan, tozalash kerak; nozzle check qiladi, tozalaydi, kalibrovka; tuzalmasa rahbarga xabar
+    beradi; brakni ajratadi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Buyurtma ertaga topshirilishi kerak, lekin hajm bir kunga sig'maydi. Nima qilasiz?
+  ideal: Rahbarni darhol ogohlantiradi, reja va ustuvorlik tuzadi, qo'shimcha ishlashga tayyorligini aytadi, sifatni
+    pasaytirmaydi.
+  kind: situational
+  weight: 1.0
+test_weight: 0.3
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

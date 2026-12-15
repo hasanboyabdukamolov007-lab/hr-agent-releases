@@ -1,0 +1,543 @@
+"""SQLite ombori: nomzodlar, yozishmalar, baholashlar, hodisalar jurnali."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS candidates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel TEXT NOT NULL,                 -- telegram | simulator | import
+    external_id TEXT NOT NULL,             -- Telegram user id yoki simulyator sessiyasi
+    username TEXT,
+    full_name TEXT,
+    phone TEXT,
+    source TEXT NOT NULL DEFAULT 'inbound',-- inbound | outreach:<kanal> | import
+    source_text TEXT,                      -- topilgan e'lon matni (outreach uchun)
+    vacancy TEXT,
+    stage TEXT NOT NULL DEFAULT 'new',
+    language TEXT,
+    profile TEXT NOT NULL DEFAULT '{}',    -- {kalit: {value, evidence, at}}
+    progress TEXT NOT NULL DEFAULT '{}',   -- {covered:[], test_asked:[], test_answers:{}, agent_turns:n}
+    score REAL,
+    verdict TEXT,
+    ai_paused INTEGER NOT NULL DEFAULT 0,
+    needs_human TEXT,
+    opted_out INTEGER NOT NULL DEFAULT 0,
+    outreach_approved INTEGER NOT NULL DEFAULT 0,
+    interview_at TEXT,
+    followups INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_candidate_at TEXT,
+    last_agent_at TEXT,
+    UNIQUE (channel, external_id)
+);
+CREATE INDEX IF NOT EXISTS ix_cand_stage ON candidates(stage);
+CREATE INDEX IF NOT EXISTS ix_cand_vacancy ON candidates(vacancy);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,          -- candidate | agent | hr (inson HR qo'lda yozgan) | note
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text',   -- text | voice | file | photo | outreach | followup
+    ext_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_msg_cand ON messages(candidate_id, id);
+
+CREATE TABLE IF NOT EXISTS evaluations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+    vacancy TEXT NOT NULL,
+    total REAL NOT NULL,
+    criteria_score REAL,
+    test_score REAL,
+    verdict TEXT NOT NULL,
+    data TEXT NOT NULL,
+    model TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_eval_cand ON evaluations(candidate_id, id);
+
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS seen_posts (
+    chat TEXT NOT NULL,
+    msg_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (chat, msg_id)
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vacancy TEXT NOT NULL,
+    headcount INTEGER NOT NULL DEFAULT 1,
+    deadline TEXT NOT NULL,                -- YYYY-MM-DD (mahalliy sana)
+    priority INTEGER NOT NULL DEFAULT 2,   -- 1 shoshilinch · 2 oddiy · 3 past
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active', -- active | ready | delivered | cancelled
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    delivered_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,                  -- owner | candidate
+    tg_user_id INTEGER,
+    candidate_id INTEGER,
+    due_at TEXT NOT NULL,                  -- UTC ISO
+    purpose TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending', -- pending | calling | done | no_answer | failed | cancelled
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_result TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER,
+    vacancy TEXT NOT NULL,
+    text TEXT NOT NULL,
+    chats TEXT NOT NULL DEFAULT '[]',      -- qaysi kanal/guruhlarga
+    status TEXT NOT NULL DEFAULT 'draft',  -- draft | sending | sent | failed | rejected
+    result TEXT NOT NULL DEFAULT '{}',     -- {kanal: "ok" | xato}
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                    -- resume | photo | voice | document
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,                    -- files_dir ga nisbatan
+    size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_files_cand ON files(candidate_id);
+
+CREATE TABLE IF NOT EXISTS usage (
+    day TEXT NOT NULL,
+    model TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, model, purpose)
+);
+"""
+
+JSON_FIELDS = ("profile", "progress")
+CANDIDATE_FIELDS = {
+    "username", "full_name", "phone", "source", "source_text", "vacancy", "stage", "language",
+    "profile", "progress", "score", "verdict", "ai_paused", "needs_human", "opted_out",
+    "outreach_approved", "interview_at", "followups", "last_candidate_at", "last_agent_at",
+}
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+class DB:
+    def __init__(self, path: Path | str):
+        self.path = str(path)
+        self.conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        with self.lock:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.executescript(SCHEMA)
+
+    # ------------------------------------------------------------------ helpers
+    def _q(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
+        with self.lock:
+            return self.conn.execute(sql, tuple(params)).fetchall()
+
+    def _x(self, sql: str, params: Iterable[Any] = ()) -> int:
+        with self.lock:
+            cur = self.conn.execute(sql, tuple(params))
+            return cur.lastrowid or cur.rowcount
+
+    @staticmethod
+    def _cand(row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        d = dict(row)
+        for f in JSON_FIELDS:
+            try:
+                d[f] = json.loads(d.get(f) or "{}")
+            except json.JSONDecodeError:
+                d[f] = {}
+        d["ai_paused"] = bool(d["ai_paused"])
+        d["opted_out"] = bool(d["opted_out"])
+        d["outreach_approved"] = bool(d["outreach_approved"])
+        return d
+
+    # --------------------------------------------------------------- candidates
+    def get_candidate(self, cid: int) -> dict | None:
+        rows = self._q("SELECT * FROM candidates WHERE id=?", (cid,))
+        return self._cand(rows[0] if rows else None)
+
+    def find_candidate(self, channel: str, external_id: str | int) -> dict | None:
+        rows = self._q("SELECT * FROM candidates WHERE channel=? AND external_id=?",
+                       (channel, str(external_id)))
+        return self._cand(rows[0] if rows else None)
+
+    def create_candidate(self, channel: str, external_id: str | int, **fields: Any) -> dict:
+        ts = now_iso()
+        fields = {k: v for k, v in fields.items() if k in CANDIDATE_FIELDS}
+        for f in JSON_FIELDS:
+            fields[f] = json.dumps(fields.get(f) or {}, ensure_ascii=False)
+        cols = ["channel", "external_id", "created_at", "updated_at", *fields.keys()]
+        vals = [channel, str(external_id), ts, ts, *fields.values()]
+        cid = self._x(f"INSERT INTO candidates ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals)
+        self.log(cid, "created", f"{channel}:{external_id}")
+        return self.get_candidate(cid)  # type: ignore[return-value]
+
+    def update_candidate(self, cid: int, **fields: Any) -> dict:
+        fields = {k: v for k, v in fields.items() if k in CANDIDATE_FIELDS}
+        if fields:
+            for f in JSON_FIELDS:
+                if f in fields:
+                    fields[f] = json.dumps(fields[f], ensure_ascii=False)
+            for b in ("ai_paused", "opted_out", "outreach_approved"):
+                if b in fields:
+                    fields[b] = int(bool(fields[b]))
+            fields["updated_at"] = now_iso()
+            sets = ", ".join(f"{k}=?" for k in fields)
+            self._x(f"UPDATE candidates SET {sets} WHERE id=?", [*fields.values(), cid])
+        return self.get_candidate(cid)  # type: ignore[return-value]
+
+    def update_external_id(self, cid: int, external_id: str | int) -> None:
+        """Masalan, @username bo'yicha topilgan nomzodning Telegram ID si aniqlanganda."""
+        self._x("UPDATE candidates SET external_id=?, updated_at=? WHERE id=?", (str(external_id), now_iso(), cid))
+
+    def set_stage(self, cid: int, stage: str, note: str = "") -> dict:
+        old = self.get_candidate(cid)
+        cand = self.update_candidate(cid, stage=stage)
+        if old and old["stage"] != stage:
+            self.log(cid, "stage", f"{old['stage']} → {stage}" + (f" ({note})" if note else ""))
+        return cand
+
+    def list_candidates(self, vacancy: str | None = None, stages: Iterable[str] | None = None,
+                        min_score: float | None = None, channel: str | None = None,
+                        limit: int = 500, order: str = "score") -> list[dict]:
+        where, params = [], []
+        if vacancy:
+            where.append("vacancy=?")
+            params.append(vacancy)
+        if stages:
+            st = list(stages)
+            where.append(f"stage IN ({','.join('?' * len(st))})")
+            params += st
+        if min_score is not None:
+            where.append("score>=?")
+            params.append(min_score)
+        if channel:
+            where.append("channel=?")
+            params.append(channel)
+        sql = "SELECT * FROM candidates"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += (" ORDER BY score IS NULL, score DESC, updated_at DESC" if order == "score"
+                else " ORDER BY updated_at DESC")
+        sql += " LIMIT ?"
+        params.append(limit)
+        return [self._cand(r) for r in self._q(sql, params)]  # type: ignore[misc]
+
+    def count_created_since(self, since: datetime) -> int:
+        rows = self._q("SELECT COUNT(*) n FROM candidates WHERE created_at>=?",
+                       (since.astimezone(timezone.utc).isoformat(timespec="seconds"),))
+        return int(rows[0]["n"])
+
+    def awaiting_reply_count(self) -> int:
+        """Oxirgi xabari nomzodniki bo'lgan (javob kutayotgan) nomzodlar soni."""
+        rows = self._q("""SELECT COUNT(*) n FROM candidates c WHERE c.ai_paused=0 AND c.stage NOT IN ('not_candidate','hired')
+                          AND (SELECT role FROM messages m WHERE m.candidate_id=c.id AND m.role!='note'
+                               ORDER BY m.id DESC LIMIT 1)='candidate'""")
+        return int(rows[0]["n"])
+
+    def recent_events(self, limit: int = 30) -> list[dict]:
+        rows = self._q("""SELECT e.*, c.full_name, c.username FROM events e LEFT JOIN candidates c ON c.id=e.candidate_id
+                          ORDER BY e.id DESC LIMIT ?""", (limit,))
+        return [dict(r) for r in rows]
+
+    def stage_counts(self) -> dict[str, dict[str, int]]:
+        out: dict[str, dict[str, int]] = {}
+        for r in self._q("SELECT COALESCE(vacancy,'') v, stage, COUNT(*) n FROM candidates GROUP BY v, stage"):
+            out.setdefault(r["v"], {})[r["stage"]] = r["n"]
+        return out
+
+    # ----------------------------------------------------------------- messages
+    def add_message(self, cid: int, role: str, text: str, kind: str = "text",
+                    ext_id: str | int | None = None) -> int:
+        ts = now_iso()
+        mid = self._x("INSERT INTO messages (candidate_id, role, text, kind, ext_id, created_at) "
+                      "VALUES (?,?,?,?,?,?)", (cid, role, text, kind,
+                                               None if ext_id is None else str(ext_id), ts))
+        if role == "candidate":
+            self._x("UPDATE candidates SET last_candidate_at=?, updated_at=? WHERE id=?", (ts, ts, cid))
+        elif role in ("agent", "hr"):
+            self._x("UPDATE candidates SET last_agent_at=?, updated_at=? WHERE id=?", (ts, ts, cid))
+        return mid
+
+    def get_messages(self, cid: int, limit: int | None = None) -> list[dict]:
+        if limit:
+            rows = self._q("SELECT * FROM (SELECT * FROM messages WHERE candidate_id=? ORDER BY id DESC LIMIT ?) "
+                           "ORDER BY id", (cid, limit))
+        else:
+            rows = self._q("SELECT * FROM messages WHERE candidate_id=? ORDER BY id", (cid,))
+        return [dict(r) for r in rows]
+
+    def last_message(self, cid: int) -> dict | None:
+        rows = self._q("SELECT * FROM messages WHERE candidate_id=? AND role!='note' ORDER BY id DESC LIMIT 1", (cid,))
+        return dict(rows[0]) if rows else None
+
+    # -------------------------------------------------------------- evaluations
+    def add_evaluation(self, cid: int, vacancy: str, total: float, criteria_score: float | None,
+                       test_score: float | None, verdict: str, data: dict, model: str) -> int:
+        return self._x("INSERT INTO evaluations (candidate_id, vacancy, total, criteria_score, test_score, "
+                       "verdict, data, model, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                       (cid, vacancy, total, criteria_score, test_score, verdict,
+                        json.dumps(data, ensure_ascii=False), model, now_iso()))
+
+    def latest_evaluation(self, cid: int) -> dict | None:
+        rows = self._q("SELECT * FROM evaluations WHERE candidate_id=? ORDER BY id DESC LIMIT 1", (cid,))
+        if not rows:
+            return None
+        d = dict(rows[0])
+        d["data"] = json.loads(d["data"])
+        return d
+
+    # ------------------------------------------------------------------- events
+    def log(self, cid: int | None, kind: str, detail: str = "") -> None:
+        self._x("INSERT INTO events (candidate_id, kind, detail, created_at) VALUES (?,?,?,?)",
+                (cid, kind, detail, now_iso()))
+
+    def events(self, cid: int | None = None, limit: int = 100) -> list[dict]:
+        if cid is None:
+            rows = self._q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
+        else:
+            rows = self._q("SELECT * FROM events WHERE candidate_id=? ORDER BY id DESC LIMIT ?", (cid, limit))
+        return [dict(r) for r in rows]
+
+    def count_events_since(self, kind: str, since: datetime) -> int:
+        rows = self._q("SELECT COUNT(*) n FROM events WHERE kind=? AND created_at>=?",
+                       (kind, since.astimezone(timezone.utc).isoformat(timespec="seconds")))
+        return int(rows[0]["n"])
+
+    # ----------------------------------------------------------------------- kv
+    def kv_get(self, key: str, default: Any = None) -> Any:
+        rows = self._q("SELECT value FROM kv WHERE key=?", (key,))
+        return json.loads(rows[0]["value"]) if rows else default
+
+    def kv_set(self, key: str, value: Any) -> None:
+        self._x("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, json.dumps(value, ensure_ascii=False)))
+
+    # --------------------------------------------------------------- seen posts
+    def mark_post_seen(self, chat: str | int, msg_id: int) -> bool:
+        """True — post yangi (avval ko'rilmagan)."""
+        with self.lock:
+            cur = self.conn.execute("INSERT OR IGNORE INTO seen_posts (chat, msg_id, created_at) VALUES (?,?,?)",
+                                    (str(chat), int(msg_id), now_iso()))
+            return cur.rowcount == 1
+
+    # -------------------------------------------------------------------- usage
+    def add_usage(self, model: str, purpose: str, input_tokens: int, output_tokens: int,
+                  cache_read: int, cache_write: int) -> None:
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self._x("INSERT INTO usage (day, model, purpose, calls, input_tokens, output_tokens, cache_read_tokens, "
+                "cache_write_tokens) VALUES (?,?,?,1,?,?,?,?) ON CONFLICT(day, model, purpose) DO UPDATE SET "
+                "calls=calls+1, input_tokens=input_tokens+excluded.input_tokens, "
+                "output_tokens=output_tokens+excluded.output_tokens, "
+                "cache_read_tokens=cache_read_tokens+excluded.cache_read_tokens, "
+                "cache_write_tokens=cache_write_tokens+excluded.cache_write_tokens",
+                (day, model, purpose, input_tokens, output_tokens, cache_read, cache_write))
+
+    def usage_since(self, days: int = 30) -> list[dict]:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        return [dict(r) for r in self._q("SELECT * FROM usage WHERE day>=? ORDER BY day DESC", (since,))]
+
+    # -------------------------------------------------------------------- tasks
+    TASK_FIELDS = {"vacancy", "headcount", "deadline", "priority", "note", "status", "delivered_at"}
+
+    def add_task(self, vacancy: str, headcount: int, deadline: str, priority: int = 2, note: str = "",
+                 created_by: str | None = None) -> dict:
+        ts = now_iso()
+        tid = self._x("INSERT INTO tasks (vacancy, headcount, deadline, priority, note, status, created_by, "
+                      "created_at, updated_at) VALUES (?,?,?,?,?,'active',?,?,?)",
+                      (vacancy, max(1, int(headcount)), deadline, int(priority), note, created_by, ts, ts))
+        self.log(None, "task", f"#{tid} {vacancy} ×{headcount} → {deadline}")
+        return self.get_task(tid)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------ rejalashtirilgan qo'ng'iroqlar
+    def add_scheduled_call(self, target: str, tg_user_id: int | None, due_at: str, purpose: str = "",
+                           candidate_id: int | None = None, created_by: str | None = None) -> dict:
+        sid = self._x("INSERT INTO scheduled_calls (target, tg_user_id, candidate_id, due_at, purpose, status, "
+                      "attempts, created_by, created_at) VALUES (?,?,?,?,?,'pending',0,?,?)",
+                      (target, tg_user_id, candidate_id, due_at, purpose, created_by, now_iso()))
+        self.log(candidate_id, "call_scheduled", f"#{sid} {target} → {due_at}")
+        return self.get_scheduled_call(sid)  # type: ignore[return-value]
+
+    def get_scheduled_call(self, sid: int) -> dict | None:
+        rows = self._q("SELECT * FROM scheduled_calls WHERE id=?", (sid,))
+        return dict(rows[0]) if rows else None
+
+    def list_scheduled_calls(self, *, upcoming_only: bool = False, include_past: int = 20) -> list[dict]:
+        """Kutilayotgan/jarayondagilar (vaqt bo'yicha) + oxirgi include_past ta yakunlangan (yangisi birinchi)."""
+        live = [dict(r) for r in self._q("SELECT * FROM scheduled_calls WHERE status IN ('pending','calling') "
+                                         "ORDER BY due_at")]
+        if upcoming_only or include_past <= 0:
+            return live
+        past = [dict(r) for r in self._q("SELECT * FROM scheduled_calls WHERE status NOT IN ('pending','calling') "
+                                         "ORDER BY id DESC LIMIT ?", (int(include_past),))]
+        return live + past
+
+    def due_scheduled_calls(self, now_utc: str) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM scheduled_calls WHERE status='pending' AND due_at<=? "
+                                         "ORDER BY due_at", (now_utc,))]
+
+    def update_scheduled_call(self, sid: int, **fields) -> None:
+        if fields:
+            cols = ", ".join(f"{k}=?" for k in fields)
+            self._x(f"UPDATE scheduled_calls SET {cols} WHERE id=?", (*fields.values(), sid))
+
+    def cancel_scheduled_call(self, sid: int, reason: str = "") -> bool:
+        c = self.get_scheduled_call(sid)
+        if not c or c["status"] not in ("pending",):
+            return False
+        self.update_scheduled_call(sid, status="cancelled", last_result=reason or "cancelled")
+        return True
+
+    def get_task(self, tid: int) -> dict | None:
+        rows = self._q("SELECT * FROM tasks WHERE id=?", (tid,))
+        return dict(rows[0]) if rows else None
+
+    def list_tasks(self, statuses: Iterable[str] | None = None) -> list[dict]:
+        sql, params = "SELECT * FROM tasks", []
+        if statuses:
+            st = list(statuses)
+            sql += f" WHERE status IN ({','.join('?' * len(st))})"
+            params = st
+        sql += " ORDER BY CASE status WHEN 'ready' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, priority, deadline, id"
+        return [dict(r) for r in self._q(sql, params)]
+
+    def update_task(self, tid: int, **fields: Any) -> dict | None:
+        fields = {k: v for k, v in fields.items() if k in self.TASK_FIELDS}
+        if fields:
+            fields["updated_at"] = now_iso()
+            sets = ", ".join(f"{k}=?" for k in fields)
+            self._x(f"UPDATE tasks SET {sets} WHERE id=?", [*fields.values(), tid])
+        return self.get_task(tid)
+
+    def delete_task(self, tid: int) -> None:
+        self._x("DELETE FROM tasks WHERE id=?", (tid,))
+
+    # -------------------------------------------------------------------- posts
+    @staticmethod
+    def _post(row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        d = dict(row)
+        d["chats"] = json.loads(d.get("chats") or "[]")
+        d["result"] = json.loads(d.get("result") or "{}")
+        return d
+
+    def add_post(self, vacancy: str, text: str, chats: list, task_id: int | None = None) -> dict:
+        pid = self._x("INSERT INTO posts (task_id, vacancy, text, chats, status, created_at) VALUES (?,?,?,?,'draft',?)",
+                      (task_id, vacancy, text, json.dumps([str(c) for c in chats], ensure_ascii=False), now_iso()))
+        self.log(None, "post_draft", f"#{pid} {vacancy}")
+        return self.get_post(pid)  # type: ignore[return-value]
+
+    def get_post(self, pid: int) -> dict | None:
+        rows = self._q("SELECT * FROM posts WHERE id=?", (pid,))
+        return self._post(rows[0] if rows else None)
+
+    def list_posts(self, statuses: Iterable[str] | None = None, vacancy: str | None = None,
+                   limit: int = 200) -> list[dict]:
+        where, params = [], []
+        if statuses:
+            st = list(statuses)
+            where.append(f"status IN ({','.join('?' * len(st))})")
+            params += st
+        if vacancy:
+            where.append("vacancy=?")
+            params.append(vacancy)
+        sql = "SELECT * FROM posts" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        return [self._post(r) for r in self._q(sql, params)]  # type: ignore[misc]
+
+    def update_post(self, pid: int, **fields: Any) -> dict | None:
+        allowed = {k: v for k, v in fields.items() if k in ("text", "chats", "status", "result", "sent_at")}
+        for k in ("chats", "result"):
+            if k in allowed:
+                allowed[k] = json.dumps(allowed[k], ensure_ascii=False)
+        if allowed:
+            sets = ", ".join(f"{k}=?" for k in allowed)
+            self._x(f"UPDATE posts SET {sets} WHERE id=?", [*allowed.values(), pid])
+        return self.get_post(pid)
+
+    # -------------------------------------------------------------------- files
+    def add_file(self, cid: int, kind: str, name: str, rel_path: str, size: int) -> int:
+        return self._x("INSERT INTO files (candidate_id, kind, name, path, size, created_at) VALUES (?,?,?,?,?,?)",
+                       (cid, kind, name, rel_path, int(size), now_iso()))
+
+    def list_files(self, cid: int) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM files WHERE candidate_id=? ORDER BY id", (cid,))]
+
+    def get_file(self, fid: int) -> dict | None:
+        rows = self._q("SELECT * FROM files WHERE id=?", (fid,))
+        return dict(rows[0]) if rows else None
+
+    def file_counts(self) -> dict[int, int]:
+        return {int(r["candidate_id"]): int(r["n"]) for r in
+                self._q("SELECT candidate_id, COUNT(*) n FROM files GROUP BY candidate_id")}
+
+    # ------------------------------------------------------------ manba samarasi
+    def source_stats(self) -> dict[str, dict[str, int]]:
+        """Kanal bo'yicha: nechta nomzod kelgan, nechtasi saralangan (manba samaradorligi)."""
+        out: dict[str, dict[str, int]] = {}
+        for r in self._q("SELECT source, stage, COUNT(*) n FROM candidates GROUP BY source, stage"):
+            src = r["source"] or "inbound"
+            if not src.startswith(("post:", "kanal:")):
+                continue
+            chat = src.split(":", 1)[-1]
+            d = out.setdefault(chat, {"candidates": 0, "shortlisted": 0})
+            d["candidates"] += r["n"]
+            if r["stage"] in ("shortlisted", "interview", "hired"):
+                d["shortlisted"] += r["n"]
+        return out

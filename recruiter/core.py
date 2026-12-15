@@ -1,0 +1,326 @@
+"""Asosiy servis: kanallar (Telegram, simulyator), AI modullari va sozlash ustasini bog'laydi."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import defaultdict
+from pathlib import Path
+from typing import Awaitable, Callable
+
+from . import configio, reports
+from .address import render as render_address
+from .config import AppConfig, load_config
+from .db import DB
+from .evaluator import Evaluator
+from .intake import Intake, Proposal
+from .interviewer import Interviewer
+from .llm import LLM, LLMError, LLMQuotaError, LLMSetupError
+from .playbooks import load_skills
+from .settings import Settings, load_settings
+from .sourcer import Sourcer
+
+log = logging.getLogger("recruiter.core")
+
+# Kanal yuboruvchisi: sender(nomzod, matn) → tashqi xabar ID si (yoki None);
+# ovozli kanal: sender(nomzod, matn, voice=True) → (ID, ovoz bilan yuborildimi)
+Sender = Callable[..., Awaitable]
+Notifier = Callable[[str, list[Path]], Awaitable[None]]
+MAX_FAILS = 3
+
+REJECTION_STEP = ("HR qarori: nomzod bu safar tanlanmadi. Nomzodga qisqa (2–3 gap), hurmatli xabar yoz: vaqti va "
+                  "qiziqishi uchun minnatdorchilik bildir, bu safar boshqa nomzodlar tanlanganini ayt (sabab, ball va "
+                  "mezonlarni AYTMA), ma'lumotlari saqlanishi va mos vakansiya chiqsa bog'lanilishi mumkinligini ayt. "
+                  "Yangi savol berma. status=continue.")
+
+
+class Recruiter:
+    def __init__(self, settings: Settings, cfg: AppConfig, db: DB, llm: LLM):
+        self.settings = settings
+        self.cfg = cfg
+        self.db = db
+        self.llm = llm
+        self.senders: dict[str, Sender] = {}
+        self.voice_channels: set[str] = {"simulator"}   # Telegram ulanganda qo'shiladi
+        self.notifiers: list[Notifier] = []
+        self.pending: dict[str, Proposal] = {}       # tasdiq kutayotgan sozlama takliflari
+        self.reload_hooks: list[Callable[[], Awaitable[None]]] = []  # masalan, Telegram kanallarini qayta topish
+        self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.paused = False   # panel: "0" tugmasi — AI vaqtincha to'xtaydi (xabarlar saqlanadi, keyin javob beriladi)
+        self._build()
+
+    def _build(self) -> None:
+        """Sozlama o'zgarganda barcha modullarni yangi sozlama bilan qayta quradi."""
+        from .admin import AdminAgent  # aylanma import'dan qochish
+        self.skills = load_skills(self.settings.skills_dir)
+        # Modelga boradigan nusxa: {address} -> joriy manzil, bo'sh joylar -> manzil (har reload_config'da yangilanadi)
+        self.view = render_address(self.cfg)
+        self.interviewer = Interviewer(self.view, self.db, self.llm, self.skills)
+        self.evaluator = Evaluator(self.view, self.db, self.llm, self.skills, lang=self.settings.report_lang)
+        self.sourcer = Sourcer(self.view, self.db, self.llm)
+        self.intake = Intake(self.llm, self.skills)
+        self.admin = AdminAgent(self)
+
+    @classmethod
+    def create(cls, settings: Settings | None = None) -> "Recruiter":
+        settings = settings or load_settings()
+        cfg = load_config(settings.config_dir, allow_empty=True)
+        db = DB(settings.db_path)
+        llm = LLM(settings.model, settings.fast_model, db, gemini_key=settings.gemini_api_key,
+                  gemini_rpm=settings.gemini_rpm, key_loader=settings.refresh_gemini_key)
+        return cls(settings, cfg, db, llm)
+
+    def reload_config(self) -> None:
+        self.cfg = load_config(self.settings.config_dir, allow_empty=True)
+        self._build()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        for hook in self.reload_hooks:
+            loop.create_task(hook())
+
+    # ------------------------------------------------------------ xabarnoma
+    async def notify(self, text: str, files: list[Path] | None = None) -> None:
+        log.info("XABARNOMA: %s", text.splitlines()[0] if text else "")
+        for n in self.notifiers:
+            try:
+                await n(text, files or [])
+            except Exception:  # noqa: BLE001
+                log.exception("Xabarnoma yuborilmadi")
+
+    # --------------------------------------------------------- kiruvchi xabar
+    def ingest(self, channel: str, external_id: str | int, text: str, *, kind: str = "text",
+               username: str | None = None, full_name: str | None = None, ext_id: str | int | None = None,
+               source: str | None = None, vacancy: str | None = None) -> dict:
+        """Nomzod xabarini bazaga yozadi (javobni process() tayyorlaydi)."""
+        cand = self.db.find_candidate(channel, external_id)
+        if cand is None and username:
+            cand = self.db.find_candidate(channel, f"@{username.lower()}")
+            if cand:
+                self.db.update_external_id(cand["id"], external_id)
+        if cand is None:
+            cand = self.db.create_candidate(channel, external_id, username=username, full_name=full_name,
+                                            stage="new", source=source or "inbound")
+            if vacancy and self.cfg.vacancy(vacancy):
+                self.db.update_candidate(cand["id"], vacancy=vacancy)
+        else:
+            upd = {}
+            if username and username != cand.get("username"):
+                upd["username"] = username
+            if full_name and not cand.get("full_name"):
+                upd["full_name"] = full_name
+            if upd:
+                self.db.update_candidate(cand["id"], **upd)
+        self.db.add_message(cand["id"], "candidate", text, kind=kind, ext_id=ext_id)
+        if cand["stage"] in ("lead", "unresponsive"):
+            self.db.set_stage(cand["id"], "screening", "nomzod javob yozdi")
+        elif cand["stage"] == "declined":
+            self.db.set_stage(cand["id"], "screening", "nomzod qayta yozdi")
+            self.db.update_candidate(cand["id"], opted_out=False)
+        return self.db.get_candidate(cand["id"])  # type: ignore[return-value]
+
+    def should_reply(self, cand: dict) -> bool:
+        return self.has_config() and not self.paused and not cand["ai_paused"] and cand["stage"] not in ("not_candidate", "hired")
+
+    def has_unanswered(self, cid: int) -> bool:
+        last = self.db.last_message(cid)
+        return bool(last and last["role"] == "candidate")
+
+    def wants_voice(self, cand: dict) -> bool:
+        """Ovozli javob kerakmi: kompaniya sozlamasi (mirror — nomzod ovoz yuborgan bo'lsa; always; never)."""
+        mode = self.cfg.company.voice.replies
+        if mode == "never" or cand["channel"] not in self.voice_channels:
+            return False
+        if mode == "always":
+            return True
+        last = self.db.last_message(cand["id"])
+        return bool(last and last["role"] == "candidate" and last.get("kind") == "voice")
+
+    # --------------------------------------------------------------- javob
+    async def process(self, cid: int, *, voice: bool | None = None) -> str | None:
+        """Nomzodning javobsiz xabarlariga javob beradi. Yuborilgan matnni qaytaradi.
+        voice — ovozli javob (None: kompaniya sozlamasiga ko'ra; simulyatorning ovozli rejimi True beradi)."""
+        if self.llm.blocked():   # AI limiti tugagan yoki kalit yo'q — xabar saqlangan, keyin javob beriladi
+            return None
+        async with self._locks[cid]:
+            cand = self.db.get_candidate(cid)
+            if not cand or not self.should_reply(cand) or not self.has_unanswered(cid):
+                return None
+            if voice is None:
+                voice = self.wants_voice(cand)
+            try:
+                result = await self.interviewer.respond(cand, voice=voice)
+            except LLMQuotaError as e:
+                await self.quota_notice(e)
+                return None
+            except LLMError as e:
+                await self._on_failure(cand, e)
+                return None
+            prog = dict(self.db.get_candidate(cid)["progress"])  # type: ignore[index]
+            if prog.get("fails"):
+                prog["fails"] = 0
+                self.db.update_candidate(cid, progress=prog)
+            if result.reply:
+                await self.deliver(cand, result.reply, voice=voice)
+            if result.status == "not_candidate":
+                last = self.db.last_message(cid)
+                await self.notify(f"📨 Nomzod bo'lmagan xabar ({reports.display_name(cand)}, #{cid}) — AI javob bermadi:\n"
+                                  f"{(last or {}).get('text', '')[:500]}")
+            elif result.status == "needs_human":
+                c2 = self.db.get_candidate(cid)
+                await self.notify(f"🔔 HR aralashuvi kerak: {reports.display_name(cand)} (#{cid})\n"
+                                  f"Sabab: {(c2 or {}).get('needs_human')}\n"
+                                  f"AI bu chatda to'xtatildi. Qayta yoqish: /ai_on {cid}")
+        if result.finished:
+            await self.evaluate_and_notify(cid)
+        return result.reply or None
+
+    async def quota_notice(self, err: LLMQuotaError) -> None:
+        """AI to'xtab qolganda (limit yoki kalit muammosi) rahbarga kuniga bir martadan ko'p bo'lmagan xabar."""
+        from datetime import date
+        setup = isinstance(err, LLMSetupError)
+        key = "setup_notice_day" if setup else "quota_notice_day"
+        today = date.today().isoformat()
+        if self.db.kv_get(key) == today:
+            return
+        self.db.kv_set(key, today)
+        self.db.log(None, "ai_setup" if setup else "ai_quota", str(err))
+        then = "muammo tuzatilgach" if setup else "limit tiklangach"
+        await self.notify(f"⏸ {err}\nNomzodlarning xabarlari saqlanmoqda — {then} agent ularga o'zi javob beradi.")
+
+    async def _on_failure(self, cand: dict, err: Exception) -> None:
+        log.error("Nomzod #%s: AI javob bera olmadi: %s", cand["id"], err)
+        prog = dict(cand.get("progress") or {})
+        prog["fails"] = int(prog.get("fails", 0)) + 1
+        self.db.update_candidate(cand["id"], progress=prog)
+        self.db.log(cand["id"], "ai_error", str(err)[:500])
+        if prog["fails"] >= MAX_FAILS:
+            self.db.update_candidate(cand["id"], ai_paused=True, needs_human=f"AI xatosi: {err}"[:300])
+            await self.notify(f"⚠️ {reports.display_name(cand)} (#{cand['id']}) bilan suhbatda AI {MAX_FAILS} marta "
+                              f"xato berdi va to'xtatildi: {err}")
+
+    async def deliver(self, cand: dict, text: str, *, role: str = "agent", kind: str = "text",
+                      voice: bool = False) -> None:
+        """voice=True — kanal ovozli xabar yuboradi (ovoz yaratilmasa — matn). Bazaga matn yoziladi."""
+        sender = self.senders.get(cand["channel"])
+        ext_id = None
+        if sender is not None:
+            if voice:
+                ext_id, voice = await sender(cand, text, voice=True)
+            else:
+                ext_id = await sender(cand, text)
+        self.db.add_message(cand["id"], role, text, kind="voice" if voice and kind == "text" else kind, ext_id=ext_id)
+
+    # ------------------------------------------------------------ baholash
+    def _set_eval_pending(self, cid: int, pending: bool) -> None:
+        cand = self.db.get_candidate(cid)
+        if not cand:
+            return
+        prog = dict(cand.get("progress") or {})
+        if pending:  # har bir muvaffaqiyatsiz urinish sanaladi — cheksiz qayta urinish bo'lmasin
+            prog["eval_pending"] = True
+            prog["eval_attempts"] = int(prog.get("eval_attempts", 0)) + 1
+        elif prog.get("eval_pending") or prog.get("eval_attempts"):
+            prog.pop("eval_pending", None)
+            prog.pop("eval_attempts", None)
+        else:
+            return
+        self.db.update_candidate(cid, progress=prog)
+
+    async def evaluate_and_notify(self, cid: int) -> dict | None:
+        try:
+            res = await self.evaluator.evaluate(cid)
+        except LLMError as e:
+            log.error("Baholash xatosi #%s: %s", cid, e)
+            self.db.log(cid, "eval_error", str(e)[:500])
+            self._set_eval_pending(cid, True)   # fon vazifasi keyinroq qayta uriniladi
+            if isinstance(e, LLMQuotaError):
+                await self.quota_notice(e)
+            return None
+        self._set_eval_pending(cid, False)
+        if res["verdict"] == "shortlisted":
+            cand = self.db.get_candidate(cid)
+            ev = self.db.latest_evaluation(cid)
+            v = self.cfg.vacancy(res["vacancy"])
+            await self.notify(f"✅ Yangi mos nomzod — {v.title if v else res['vacancy']}\n\n"
+                              + reports.candidate_card(self.cfg, cand, ev))  # type: ignore[arg-type]
+        return res
+
+    # --------------------------------------------------------- HR amallari
+    async def invite_to_interview(self, cid: int, when: str, extra: str = "") -> str:
+        cand = self.db.get_candidate(cid)
+        if not cand:
+            return f"Nomzod #{cid} topilmadi"
+        self.db.update_candidate(cid, interview_at=when)
+        self.db.set_stage(cid, "interview", when)
+        cand = self.db.get_candidate(cid)
+        i = self.view.company.interview
+        step = (f"HR mutaxassisi nomzodni yuzma-yuz suhbatga taklif qildi: {when}. Joy: {i.place or 'HR aytadi'}. "
+                f"O'zi bilan olib kelsin: {i.what_to_bring or '—'}. {extra} Nomzodga shu haqda qisqa, iliq xabar yoz "
+                "va vaqt to'g'ri kelishini tasdiqlashni so'ra. status=continue.")
+        try:
+            text = (await self.interviewer.respond(cand, next_step=step)).reply  # type: ignore[arg-type]
+        except LLMError:
+            text = ""
+        if not text:
+            text = (f"Assalomu alaykum! Sizni {when} da yuzma-yuz suhbatga taklif qilamiz. Manzil: {i.place}. "
+                    f"O'zingiz bilan: {i.what_to_bring}. Vaqt to'g'ri keladimi?")
+        await self.deliver(cand, text)  # type: ignore[arg-type]
+        return text
+
+    async def send_rejection(self, cid: int) -> str | None:
+        """Rad etilgan nomzodga muloyim javob (company.notify_rejected yoki rahbar buyrug'i bilan)."""
+        cand = self.db.get_candidate(cid)
+        if not cand or cand["opted_out"] or (cand.get("progress") or {}).get("rejection_sent"):
+            return None
+        # Bayroq oldindan: xato bo'lsa ham qayta-qayta urinib nomzodga ikki marta yozmaslik va API sarflamaslik uchun
+        prog = dict(cand.get("progress") or {})
+        prog["rejection_sent"] = True
+        cand = self.db.update_candidate(cid, progress=prog)
+        res = await self.interviewer.respond(cand, next_step=REJECTION_STEP)
+        if res.reply:
+            await self.deliver(cand, res.reply, kind="rejection")
+        self.db.log(cid, "rejection_sent", "")
+        return res.reply
+
+    async def send_from_hr(self, cid: int, text: str) -> None:
+        cand = self.db.get_candidate(cid)
+        if cand:
+            await self.deliver(cand, text, role="hr")
+
+    async def generate_vacancy_post(self, slug: str) -> str:
+        from . import prompts
+        v = self.view.vacancy(slug)
+        if v is None:
+            raise LLMError(f"'{slug}' vakansiyasi topilmadi")
+        return await self.llm.text(system=prompts.vacancy_post_system(self.view),
+                                   messages=[{"role": "user", "content": prompts.vacancy_card(self.view, v)}],
+                                   purpose="vacancy_post", effort="low", max_tokens=3000)
+
+    # ------------------------------------------------------- sozlash ustasi
+    def has_config(self) -> bool:
+        return bool(self.cfg.vacancies)
+
+    async def propose_config(self, key: str, instruction: str, files: list[tuple[str, Path]] | None = None) -> Proposal:
+        """Rahbar ko'rsatmasidan sozlama taklifini tayyorlaydi (saqlamaydi)."""
+        # Hali vakansiyasi yo'q kompaniya — "yangi" sifatida (model kompaniya bo'limini to'liq tuzishi uchun)
+        base = self.pending[key].config if key in self.pending else (self.cfg if self.has_config() else None)
+        docs = self.pending[key].docs if key in self.pending else configio.knowledge_docs(self.settings.config_dir)
+        prop = await self.intake.propose(instruction, base, docs, files, company_name=self.cfg.company.name)
+        if key in self.pending:  # aniqlashtirish: oldingi o'zgarishlar ham saqlanadi
+            prop.changes = list(dict.fromkeys(self.pending[key].changes + prop.changes))
+        self.pending[key] = prop
+        return prop
+
+    def apply_config(self, key: str) -> str:
+        prop = self.pending.pop(key, None)
+        if prop is None:
+            raise ValueError("Tasdiq kutayotgan sozlama taklifi yo'q")
+        configio.write_config(self.settings.config_dir, self.settings.history_dir, prop.config, prop.docs,
+                              label="sozlash")
+        self.reload_config()
+        self.db.log(None, "config_applied", "; ".join(prop.changes)[:500])
+        return f"Saqlandi: {'; '.join(prop.changes) or 'o`zgarishlar'}. Agent yangi sozlama bilan ishlayapti."
+
+    def discard_config(self, key: str) -> None:
+        self.pending.pop(key, None)

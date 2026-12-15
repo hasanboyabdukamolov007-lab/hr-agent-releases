@@ -1,0 +1,125 @@
+"""AI qatlami — faqat Google Gemini (REST API, recruiter/gemini.py).
+
+Ichki xabar formati: {"role": "user"|"assistant", "content": str | [bloklar]}; bloklar: text / image / document
+(base64). gemini.py ularni Gemini formatiga o'giradi. Limit tugasa — agent vaqtincha to'xtab turadi."""
+from __future__ import annotations
+
+import logging
+import time
+from typing import Awaitable, Callable, TypeVar
+
+from pydantic import BaseModel
+
+from .db import DB
+from .gemini import GeminiBackend
+from .llm_errors import LLMError, LLMQuotaError, LLMSetupError  # noqa: F401 — boshqa modullar shu yerdan import qiladi
+
+log = logging.getLogger("recruiter.llm")
+T = TypeVar("T", bound=BaseModel)
+
+# $ / 1M token (input, output) — pullik tarifga o'tilsa taxminiy xarajat uchun. Bepul tarifda xarajat 0.
+PRICES: dict[str, tuple[float, float]] = {}
+
+
+def is_gemini(model: str) -> bool:
+    return model.startswith("gemini")
+
+
+def estimate_cost(model: str, inp: int, out: int, cache_read: int = 0, cache_write: int = 0) -> float:
+    p = PRICES.get(model)
+    return (inp * p[0] + out * p[1]) / 1_000_000 if p else 0.0
+
+
+class LLM:
+    def __init__(self, model: str, fast_model: str, db: DB | None = None, *,
+                 gemini_key: str | None = None, gemini_rpm: int = 8,
+                 key_loader: Callable[[], str | None] | None = None):
+        for m in (model, fast_model):
+            if not is_gemini(m):
+                raise LLMError(f"'{m}' — qo'llab-quvvatlanmaydi. Agent faqat Gemini modellari bilan ishlaydi "
+                               "(masalan, RECRUITER_MODEL=gemini-flash-latest).")
+        self.model = model
+        self.fast_model = fast_model
+        self.db = db
+        self.gemini = GeminiBackend(gemini_key, rpm=gemini_rpm, record=self._record, key_loader=key_loader)
+        self.blocked_until = 0.0     # limit tugaganda (monotonic vaqt)
+        self.block_reason = ""       # panelda ko'rsatish uchun: nega AI to'xtab turibdi
+        self.provider = "gemini"
+
+    # ------------------------------------------------------------------ holat
+    def blocked(self) -> bool:
+        return time.monotonic() < self.blocked_until
+
+    def status(self) -> dict:
+        """Panel uchun: AI ishlayaptimi, yo'q bo'lsa — sababi va turi (setup — sozlash, quota — limit)."""
+        if self.blocked():
+            kind = "setup" if self.block_reason.startswith("setup:") else "quota"
+            return {"ok": False, "kind": kind, "reason": self.block_reason.split(":", 1)[1]}
+        if not self.gemini.has_key():
+            from .settings import missing_key_message
+            return {"ok": False, "kind": "setup", "reason": missing_key_message()}
+        return {"ok": True, "kind": "", "reason": ""}
+
+    def _record(self, model: str, purpose: str, inp: int, out: int, cache_read: int) -> None:
+        if self.db:
+            try:
+                self.db.add_usage(model, purpose, inp, out, cache_read, 0)
+            except Exception:  # noqa: BLE001 — hisob yozilmasa ham ish to'xtamasin
+                log.exception("usage yozilmadi")
+
+    async def _guard(self, coro):
+        try:
+            return await coro
+        except LLMQuotaError as e:
+            self.blocked_until = time.monotonic() + e.retry_after
+            self.block_reason = ("setup:" if isinstance(e, LLMSetupError) else "quota:") + str(e)
+            log.warning("AI to'xtab turibdi: %s — %.0f daqiqadan keyin qayta uriniladi", e, e.retry_after / 60)
+            raise
+
+    @staticmethod
+    def add_system_note(messages: list[dict], text: str, model: str | None = None) -> list[dict]:
+        """Operator (tizim) holatini oxirgi nomzod xabariga teg bilan qo'shadi (Gemini'da suhbat o'rtasida
+        alohida tizim roli yo'q). Oxirgi xabar 'user' bo'lishi shart."""
+        msgs = list(messages)
+        last = dict(msgs[-1])
+        content = last["content"]
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
+        blocks.append({"type": "text", "text": f"<tizim_holati>\n{text}\n</tizim_holati>"})
+        last["content"] = blocks
+        msgs[-1] = last
+        return msgs
+
+    # --------------------------------------------------------------- so'rovlar
+    def _route(self, fast: bool, effort: str) -> tuple[str, str | None]:
+        """(model, zaxira). Shoshilinch so'rov (effort != high) asosiy model band bo'lsa tezkor modelga o'tadi —
+        nomzod bir daqiqa kutib qolmasin. Baholash va sozlash (high) sifat uchun asosiy modelni kutadi."""
+        if fast:   # tezkor model band bo'lsa — asosiy model (shoshilinch so'rovda)
+            return self.fast_model, (self.model if effort != "high" else None)
+        return self.model, (self.fast_model if effort != "high" else None)
+
+    async def parse(self, *, system: str, messages: list[dict], schema: type[T], purpose: str,
+                    effort: str = "medium", max_tokens: int = 8000, fast: bool = False,
+                    hedge: float | None = None) -> T:
+        """hedge — asosiy model shuncha soniyada javob bermasa tezkor modelga o'tish (ovozli suhbatda qisqaroq)."""
+        model, fallback = self._route(fast, effort)
+        return await self._guard(self.gemini.parse(model=model, system=system, messages=messages, schema=schema,
+                                                   purpose=purpose, max_tokens=max_tokens, effort=effort,
+                                                   fallback=fallback, hedge=hedge))
+
+    async def parse_long(self, *, system: str, messages: list[dict], schema: type[T], purpose: str,
+                         effort: str = "high", max_tokens: int = 64000) -> T:
+        return await self._guard(self.gemini.parse(model=self.model, system=system, messages=messages, schema=schema,
+                                                   purpose=purpose, max_tokens=max_tokens, effort=effort))
+
+    async def text(self, *, system: str, messages: list[dict], purpose: str,
+                   effort: str = "low", max_tokens: int = 4000, fast: bool = False) -> str:
+        model, fallback = self._route(fast, effort)
+        return await self._guard(self.gemini.text(model=model, system=system, messages=messages, purpose=purpose,
+                                                  max_tokens=max_tokens, effort=effort, fallback=fallback))
+
+    async def run_tools(self, *, system: str, messages: list[dict], tools: list[dict],
+                        handler: Callable[[str, dict], Awaitable[str]], purpose: str,
+                        effort: str = "medium", max_iterations: int = 10) -> str:
+        return await self._guard(self.gemini.run_tools(model=self.model, system=system, messages=messages,
+                                                       tools=tools, handler=handler, purpose=purpose,
+                                                       max_iterations=max_iterations, effort=effort))

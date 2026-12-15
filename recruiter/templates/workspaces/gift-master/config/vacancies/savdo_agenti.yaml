@@ -1,0 +1,98 @@
+# VAKANSIYA. must_have — majburiy talablar (bajarilmasa rad); criteria — baholash mezonlari
+# (vazn, 0–5 rubrika); test — amaliy savollar (ideal javob nomzodga ko'rinmaydi).
+
+slug: savdo_agenti
+title: Savdo agenti (B2B, korporativ sovg'alar)
+status: open
+playbook: savdo
+aliases:
+- savdo agent
+- savdo bo'yicha
+- sotuv
+- sotuvchi
+- menejer po prodaj
+- prodaj
+- sales
+- torgov
+location: '{address} (ofis + mijozlarga uchrashuvlar)'
+schedule: 09:00–18:00, haftasiga 6 kun (6/1)
+salary:
+  min: 8000000
+  max: 10000000
+  currency: so'm
+  note: fiks + savdodan bonus
+duties:
+- Kompaniyalarga (banklar, korxonalar) logotipli korporativ sovg'alarni taklif qilish
+- Yangi mijozlarni topish, uchrashuvlar o'tkazish, tijoriy taklif tayyorlash
+- Buyurtmani qabul qilishdan topshirishgacha mijoz bilan ishlash
+conditions:
+- Fiks maosh + savdo hajmidan bonus
+- Tayyor mahsulot katalogi va namunalar beriladi
+description: ''
+must_have:
+- id: sales_1y
+  text: Kamida 1 yillik savdo (sotuv) tajribasi
+  ask: Savdo sohasida necha yil ishlagansiz?
+- id: schedule_fit
+  text: 09:00–18:00, 6/1 grafikda ishlay oladi
+  ask: 09:00–18:00, haftada 6 kunlik grafik sizga to'g'ri keladimi?
+screening:
+- id: sales_type
+  ask: Nima sotgansiz va kimga — kompaniyalargami (B2B) yoki oddiy xaridorlargami?
+- id: sales_results
+  ask: Oxirgi ish joyingizda oyiga qancha savdo yoki nechta yangi mijoz qilardingiz (raqamlarda)?
+- id: client_base
+  ask: Korxonalar bilan tanishlaringiz yoki mijozlar bazangiz bormi?
+- id: tools
+  ask: CRM, Excel bilan ishlaganmisiz? Shaxsiy avtomobilingiz bormi?
+criteria:
+- id: b2b_experience
+  title: B2B savdo tajribasi
+  weight: 25.0
+  rubric: 0 — savdo tajribasi yo'q; 2 — faqat chakana (do'konda) sotuv; 3 — 1–2 yil B2B; 5 — 2+ yil B2B, korporativ
+    mijozlar bilan ishlagan
+- id: results
+  title: Natijalar (raqamlar bilan)
+  weight: 20.0
+  rubric: 0 — natija ayta olmaydi; 3 — umumiy so'zlar bilan; 5 — aniq raqamlar (oylik savdo, yangi mijozlar soni,
+    reja bajarilishi)
+- id: communication
+  title: Muloqot va ishontirish
+  weight: 20.0
+  rubric: Yozishmadagi va test-taklifdagi fikrni aniq, ishonarli, savodli bayon qilishi
+- id: objection_handling
+  title: E'tirozlar bilan ishlash
+  weight: 15.0
+  rubric: Narx e'tiroziga qiymatni tushuntiradimi, chegirma bilan darhol taslim bo'lmaydimi
+- id: prospecting
+  title: Mijoz topish ko'nikmasi
+  weight: 10.0
+  rubric: Yangi mijozlarni topishning aniq, amaliy usullarini biladimi
+- id: salary_fit
+  title: Maosh kutilmasi byudjetga mosligi
+  weight: 10.0
+  rubric: 5 — 8–10 mln oralig'ida yoki past; 3 — 12 mln gacha; 1 — 12–15 mln; 0 — 15 mln dan yuqori
+test:
+- id: t1
+  question: 'Tasavvur qiling: siz bank xarid bo''limi rahbariga yozyapsiz. Xodimlar uchun logotipli Yangi yil sovg''alarini
+    3–4 gapda qanday taklif qilardingiz? Shu yerga yozib ko''ring.'
+  ideal: Mijozga foydasini ko'rsatadi (brend, xodimlar motivatsiyasi), aniq taklif (mahsulot turi, sifat, muddat),
+    keyingi qadamga chaqiradi (uchrashuv/namuna/katalog). Qisqa va savodli.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: 'Mijoz: "Sizlarda qimmat ekan, boshqa joyda 20% arzon". Nima deb javob berasiz?'
+  ideal: Darhol chegirma bermaydi; nimaga solishtirilayotganini aniqlaydi; sifat, muddat, kafolat, servis orqali
+    qiymatni tushuntiradi; kerak bo'lsa hajm/variant bo'yicha muqobil taklif beradi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Bizda yangi mijozlarni qayerdan va qanday topgan bo'lardingiz? 2–3 ta aniq usul ayting.
+  ideal: 'Aniq kanallar: sovuq qo''ng''iroqlar/yozishmalar korxonalar ro''yxati bo''yicha, LinkedIn/Telegram, tanishlar
+    orqali tavsiyalar, ko''rgazmalar, mavjud mijozlardan qayta savdo; reja va raqamlar bilan.'
+  kind: situational
+  weight: 1.0
+test_weight: 0.35
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

@@ -1,0 +1,1442 @@
+/* HR-Agent paneli — tashqi kutubxonasiz, oflayn ishlaydi. */
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const S = {user: null, me: null, lang: localStorage.getItem("hr.lang") || "uz", page: "home", param: null,
+  cands: [], candFilter: {group: "active", vacancy: "", q: ""}, sel: null, detail: null, dtab: "summary",
+  approvals: null, leadSel: 0, settingsTab: "ai", hotkeys: {}, overview: null, timers: []};
+
+// ------------------------------------------------------------------ i18n
+function t(key, vars) {
+  const dict = I18N[S.lang] || I18N.uz;
+  let s = dict[key] ?? I18N.uz[key] ?? I18N.en[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  // oʻ/gʻ belgisi (U+02BB) shriftda keng chiqadi — oʻqishga qulay tipografik apostrofga almashtiriladi
+  return S.lang === "uz" ? s.replace(/ʻ/g, "‘").replace(/ʼ/g, "’") : s;
+}
+function setLang(l) {
+  S.lang = I18N[l] ? l : "uz";
+  localStorage.setItem("hr.lang", S.lang);
+  document.documentElement.lang = {uz: "uz", uz_cyrl: "uz-Cyrl", ru: "ru", en: "en"}[S.lang];
+}
+const PROF_ALIAS = {experience: "work_history", city: "location", salary: "salary_expectation", name: "full_name", language: "languages"};
+const STAGE_ALIAS = {shortlist: "shortlisted", reject: "rejected", hire: "hired"};
+const stageName = (s) => { s = STAGE_ALIAS[s] || s; const v = t("st." + s); return v === "st." + s ? (s || "—") : v; };
+
+// ------------------------------------------------------------------ api
+async function api(path, opts = {}) {
+  const init = {method: opts.method || (opts.body !== undefined ? "POST" : "GET"), headers: {}, credentials: "same-origin"};
+  if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
+  let r;
+  try { r = await fetch(path, init); } catch (e) { throw new ApiError(0, "network"); }
+  if (r.status === 401 && !path.startsWith("/api/auth")) { S.user = null; renderAuth(); throw new ApiError(401, "auth"); }
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new ApiError(r.status, (data && data.detail) || String(data).slice(0, 200));
+  return data;
+}
+class ApiError extends Error {
+  constructor(status, detail) { super(typeof detail === "string" ? detail : JSON.stringify(detail)); this.status = status; this.detail = this.message; }
+}
+function errText(e) {
+  const d = (e && e.detail) || String(e);
+  const code = d.split(":")[0];
+  const known = t("err." + code);
+  if (known !== "err." + code) return known;
+  if (Array.isArray(e?.detail) || d.startsWith("[{")) return t("err.form");
+  return d.length > 220 ? d.slice(0, 220) + "…" : d;
+}
+function toast(msg, kind = "") {
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.textContent = msg;
+  $("#toasts").append(el);
+  setTimeout(() => el.remove(), kind === "bad" ? 6000 : 3200);
+}
+async function act(btn, fn, okMsg) {
+  const old = btn ? btn.innerHTML : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="spin"></i>${old}`; }
+  try { const r = await fn(); if (okMsg) toast(okMsg, "ok"); return r; }
+  catch (e) { if (e.status !== 401) toast(errText(e), "bad"); return undefined; }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; } }
+}
+
+// ------------------------------------------------------------------ formatlash
+function parseDate(s) { if (!s) return null; const d = new Date(s); return isNaN(d) ? null : d; }
+const pad = (n) => String(n).padStart(2, "0");
+function fmtTime(s) {
+  const d = parseDate(s); if (!d) return "";
+  const now = new Date(), diff = (now - d) / 1000;
+  if (diff < 60) return t("time.now");
+  if (diff < 3600) return t("time.min", {n: Math.floor(diff / 60)});
+  if (d.toDateString() === now.toDateString()) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return t("time.yesterday");
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}`;
+}
+function fmtFull(s) { const d = parseDate(s); return d ? `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : ""; }
+function fmtDay(iso) { if (!iso) return ""; const [y, m, d] = iso.split("-"); return `${d}.${m}.${y}`; }
+function isoIn(days) { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function initials(name) { return (name || "?").replace(/[@+\d]/g, "").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "?"; }
+const PALETTE = ["#6366f1", "#0ea5e9", "#14b8a6", "#22c55e", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6", "#64748b", "#0891b2"];
+function avatar(c, cls = "") { return `<div class="ava ${cls}" style="background:${PALETTE[(c.id || 0) % PALETTE.length]}">${esc(initials(c.name))}</div>`; }
+function scoreCls(v) { return v == null ? "na" : v >= 70 ? "hi" : v >= 50 ? "mid" : "lo"; }
+function scoreBadge(v) { return `<span class="score ${scoreCls(v)}">${v == null ? "—" : Math.round(v)}</span>`; }
+function stageBadge(s) {
+  const cls = {shortlisted: "ok", interview: "acc", hired: "ok", reserve: "warn", rejected: "bad", declined: "bad",
+    unresponsive: "", lead: "info", new: "info", screening: "info", testing: "info"}[s] || "";
+  return `<span class="badge ${cls}">${esc(stageName(s))}</span>`;
+}
+function riskBadge(p) {
+  if (p.ready) return `<span class="badge ok">${t("task.ready")}</span>`;
+  const m = {ok: ["ok", "task.on_track"], risk: ["warn", "task.at_risk"], overdue: ["bad", "task.overdue"], done: ["", "task.closed"]}[p.risk] || ["", p.risk];
+  return `<span class="badge ${m[0]}">${t(m[1])}</span>`;
+}
+function daysLeft(n) { return n < 0 ? t("task.days_over", {n: -n}) : n === 0 ? t("task.today") : t("task.days_left", {n}); }
+function nl2br(s) { return esc(s).replace(/\n/g, "<br>"); }
+function opt(v, label, sel) { return `<option value="${esc(v)}" ${sel ? "selected" : ""}>${esc(label)}</option>`; }
+
+// ------------------------------------------------------------------ ikonlar
+const IC = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  tasks: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12 5 13.5 7.5 11M3.5 18 5 19.5 7.5 17"/>',
+  people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.8 3.4-6 6.5-6s5.7 2.2 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.2c2.7.2 4.6 2.2 5.2 5.3"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  brief: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  play: '<path d="M7 5v14l11-7z"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+  dl: '<path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  plane: '<path d="m22 2-7 20-4-9-9-4z"/>',
+  hash: '<path d="M5 9h14M5 15h14M10 3 8 21M16 3l-2 18"/>',
+  building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.2 4.2-7 8-7s7 2.8 8 7"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+};
+const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
+
+// ------------------------------------------------------------------ modal
+function modal(title, body, foot = "", cls = "") {
+  closeModal();
+  const root = $("#modal-root");
+  root.innerHTML = `<div class="overlay"><div class="modal ${cls}" role="dialog" aria-modal="true">
+    <div class="modal-h"><h2>${title}</h2><button class="btn ghost sm" data-close>${icon("x").replace("<svg", '<svg width="16" height="16"')}</button></div>
+    <div class="modal-b">${body}</div>${foot ? `<div class="modal-f">${foot}</div>` : ""}</div></div>`;
+  const ov = $(".overlay", root);
+  ov.addEventListener("mousedown", (e) => { if (e.target === ov) closeModal(); });
+  $$("[data-close]", root).forEach((b) => b.onclick = closeModal);
+  const f = $("input,textarea,select", $(".modal-b", root));
+  if (f) setTimeout(() => f.focus(), 30);
+  return $(".modal", root);
+}
+function closeModal() { $("#modal-root").innerHTML = ""; }
+const modalOpen = () => !!$("#modal-root .overlay");
+function confirmBox(text, okLabel, danger = false) {
+  return new Promise((res) => {
+    const m = modal(t("common.confirm"), `<p style="margin:0">${text}</p>`,
+      `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn ${danger ? "bad" : "primary"}" id="cf-ok">${okLabel}</button>`);
+    $("#cf-ok", m).onclick = () => { closeModal(); res(true); };
+    $$("[data-close]", m).forEach((b) => b.addEventListener("click", () => res(false)));
+  });
+}
+
+// ------------------------------------------------------------------ kirish
+async function boot() {
+  applyTheme();
+  setLang(S.lang);
+  let st;
+  try { st = await api("/api/auth/state"); } catch (e) { $("#app").innerHTML = `<div class="auth"><div class="card">${esc(errText(e))}</div></div>`; return; }
+  S.templates = st.templates || [];
+  if (!st.user) { S.setup = st.setup; return renderAuth(); }
+  S.user = st.user;
+  if (st.user.lang && !localStorage.getItem("hr.lang")) setLang(st.user.lang);
+  await startShell();
+}
+function langSwitch() {
+  return `<div class="langs">${["uz", "uz_cyrl", "ru", "en"].map((l) => `<button type="button" data-lang="${l}" class="${S.lang === l ? "on" : ""}">${t("lang." + l)}</button>`).join("")}</div>`;
+}
+function bindLang(root, rerender) { $$("[data-lang]", root).forEach((b) => b.onclick = () => { setLang(b.dataset.lang); rerender(); }); }
+function renderAuth() {
+  stopTimers();
+  const setup = S.setup;
+  const tpl = S.templates || [];
+  $("#app").innerHTML = `<div class="auth"><div class="card">
+    <img src="/static/icon.svg" width="44" height="44" alt="">
+    <h1>${setup ? t("auth.setup_title") : t("auth.login_title")}</h1>
+    <div class="muted">${setup ? t("auth.setup_sub") : t("auth.login_sub")}</div>
+    <form id="auth-f">
+      ${setup ? `
+        <label class="f">${t("auth.company")}<input class="input" name="company" required maxlength="120" placeholder="${t("auth.company_ph")}"></label>
+        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x, x === "alcana")).join("")}</select></label>` : ""}
+        <label class="f">${t("auth.name")}<input class="input" name="name" required maxlength="80"></label>` : ""}
+      <label class="f">${t("auth.username")}<input class="input" name="username" required autocomplete="username" minlength="2" maxlength="40"></label>
+      <label class="f">${t("auth.password")}${setup ? `<span class="hint">${t("auth.password_hint")}</span>` : ""}<input class="input" type="password" name="password" required autocomplete="${setup ? "new-password" : "current-password"}" minlength="${setup ? 6 : 1}"></label>
+      <button class="btn primary" type="submit">${setup ? t("auth.create") : t("auth.enter")}</button>
+      <div id="auth-err" class="notice bad hidden"></div>
+    </form>${langSwitch()}</div></div>`;
+  bindLang($("#app"), renderAuth);
+  $("#auth-f").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    const btn = $("button[type=submit]", e.target);
+    btn.disabled = true;
+    try {
+      const r = setup ? await api("/api/auth/register", {body: {...fd, lang: S.lang}}) : await api("/api/auth/login", {body: fd});
+      S.user = r.user;
+      await startShell();
+    } catch (err) {
+      const box = $("#auth-err"); box.textContent = errText(err); box.classList.remove("hidden");
+    } finally { btn.disabled = false; }
+  };
+}
+
+// ------------------------------------------------------------------ qobiq
+const PAGES = [
+  ["home", "home", "nav.home"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
+  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["settings", "gear", "nav.settings"],
+];
+async function startShell() {
+  try { S.me = await api("/api/me"); } catch (e) {
+    if (e.status === 409) { $("#app").innerHTML = `<div class="auth"><div class="card"><div class="notice bad">${t("err.no_workspace")}</div></div></div>`; return; }
+    throw e;
+  }
+  S.hotkeys = {...DEFAULT_KEYS, ...(S.me.hotkeys || {})};
+  $("#app").innerHTML = `<div class="shell">
+    <aside class="side">
+      <div class="brand"><img src="/static/icon.svg" alt=""><div><b>HR-Agent</b><span id="co-name">${esc(S.me.company)}</span></div></div>
+      <nav class="nav">${PAGES.map(([id, ic, k]) => `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`).join("")}</nav>
+      <div class="side-foot">
+        <div class="status-line" id="st-ai"><i class="dot"></i><span></span></div>
+        <div class="status-line" id="st-tg"><i class="dot"></i><span></span></div>
+        <button class="btn sm" id="pause-btn"></button>
+      </div>
+    </aside>
+    <section class="main">
+      <header class="top"><h1 id="page-title"></h1>
+        <div class="cmd-hint" id="cmd-open">${icon("bolt").replace("<svg", '<svg width="16" height="16"')}<span class="grow">${t("cmd.hint")}</span><kbd>${keyLabel(S.hotkeys.cmd)}</kbd></div>
+        <button class="btn ghost sm" id="help-btn" title="${t("keys.title")}">?</button>
+      </header>
+      <div class="content" id="content"></div>
+    </section></div>`;
+  $("#cmd-open").onclick = openCommand;
+  $("#help-btn").onclick = showKeys;
+  $("#pause-btn").onclick = togglePause;
+  renderStatus();
+  window.onhashchange = route;
+  route();
+  stopTimers();
+  S.timers.push(setInterval(refreshStatus, 20000));
+}
+function stopTimers() { S.timers.forEach(clearInterval); S.timers = []; if (S.chatTimer) clearInterval(S.chatTimer); }
+async function refreshStatus() {
+  try { S.me = await api("/api/me"); S.overview = await api("/api/overview"); renderStatus(); } catch (e) { /* jim */ }
+}
+function renderStatus() {
+  const st = S.me?.status || {};
+  const ai = $("#st-ai"), tg = $("#st-tg");
+  if (!ai) return;
+  const aiState = st.paused ? ["warn", t("status.ai_paused")] : st.ai ? ["ok", t("status.ai_on")] : ["bad", t("status.ai_off")];
+  ai.querySelector(".dot").className = "dot " + aiState[0]; ai.querySelector("span").textContent = aiState[1];
+  ai.title = st.ai_blocked || "";
+  const tgMap = {on: ["ok", t("status.tg_on")], connecting: ["warn", t("status.tg_connecting")], error: ["bad", t("status.tg_error")], off: ["", t("status.tg_off")]};
+  const tgs = tgMap[st.telegram] || tgMap.off;
+  tg.querySelector(".dot").className = "dot " + tgs[0];
+  tg.querySelector("span").textContent = tgs[1] + (st.telegram === "on" && st.telegram_me?.username ? ` · @${st.telegram_me.username}` : "");
+  tg.title = st.telegram_error || "";
+  const pb = $("#pause-btn");
+  pb.innerHTML = `${icon(st.paused ? "play" : "pause").replace("<svg", '<svg width="14" height="14"')} ${st.paused ? t("status.resume") : t("status.pause")} <kbd>${keyLabel(S.hotkeys.pause)}</kbd>`;
+  const n = S.overview?.kpi?.approvals || 0;
+  const c = $("#appr-count");
+  if (c) { c.textContent = n; c.classList.toggle("hidden", !n); }
+}
+async function togglePause() {
+  const now = !!S.me?.status?.paused;
+  const r = await act(null, () => api("/api/pause", {body: {value: !now}}));
+  if (!r) return;
+  S.me.status.paused = r.paused;
+  renderStatus();
+  toast(r.paused ? t("status.paused_toast") : t("status.resumed_toast"), r.paused ? "" : "ok");
+}
+function route() {
+  const parts = (location.hash || "#/home").slice(2).split("/");
+  const page = PAGES.some((p) => p[0] === parts[0]) ? parts[0] : "home";
+  S.page = page; S.param = parts[1] || null;
+  if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
+  $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
+  $("#page-title").textContent = t("nav." + page);
+  const content = $("#content");
+  content.className = "content" + (page === "candidates" ? " flush" : "");
+  ({home: pageHome, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, settings: pageSettings})[page]();
+}
+const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
+
+// ------------------------------------------------------------------ tugmalar
+const DEFAULT_KEYS = {cmd: " ", pause: "0", shortlist: "1", invite: "2", reject: "3", next: "j", prev: "k", search: "/", help: "?"};
+const KEY_ACTIONS = ["cmd", "pause", "shortlist", "invite", "reject", "next", "prev", "search", "help"];
+function keyLabel(k) { return k === " " ? t("keys.space") : (k || "").toUpperCase(); }
+function typing(e) {
+  const el = e.target;
+  return el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (modalOpen()) { closeModal(); e.preventDefault(); } return; }
+  if (!S.user || !S.me || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (modalOpen()) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const H = S.hotkeys;
+  const is = (a) => (H[a] || "").toLowerCase() === k;
+  let done = true;
+  if (is("cmd")) openCommand();
+  else if (is("help")) showKeys();
+  else if (is("pause")) togglePause();
+  else if (is("next") || k === "ArrowDown") moveSel(1);
+  else if (is("prev") || k === "ArrowUp") moveSel(-1);
+  else if (is("search")) { const s = $("#cand-q") || $("input[type=search]"); if (s) s.focus(); else done = false; }
+  else if (k === "Enter" && S.page === "candidates" && S.sel) { S.dtab = "chat"; renderDetail(); }
+  else if (is("shortlist")) hotAction("shortlist");
+  else if (is("invite")) hotAction("invite");
+  else if (is("reject")) hotAction("reject");
+  else done = false;
+  if (done) e.preventDefault();
+});
+function moveSel(d) {
+  if (S.page === "candidates") {
+    const list = filteredCands(); if (!list.length) return;
+    let i = list.findIndex((c) => c.id === S.sel);
+    i = Math.max(0, Math.min(list.length - 1, i + d));
+    selectCand(list[i].id, true);
+  } else if (S.page === "approvals" && S.approvals) {
+    const n = S.approvals.leads.length; if (!n) return;
+    S.leadSel = Math.max(0, Math.min(n - 1, S.leadSel + d));
+    $$(".lead").forEach((el, i) => { el.classList.toggle("sel", i === S.leadSel); if (i === S.leadSel) el.scrollIntoView({block: "nearest"}); });
+  }
+}
+function hotAction(a) {
+  if (S.page === "candidates" && S.sel) {
+    if (a === "shortlist") return setStage(S.sel, "shortlisted");
+    if (a === "invite") return inviteModal(S.sel);
+    if (a === "reject") return rejectModal(S.sel);
+  }
+  if (S.page === "approvals" && S.approvals?.leads.length) {
+    const lead = S.approvals.leads[S.leadSel];
+    if (lead && a === "shortlist") return leadAction(lead.id, "approve");
+    if (lead && a === "reject") return leadAction(lead.id, "skip");
+  }
+}
+function showKeys() {
+  const rows = [["cmd", "keys.cmd"], ["pause", "keys.pause"], ["shortlist", "keys.shortlist"], ["invite", "keys.invite"],
+    ["reject", "keys.reject"], ["next", "keys.next"], ["prev", "keys.prev"], ["search", "keys.search"], ["help", "keys.help"]];
+  modal(t("keys.title"), `<div class="keys">${rows.map(([a, k]) => `<kbd>${keyLabel(S.hotkeys[a])}</kbd><span>${t(k)}</span>`).join("")}
+    <kbd>Enter</kbd><span>${t("keys.enter")}</span><kbd>Esc</kbd><span>${t("keys.esc")}</span></div>
+    <div class="faint small">${t("keys.custom")}</div>`);
+}
+
+// ------------------------------------------------------------------ buyruq qatori
+function commandOptions() {
+  return [
+    ...PAGES.map(([id, , k]) => ({label: t("cmd.go", {page: t(k)}), run: () => go("#/" + id)})),
+    {label: t("cmd.new_task"), run: () => { go("#/tasks"); setTimeout(taskModal, 50); }},
+    {label: t("cmd.new_vacancy"), run: () => { go("#/vacancies"); setTimeout(vacancyModal, 50); }},
+    {label: S.me?.status?.paused ? t("status.resume") : t("status.pause"), run: togglePause},
+    {label: t("cmd.export"), run: () => { location.href = "/api/export/xlsx"; }},
+    {label: t("cmd.theme"), run: () => { setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark"); }},
+    {label: t("cmd.keys"), run: showKeys},
+    {label: t("cmd.logout"), run: logout},
+  ];
+}
+function openCommand() {
+  const m = modal("", `<input id="cmd-in" autocomplete="off" placeholder="${t("cmd.placeholder")}"><div class="opts" id="cmd-opts"></div><div class="answer hidden" id="cmd-ans"></div>`, "", "cmd");
+  $(".modal-h", m).remove();
+  $(".modal-b", m).style.padding = "0"; $(".modal-b", m).style.gap = "0";
+  const inp = $("#cmd-in", m);
+  let sel = 0, shown = [];
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    shown = commandOptions().filter((o) => !q || o.label.toLowerCase().includes(q)).slice(0, 8);
+    if (q) shown.push({label: t("cmd.ask", {q: inp.value.trim()}), agent: true});
+    sel = Math.min(sel, Math.max(0, shown.length - 1));
+    $("#cmd-opts", m).innerHTML = shown.map((o, i) => `<div class="opt ${i === sel ? "on" : ""}" data-i="${i}">${o.agent ? icon("bolt").replace("<svg", '<svg width="16" height="16"') : ""}<span class="grow ellipsis">${esc(o.label)}</span>${i === sel ? '<span class="faint small">Enter</span>' : ""}</div>`).join("") ||
+      `<div class="faint small" style="padding:10px 12px">${t("cmd.examples")}</div>`;
+    $$(".opt", m).forEach((el) => el.onclick = () => { sel = +el.dataset.i; run(); });
+  };
+  const run = async () => {
+    const o = shown[sel]; if (!o) return;
+    if (!o.agent) { closeModal(); return o.run(); }
+    const ans = $("#cmd-ans", m);
+    ans.classList.remove("hidden");
+    ans.innerHTML = `<span class="muted"><i class="spin" style="display:inline-block;vertical-align:-2px"></i> ${t("cmd.thinking")}</span>`;
+    try {
+      const r = await api("/api/command", {body: {text: inp.value.trim()}});
+      ans.innerHTML = nl2br(r.text) + (r.files.length ? `<div class="row wrap" style="margin-top:10px">${r.files.map((f) => `<a class="btn sm" href="${esc(f.url)}">${icon("dl").replace("<svg", '<svg width="14" height="14"')} ${esc(f.name)}</a>`).join("")}</div>` : "");
+      inp.value = ""; draw();
+      refreshStatus();
+    } catch (e) { ans.innerHTML = `<span style="color:var(--bad)">${esc(errText(e))}</span>`; }
+  };
+  inp.oninput = () => { sel = 0; draw(); };
+  inp.onkeydown = (e) => {
+    if (e.key === "ArrowDown") { sel = Math.min(shown.length - 1, sel + 1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
+    else if (e.key === "Enter") { e.preventDefault(); if (e.ctrlKey && inp.value.trim()) sel = shown.length - 1; run(); }
+  };
+  draw();
+}
+async function logout() { await api("/api/auth/logout", {body: {}}).catch(() => {}); S.user = null; S.setup = false; renderAuth(); }
+function applyTheme() { setTheme(localStorage.getItem("hr.theme") || "light", false); }
+function setTheme(v, save = true) {
+  const dark = v === "dark" || (v === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.classList.toggle("dark", dark);
+  if (save) localStorage.setItem("hr.theme", v);
+}
+
+// ------------------------------------------------------------------ bosh sahifa
+const EVENT_KINDS = ["created", "stage", "evaluated", "eval_error", "ai_error", "ai_paused", "human_takeover", "max_turns", "vacancy",
+  "lead", "lead_skipped", "lead_no_contact", "outreach", "outreach_error", "outreach_approved", "rejection_sent", "post_draft", "post_drafted", "post_sent", "post_failed", "task", "handoff", "config_applied", "ai_setup"];
+function evLabel(kind) { const k = "ev." + kind; const s = t(k); return s === k ? kind : s; }
+async function pageHome() {
+  const c = $("#content");
+  c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let ov, feed;
+  try { [ov, feed] = await Promise.all([api("/api/overview"), api("/api/activity?limit=25")]); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  S.overview = ov; renderStatus();
+  const k = ov.kpi;
+  const steps = [
+    [!!ov.status.ai, "s_ai", "#/settings/ai", t("home.s_ai_sub"), t("home.open_settings")],
+    [ov.status.telegram === "on", "s_tg", "#/settings/telegram", ov.status.telegram === "error" ? t("home.tg_error") + " " + (ov.status.telegram_error || "") : t("home.s_tg_sub"), t("home.connect")],
+    [!!ov.has_vacancies, "s_vac", "#/vacancies", t("home.s_vac_sub"), t("home.create_vacancy")],
+  ];
+  const pending = steps.filter((x) => !x[0]).length;
+  const setup = pending ? `<div class="card setup"><div class="card-h"><h2 class="grow">${t("home.setup")}</h2><span class="small muted">${steps.length - pending}/${steps.length}</span></div>
+    ${steps.map(([done, k, href, sub, btn], i) => `<div class="stp ${done ? "done" : (k === "s_tg" && ov.status.telegram === "error") ? "bad" : ""}"><span class="num">${done ? "✓" : i + 1}</span>
+      <div><b>${t("home." + k)}</b>${done ? "" : `<div class="small muted">${esc(sub)}</div>`}</div>${done ? "" : `<a class="btn sm ${i === steps.findIndex((x) => !x[0]) ? "primary" : ""}" href="${href}">${btn}</a>`}</div>`).join("")}</div>` : "";
+  const stage = (v, l, cls = "") => `<a href="#/candidates" class="${cls}"><div class="v">${v}</div><div class="l">${l}</div></a>`;
+  c.innerHTML = `${setup}
+    <div class="top-row">
+      <div class="card pipe">${stage(k.today, t("home.k_today"))}${stage(k.talking, t("home.k_talking"))}${stage(k.shortlisted, t("home.k_short"), "key")}${stage(k.interview, t("home.k_interview"))}${stage(k.hired, t("home.k_hired"))}</div>
+      <a class="need ${k.approvals ? "on" : ""}" href="#/approvals"><div class="v">${k.approvals}</div><div class="l">${k.approvals ? t("home.need") : t("home.need_none")}</div></a>
+    </div>
+    <div class="dash">
+      <div class="col gap-lg">
+        <div class="card"><div class="card-h"><h2 class="grow">${t("home.tasks")}</h2><button class="btn sm primary" id="h-new">${icon("plus").replace("<svg", '<svg width="14" height="14"')} ${t("task.new")}</button></div>
+          ${ov.tasks.length ? ov.tasks.map(taskRow).join("") : `<div class="empty"><b>${t("task.empty")}</b>${t("task.empty_sub")}</div>`}</div>
+        <div class="card"><div class="card-h"><h2 class="grow">${t("home.attention")}</h2><span class="faint small">${t("home.attention_sub")}</span></div>
+          ${ov.attention.length ? ov.attention.map((r) => `<div class="att" data-cid="${r.id}">${avatar(r)}<div class="grow"><div style="font-weight:600">${esc(r.name)}</div><div class="small muted ellipsis">${esc(r.needs_human || "")}</div></div>${stageBadge(r.stage)}</div>`).join("")
+            : `<div class="empty">${t("home.attention_empty")}</div>`}</div>
+      </div>
+      <div class="col gap-lg">
+        <div class="card"><div class="card-h"><h2 class="grow">${t("home.activity")}</h2></div>
+          <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(e.detail.slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
+        <div class="card cost"><span class="grow">${t("home.cost", {days: ov.cost.days})}</span><b>$${ov.cost.usd}</b><span>${t("home.today")}: $${ov.cost.today_usd}</span></div>
+      </div>
+    </div>`;
+  $("#h-new").onclick = taskModal;
+  $$(".att").forEach((el) => el.onclick = () => go("#/candidates/" + el.dataset.cid));
+  bindTaskRows(c, pageHome);
+}
+
+// ------------------------------------------------------------------ topshiriqlar
+function taskRow(tk) {
+  const p = tk.progress;
+  const barCls = p.ready ? "ok" : p.risk === "overdue" ? "bad" : p.risk === "risk" ? "warn" : "";
+  const pri = {1: t("task.p_high"), 2: "", 3: t("task.p_low")}[tk.priority] || "";
+  const closed = ["delivered", "cancelled"].includes(tk.status);
+  return `<div class="task" data-tid="${tk.id}">
+    <div class="grow"><div class="row"><b>${esc(tk.vacancy_title)}</b><span class="badge">${t("task.seats", {n: tk.headcount})}</span>${pri ? `<span class="badge warn">${pri}</span>` : ""}${tk.status === "delivered" ? `<span class="badge ok">${t("task.delivered")}</span>` : tk.status === "cancelled" ? `<span class="badge">${t("task.cancelled")}</span>` : riskBadge(p)}</div>
+      <div class="meta" style="margin-top:4px"><span>${t("task.deadline")}: <b>${fmtDay(tk.deadline)}</b> · ${closed ? "" : daysLeft(p.days_left)}</span>
+        <span>${t("task.shortlisted_of", {n: p.shortlisted, goal: p.goal})}</span><span>${t("task.in_work", {n: p.in_work})}</span>${tk.note ? `<span class="ellipsis" style="max-width:280px">“${esc(tk.note)}”</span>` : ""}</div></div>
+    <div class="row">${closed ? "" : `
+      <button class="btn sm" data-act="short">${t("task.view_short")}</button>
+      <button class="btn sm ${p.ready ? "primary" : ""}" data-act="handoff">${t("task.handoff")}</button>
+      <button class="btn sm ghost" data-act="menu" title="${t("common.more")}">⋯</button>`}</div>
+    <div class="bar ${barCls}"><i style="width:${Math.max(2, p.percent)}%"></i></div></div>`;
+}
+function bindTaskRows(root, refresh) {
+  $$(".task", root).forEach((el) => {
+    const tid = +el.dataset.tid;
+    $$("[data-act]", el).forEach((b) => b.onclick = async () => {
+      const a = b.dataset.act;
+      if (a === "short") return shortlistModal(tid);
+      if (a === "handoff") return handoffTask(tid, b, refresh);
+      if (a === "menu") return taskMenu(tid, refresh);
+    });
+  });
+}
+async function pageTasks() {
+  const c = $("#content");
+  const all = S.param === "all";
+  c.innerHTML = `<div class="row between" style="margin-bottom:14px"><div class="seg"><button data-v="" class="${all ? "" : "on"}">${t("task.active")}</button><button data-v="all" class="${all ? "on" : ""}">${t("task.all")}</button></div>
+    <button class="btn primary" id="t-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("task.new")}</button></div>
+    <div class="card" id="t-list"><div class="empty">${t("common.loading")}</div></div>
+    <p class="faint small" style="margin-top:12px">${t("task.explain")}</p>`;
+  $$(".seg button", c).forEach((b) => b.onclick = () => go("#/tasks" + (b.dataset.v ? "/all" : "")));
+  $("#t-new").onclick = taskModal;
+  const list = await api("/api/tasks" + (all ? "?all=true" : "")).catch((e) => { toast(errText(e), "bad"); return []; });
+  $("#t-list").innerHTML = list.length ? list.map(taskRow).join("") : `<div class="empty"><b>${t("task.empty")}</b>${t("task.empty_sub")}</div>`;
+  bindTaskRows($("#t-list"), pageTasks);
+}
+function vacancyOptions(sel, onlyAll = false) {
+  return (S.me?.vacancies || []).map((v) => opt(v.slug, v.title + (v.status !== "open" ? ` (${t("vac.s_" + v.status)})` : ""), v.slug === sel)).join("");
+}
+function taskModal() {
+  if (!(S.me?.vacancies || []).length) { toast(t("task.need_vacancy")); return go("#/vacancies"); }
+  const m = modal(t("task.new"), `
+    <label class="f">${t("task.vacancy")}<select class="input" id="tk-vac">${vacancyOptions()}</select></label>
+    <div class="grid2"><label class="f">${t("task.headcount")}<input class="input" id="tk-n" type="number" min="1" max="500" value="1"></label>
+      <label class="f">${t("task.deadline")}<input class="input" id="tk-d" type="date" value="${isoIn(14)}" min="${isoIn(0)}"></label></div>
+    <label class="f">${t("task.priority")}<div class="seg" id="tk-p"><button data-p="1">${t("task.p_high")}</button><button data-p="2" class="on">${t("task.p_normal")}</button><button data-p="3">${t("task.p_low")}</button></div></label>
+    <label class="f">${t("task.note")}<span class="hint">${t("task.note_hint")}</span><textarea class="input" id="tk-note" rows="3" maxlength="1000"></textarea></label>
+    <div class="notice small">${t("task.how")}</div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="tk-save">${t("task.create")}</button>`);
+  let pri = 2;
+  $$("#tk-p button", m).forEach((b) => b.onclick = (e) => { e.preventDefault(); pri = +b.dataset.p; $$("#tk-p button", m).forEach((x) => x.classList.toggle("on", x === b)); });
+  $("#tk-save", m).onclick = async (e) => {
+    const r = await act(e.currentTarget, () => api("/api/tasks", {body: {vacancy: $("#tk-vac").value, headcount: +$("#tk-n").value || 1,
+      deadline: $("#tk-d").value, priority: pri, note: $("#tk-note").value}}), t("task.created"));
+    if (r) { closeModal(); route(); }
+  };
+}
+async function shortlistModal(tid) {
+  const m = modal(t("task.shortlist_title"), `<div class="empty">${t("common.loading")}</div>`, `<button class="btn" data-close>${t("common.close")}</button>`, "wide");
+  const rows = await api(`/api/tasks/${tid}/shortlist`).catch((e) => { toast(errText(e), "bad"); return null; });
+  if (!rows) return;
+  $(".modal-b", m).innerHTML = rows.length ? `<table class="t"><thead><tr><th>#</th><th>${t("cand.name")}</th><th>${t("cand.score")}</th><th>${t("cand.summary")}</th><th>${t("cand.files")}</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr><td class="faint">${i + 1}</td><td><a href="#/candidates/${r.id}" data-close>${esc(r.name)}</a><div class="small muted">${esc(r.phone || (r.username ? "@" + r.username : ""))}</div>${stageBadge(r.stage)}</td>
+      <td>${scoreBadge(r.total)}</td><td class="small">${esc(r.summary)}${r.strengths.length ? `<div style="color:var(--ok)">+ ${r.strengths.map(esc).join("; ")}</div>` : ""}${r.risks.length ? `<div style="color:var(--bad)">− ${r.risks.map(esc).join("; ")}</div>` : ""}</td><td>${r.files || ""}</td></tr>`).join("")}</tbody></table>`
+    : `<div class="empty"><b>${t("task.short_empty")}</b>${t("task.short_empty_sub")}</div>`;
+  $$("[data-close]", m).forEach((b) => b.addEventListener("click", closeModal));
+}
+async function handoffTask(tid, btn, refresh) {
+  const ok = await confirmBox(t("task.handoff_confirm"), t("task.handoff"));
+  if (!ok) return;
+  const r = await act(btn, () => api(`/api/tasks/${tid}/handoff`, {body: {}}));
+  if (!r) return;
+  modal(t("task.handoff_done"), `<p style="margin:0">${t("task.handoff_text")}</p><div class="row wrap">${r.files.map((f) => `<a class="btn" href="${esc(f.url)}">${icon("dl").replace("<svg", '<svg width="15" height="15"')} ${esc(f.name)}</a>`).join("")}</div>`,
+    `<button class="btn primary" data-close>${t("common.close")}</button>`);
+  refresh();
+}
+function taskMenu(tid, refresh) {
+  const m = modal(t("task.manage"), `
+    <label class="f">${t("task.new_deadline")}<div class="row"><input class="input" type="date" id="tm-d" min="${isoIn(0)}"><button class="btn" id="tm-ds">${t("common.save")}</button></div></label>
+    <div class="row wrap"><button class="btn" id="tm-post">${t("task.make_post")}</button><button class="btn bad" id="tm-cancel">${t("task.cancel")}</button></div>`);
+  $("#tm-ds", m).onclick = async (e) => {
+    if (!$("#tm-d").value) return;
+    if (await act(e.currentTarget, () => api(`/api/tasks/${tid}`, {method: "PATCH", body: {deadline: $("#tm-d").value}}), t("common.saved"))) { closeModal(); refresh(); }
+  };
+  $("#tm-cancel", m).onclick = async (e) => {
+    if (await act(e.currentTarget, () => api(`/api/tasks/${tid}`, {method: "PATCH", body: {status: "cancelled"}}), t("task.cancelled"))) { closeModal(); refresh(); }
+  };
+  $("#tm-post", m).onclick = async (e) => {
+    const tasks = await api("/api/tasks?all=true");
+    const tk = tasks.find((x) => x.id === tid);
+    if (await act(e.currentTarget, () => api("/api/posts/draft", {body: {vacancy: tk.vacancy, task_id: tid}}), t("post.drafted"))) { closeModal(); go("#/approvals"); }
+  };
+}
+
+// ------------------------------------------------------------------ nomzodlar
+const GROUPS = {
+  active: ["new", "screening", "testing"], short: ["shortlisted", "reserve"], interview: ["interview"], hired: ["hired"],
+  closed: ["rejected", "declined", "unresponsive"], leads: ["lead"], all: null,
+};
+function filteredCands() {
+  const f = S.candFilter, g = GROUPS[f.group];
+  const q = f.q.trim().toLowerCase().replace(/^@/, "");
+  return S.cands.filter((c) => (!g || g.includes(c.stage)) && c.stage !== "not_candidate" && (!f.vacancy || c.vacancy === f.vacancy) &&
+    (!q || `${c.name} ${c.username || ""} ${c.phone || ""} ${c.id}`.toLowerCase().includes(q)))
+    .sort((a, b) => (f.group === "short" || f.group === "interview") ? (b.score ?? -1) - (a.score ?? -1) : String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+async function pageCandidates() {
+  const c = $("#content");
+  const f = S.candFilter;
+  c.innerHTML = `<div class="split"><div class="list">
+      <div class="list-f">
+        <div class="row"><input class="input" type="search" id="cand-q" placeholder="${t("cand.search")}" value="${esc(f.q)}">
+          <select class="input" id="cand-vac">${opt("", t("cand.all_vac"))}${vacancyOptions(f.vacancy)}</select></div>
+        <div class="stage-tabs" id="cand-tabs"></div>
+      </div>
+      <div class="items" id="cand-items"><div class="empty">${t("common.loading")}</div></div>
+    </div><div class="detail" id="cand-detail"><div class="empty" style="margin:auto"><b>${t("cand.pick")}</b>${t("cand.pick_sub", {k: keyLabel(S.hotkeys.next), p: keyLabel(S.hotkeys.prev)})}</div></div></div>`;
+  $("#cand-q").oninput = (e) => { f.q = e.target.value; drawCandList(); };
+  $("#cand-vac").onchange = (e) => { f.vacancy = e.target.value; drawCandList(); };
+  try { S.cands = await api("/api/candidates"); } catch (e) { toast(errText(e), "bad"); S.cands = []; }
+  if (S.param) { const id = +S.param; const cand = S.cands.find((x) => x.id === id); if (cand) f.group = Object.keys(GROUPS).find((g) => GROUPS[g]?.includes(cand.stage)) || "all"; S.sel = id; }
+  drawCandList();
+  if (S.sel && S.cands.some((x) => x.id === S.sel)) selectCand(S.sel); else S.sel = null;
+}
+function drawCandList() {
+  const f = S.candFilter;
+  const base = S.cands.filter((c) => !f.vacancy || c.vacancy === f.vacancy);
+  const count = (g) => base.filter((c) => (!GROUPS[g] || GROUPS[g].includes(c.stage)) && c.stage !== "not_candidate").length;
+  $("#cand-tabs").innerHTML = Object.keys(GROUPS).map((g) => `<button data-g="${g}" class="${f.group === g ? "on" : ""}">${t("grp." + g)}<span class="n">${count(g)}</span></button>`).join("");
+  $$("#cand-tabs button").forEach((b) => b.onclick = () => { f.group = b.dataset.g; drawCandList(); });
+  const list = filteredCands();
+  $("#cand-items").innerHTML = list.length ? list.map((c) => `<div class="ci ${c.id === S.sel ? "on" : ""}" data-id="${c.id}">${avatar(c)}
+      <div style="min-width:0"><div class="row"><span class="nm ellipsis">${esc(c.name)}</span>${c.ai_paused ? `<span class="badge warn" title="${t("cand.ai_paused")}">HR</span>` : ""}${c.needs_human ? '<span class="badge bad">!</span>' : ""}</div>
+        <div class="sub ellipsis">${esc(vacTitle(c.vacancy) || t("cand.no_vac"))} · ${esc(stageName(c.stage))}${c.files ? ` · 📎${c.files}` : ""}</div></div>
+      <div class="col" style="align-items:flex-end;gap:3px">${scoreBadge(c.score)}<span class="faint small">${fmtTime(c.updated_at)}</span></div></div>`).join("")
+    : `<div class="empty"><b>${t("cand.empty")}</b>${t("cand.empty_sub")}</div>`;
+  $$("#cand-items .ci").forEach((el) => el.onclick = () => selectCand(+el.dataset.id));
+}
+const vacTitle = (slug) => (S.me?.vacancies || []).find((v) => v.slug === slug)?.title || slug || "";
+async function selectCand(id, scroll = false) {
+  S.sel = id;
+  history.replaceState(null, "", "#/candidates/" + id);
+  $$("#cand-items .ci").forEach((el) => { const on = +el.dataset.id === id; el.classList.toggle("on", on); if (on && scroll) el.scrollIntoView({block: "nearest"}); });
+  if (S.chatTimer) clearInterval(S.chatTimer);
+  await loadDetail(id);
+  S.chatTimer = setInterval(() => { if (S.page === "candidates" && S.sel === id && !modalOpen()) loadDetail(id, true); }, 10000);
+}
+async function loadDetail(id, quiet = false) {
+  try {
+    const d = await api("/api/candidates/" + id);
+    if (S.sel !== id) return;
+    const changed = !S.detail || S.detail.candidate.id !== id || S.detail.messages.length !== d.messages.length || S.detail.candidate.stage !== d.candidate.stage || S.detail.evaluation?.id !== d.evaluation?.id;
+    S.detail = d;
+    if (!quiet || changed) renderDetail();
+  } catch (e) { if (!quiet) toast(errText(e), "bad"); }
+}
+const pv = (v) => (v && typeof v === "object" && !Array.isArray(v) && "value" in v) ? pv(v.value) : typeof v === "string" || typeof v === "number" ? String(v) : Array.isArray(v) ? v.join(", ") : "";
+function profileRows(p) {
+  const order = ["full_name", "age", "phone", "location", "address", "work_history", "leave_reason", "education", "skills", "salary_expectation", "start_date", "languages"];
+  const keys = [...order.filter((k) => p[k]), ...Object.keys(p).filter((k) => !order.includes(k))];
+  return keys.filter((k) => p[k] && (p[k].value ?? p[k]) !== "" && (p[k].value ?? p[k]) != null).map((k) => {
+    const v = p[k].value ?? p[k];
+    const kk = PROF_ALIAS[k] || k;
+    return `<dt>${esc(t("prof." + kk) === "prof." + kk ? k.replace(/_/g, " ") : t("prof." + kk))}</dt><dd>${esc(Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : v)}</dd>`;
+  }).join("");
+}
+function renderDetail() {
+  const d = S.detail; if (!d) return;
+  const c = d.candidate, ev = d.evaluation, data = ev?.data || {};
+  const score = ev ? Math.round(ev.total) : null;
+  const ringC = score == null ? "var(--line)" : score >= 70 ? "#22c55e" : score >= 50 ? "#f59e0b" : "#ef4444";
+  const contact = [c.phone && `📞 ${esc(c.phone)}`, c.username && `<a href="https://t.me/${esc(c.username)}" target="_blank" rel="noopener">@${esc(c.username)}</a>`].filter(Boolean).join(" · ");
+  const tabs = [["summary", t("cand.t_summary")], ["chat", t("cand.t_chat"), d.messages.length], ["files", t("cand.t_files"), d.files.length], ["history", t("cand.t_history")]];
+  const H = S.hotkeys;
+  $("#cand-detail").innerHTML = `
+    <div class="d-head">${avatar(c, "lg")}
+      <div class="grow"><div class="row wrap"><h2>${esc(c.name)}</h2>${stageBadge(c.stage)}${c.ai_paused ? `<span class="badge warn">${t("cand.ai_paused")}</span>` : ""}</div>
+        <div class="facts"><span>${esc(d.vacancy_title || t("cand.no_vac"))}</span>${contact ? `<span>${contact}</span>` : ""}<span>${t("cand.source")}: ${esc(sourceLabel(c))}</span><span>${t("cand.since")} ${fmtFull(c.created_at)}</span></div>
+        ${c.needs_human ? `<div class="notice warn small" style="margin-top:8px">${esc(c.needs_human)}</div>` : ""}</div>
+      <div class="ring" style="--p:${score ?? 0};--c:${ringC}" title="${t("cand.score")}"><b>${score ?? "—"}</b></div></div>
+    <div class="d-actions">
+      <button class="btn sm ok" data-a="shortlist">${t("cand.a_shortlist")} <kbd>${keyLabel(H.shortlist)}</kbd></button>
+      <button class="btn sm" data-a="invite">${t("cand.a_invite")} <kbd>${keyLabel(H.invite)}</kbd></button>
+      <button class="btn sm bad" data-a="reject">${t("cand.a_reject")} <kbd>${keyLabel(H.reject)}</kbd></button>
+      <span class="grow"></span>
+      <button class="btn sm" data-a="evaluate">${t("cand.a_evaluate")}</button>
+      <button class="btn sm" data-a="pause">${c.ai_paused ? t("cand.a_resume_ai") : t("cand.a_take")}</button>
+      <select class="input sm" data-a="stage" title="${t("cand.stage")}" aria-label="${t("cand.stage")}">${S.me.stages.map((s) => opt(s, stageName(s), s === c.stage)).join("")}</select>
+    </div>
+    <div class="tabs">${tabs.map(([k, l, n]) => `<button data-t="${k}" class="${S.dtab === k ? "on" : ""}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>
+    <div class="d-body" id="d-body"></div>
+    ${S.dtab === "chat" ? `<div class="composer"><textarea class="input" id="hr-msg" rows="1" style="min-height:38px" placeholder="${t("cand.write")}"></textarea><button class="btn primary" id="hr-send">${icon("send").replace("<svg", '<svg width="15" height="15"')}</button></div>` : ""}`;
+  $$(".tabs button", $("#cand-detail")).forEach((b) => b.onclick = () => { S.dtab = b.dataset.t; renderDetail(); });
+  $$("[data-a]", $("#cand-detail")).forEach((b) => {
+    if (b.tagName === "SELECT") { b.onchange = () => setStage(c.id, b.value); return; }
+    b.onclick = () => ({shortlist: () => setStage(c.id, "shortlisted"), invite: () => inviteModal(c.id), reject: () => rejectModal(c.id),
+      evaluate: () => act(b, () => api(`/api/candidates/${c.id}/evaluate`, {body: {}}), t("cand.evaluated")).then((r) => r && loadDetail(c.id)),
+      pause: () => act(b, () => api(`/api/candidates/${c.id}/pause`, {body: {value: !c.ai_paused}})).then((r) => r && reloadCand(c.id))})[b.dataset.a]();
+  });
+  const body = $("#d-body");
+  if (S.dtab === "summary") {
+    const crit = (data.criteria || []).map((x) => {
+      const meta = d.criteria[x.id] || {title: x.id};
+      return `<div class="crit"><div><div>${esc(meta.title)}</div><div class="c">${esc(x.comment || "")}${x.evidence ? ` — <i>“${esc(x.evidence)}”</i>` : ""}</div></div>
+        <div class="dots">${[1, 2, 3, 4, 5].map((i) => `<i class="${x.score != null && i <= x.score ? "f" : ""}"></i>`).join("")}</div><b>${x.score ?? "—"}</b></div>`;
+    }).join("");
+    const ko = (data.knockouts || []).filter((k) => k.status !== "pass");
+    body.innerHTML = ev ? `<div class="col gap-lg">
+        <div class="card card-b"><div class="row between"><h3>${t("cand.summary")}</h3><span class="faint small">${t("cand.verdict")}: <b>${esc(stageName(ev.verdict))}</b> · ${fmtFull(ev.created_at)}</span></div>
+          <p style="margin:8px 0 0">${esc(data.summary || "")}</p>
+          <div class="grid3" style="margin-top:12px"><div><div class="faint small">${t("cand.experience")}</div>${esc(data.experience_summary || pv((c.profile || {}).work_history) || pv((c.profile || {}).experience) || "—")}</div>
+            <div><div class="faint small">${t("cand.salary")}</div>${esc(data.salary_expectation || pv((c.profile || {}).salary_expectation) || pv((c.profile || {}).salary) || "—")}</div>
+            <div><div class="faint small">${t("cand.scores")}</div>${t("cand.crit_test", {c: ev.criteria_score != null ? Math.round(ev.criteria_score) : "—", t: ev.test_score != null ? Math.round(ev.test_score) : "—"})}</div></div></div>
+        ${ko.length ? `<div class="notice ${ko.some((k) => k.status === "fail") ? "bad" : "warn"}"><b>${t("cand.knockouts")}</b><ul class="clean pts">${ko.map((k) => `<li>${esc(k.id)}: ${esc(k.status === "fail" ? t("cand.ko_fail") : t("cand.ko_unknown"))} — ${esc(k.evidence)}</li>`).join("")}</ul></div>` : ""}
+        <div class="grid2"><div class="card card-b"><h3 style="color:var(--ok)">${t("cand.strengths")}</h3><ul class="clean pts">${(data.strengths || []).map((s) => `<li>${esc(s)}</li>`).join("") || `<li class="muted">${t("cand.none")}</li>`}</ul></div>
+          <div class="card card-b"><h3 style="color:var(--bad)">${t("cand.risks")}</h3><ul class="clean pts">${(data.risks || []).map((s) => `<li>${esc(s)}</li>`).join("") || `<li class="muted">${t("cand.none")}</li>`}</ul></div></div>
+        ${crit ? `<div class="card card-b"><h3>${t("cand.criteria")}</h3>${crit}</div>` : ""}
+        ${(data.interview_questions || []).length ? `<div class="card card-b"><h3>${t("cand.iq")}</h3><ul class="clean pts">${data.interview_questions.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+        ${(data.missing_info || []).length ? `<div class="card card-b"><h3>${t("cand.missing")}</h3><ul class="clean pts">${data.missing_info.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+        <div class="card card-b"><h3>${t("cand.profile")}</h3><dl class="kv">${profileRows(c.profile) || `<dd class="faint">—</dd>`}</dl></div>
+      </div>` : `<div class="col gap-lg"><div class="notice">${t("cand.not_evaluated")}</div>
+        <div class="card card-b"><h3>${t("cand.profile")}</h3><dl class="kv">${profileRows(c.profile) || `<dd class="faint">—</dd>`}</dl></div>
+        ${c.source_text ? `<div class="card card-b"><h3>${t("cand.source_text")}</h3><div class="quote">${esc(c.source_text)}</div></div>` : ""}</div>`;
+  } else if (S.dtab === "chat") {
+    body.innerHTML = `<div class="chat">${d.messages.map((m) => `<div class="msg ${esc(m.role)}">${m.role === "hr" ? `<div class="k">HR</div>` : m.kind !== "text" ? `<div class="k">${esc(t("kind." + m.kind) === "kind." + m.kind ? m.kind : t("kind." + m.kind))}</div>` : ""}${esc(m.text)}<div class="t">${fmtFull(m.created_at)}</div></div>`).join("") || `<div class="empty">${t("cand.no_msgs")}</div>`}</div>`;
+    body.scrollTop = body.scrollHeight;
+    const ta = $("#hr-msg"), send = $("#hr-send");
+    const doSend = async () => {
+      const text = ta.value.trim(); if (!text) return;
+      if (await act(send, () => api(`/api/candidates/${c.id}/message`, {body: {text}}))) { ta.value = ""; loadDetail(c.id); }
+    };
+    send.onclick = doSend;
+    ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); } };
+  } else if (S.dtab === "files") {
+    body.innerHTML = d.files.length ? `<div class="files">${d.files.map((f) => `<a class="file" href="/api/files/${f.id}" title="${esc(f.name)}">
+        ${f.kind === "photo" ? `<img src="/api/files/${f.id}?inline=true" alt="">` : `<span class="ic">${esc((f.name.split(".").pop() || f.kind).slice(0, 4).toUpperCase())}</span>`}
+        <div style="min-width:0"><div class="ellipsis" style="font-weight:600;color:var(--text)">${esc(f.name)}</div><div class="small faint">${esc(t("kind." + f.kind))} · ${Math.max(1, Math.round(f.size / 1024))} KB · ${fmtTime(f.created_at)}</div></div></a>`).join("")}</div>`
+      : `<div class="empty"><b>${t("cand.no_files")}</b>${t("cand.no_files_sub")}</div>`;
+  } else {
+    body.innerHTML = `<div class="card">${d.events.map((e) => `<div class="feed"><div class="it"><span class="when" style="width:110px">${fmtFull(e.created_at)}</span><span class="grow"><b>${esc(evLabel(e.kind))}</b> <span class="muted">${esc(e.detail || "")}</span></span></div></div>`).join("") || `<div class="empty">—</div>`}</div>`;
+  }
+}
+function sourceLabel(c) {
+  const s = c.source || "";
+  if (s.startsWith("post:")) return t("src.post", {chat: s.slice(5)});
+  if (s.startsWith("kanal:")) return t("src.channel", {chat: s.slice(6)});
+  return t("src." + (s || "inbound")) === "src." + (s || "inbound") ? s : t("src." + (s || "inbound"));
+}
+async function reloadCand(id) {
+  try { S.cands = await api("/api/candidates"); } catch (e) { /* */ }
+  if (S.page === "candidates") { drawCandList(); if (S.sel === id) loadDetail(id); }
+}
+async function setStage(id, stage) {
+  const r = await act(null, () => api(`/api/candidates/${id}/stage`, {body: {stage}}), t("cand.stage_set", {s: stageName(stage)}));
+  if (r) reloadCand(id);
+}
+function inviteModal(id) {
+  const m = modal(t("cand.a_invite"), `
+    <label class="f">${t("inv.when")}<span class="hint">${t("inv.when_hint")}</span><input class="input" id="inv-when" maxlength="200" placeholder="${t("inv.when_ph")}"></label>
+    <label class="f">${t("inv.extra")}<textarea class="input" id="inv-extra" rows="3" placeholder="${t("inv.extra_ph")}"></textarea></label>
+    <div class="notice small">${t("inv.note")}</div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="inv-go">${t("inv.send")}</button>`);
+  $("#inv-go", m).onclick = async (e) => {
+    const when = $("#inv-when").value.trim(); if (!when) return $("#inv-when").focus();
+    if (await act(e.currentTarget, () => api(`/api/candidates/${id}/invite`, {body: {when, extra: $("#inv-extra").value}}), t("inv.sent"))) { closeModal(); reloadCand(id); }
+  };
+}
+function rejectModal(id) {
+  const m = modal(t("cand.a_reject"), `<p style="margin:0">${t("rej.text")}</p>
+    <label class="row"><span class="switch"><input type="checkbox" id="rej-n" checked><span></span></span>${t("rej.notify")}</label>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn bad" id="rej-go">${t("cand.a_reject")}</button>`);
+  $("#rej-go", m).onclick = async (e) => {
+    if (await act(e.currentTarget, () => api(`/api/candidates/${id}/reject`, {body: {value: $("#rej-n").checked}}), t("rej.done"))) { closeModal(); reloadCand(id); }
+  };
+}
+
+// ------------------------------------------------------------------ tasdiqlar
+async function pageApprovals() {
+  const c = $("#content");
+  c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let a;
+  try { a = await api("/api/approvals"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  S.approvals = a; S.leadSel = Math.min(S.leadSel, Math.max(0, a.leads.length - 1));
+  const vacs = S.me?.vacancies || [];
+  c.innerHTML = `<div class="col gap-lg">
+    <div class="notice small">${t("appr.explain")}</div>
+    <div class="card"><div class="card-h"><h2 class="grow">${t("appr.posts")} <span class="faint">${a.posts.length || ""}</span></h2>
+      ${vacs.length ? `<select class="input sm" id="pd-vac" style="min-width:200px">${vacancyOptions()}</select><button class="btn sm" id="pd-new">${t("post.new")}</button>` : ""}</div>
+      ${a.posts.length ? a.posts.map((p) => postCard(p, a)).join("") : `<div class="empty">${t("appr.no_posts")}</div>`}</div>
+    <div class="card"><div class="card-h"><h2 class="grow">${t("appr.leads")} <span class="faint">${a.leads.length || ""}</span></h2><span class="faint small">${t("appr.daily", {n: a.daily_limit})}</span></div>
+      ${a.leads.length ? a.leads.map((l, i) => `<div class="lead ${i === S.leadSel ? "sel" : ""}" data-id="${l.id}">
+        <div class="col" style="gap:6px;min-width:0"><div class="row">${avatar(l)}<div><b>${esc(l.name)}</b><div class="small muted">${esc(sourceLabel(l))} · ${fmtTime(l.created_at)}${l.lead_score != null ? ` · ${t("appr.match")}: ${l.lead_score}` : ""}</div></div></div>
+          ${l.lead_summary ? `<div class="small">${esc(l.lead_summary)}</div>` : ""}${l.source_text ? `<div class="quote">${esc(l.source_text)}</div>` : ""}</div>
+        <div class="col"><button class="btn sm primary" data-l="approve">${t("appr.approve")} <kbd>${keyLabel(S.hotkeys.shortlist)}</kbd></button><button class="btn sm" data-l="skip">${t("appr.skip")} <kbd>${keyLabel(S.hotkeys.reject)}</kbd></button></div></div>`).join("")
+      : `<div class="empty">${t("appr.no_leads")}</div>`}</div></div>`;
+  if ($("#pd-new")) $("#pd-new").onclick = async (e) => {
+    if (await act(e.currentTarget, () => api("/api/posts/draft", {body: {vacancy: $("#pd-vac").value}}), t("post.drafted"))) pageApprovals();
+  };
+  $$(".lead").forEach((el, i) => {
+    el.onclick = () => { S.leadSel = i; $$(".lead").forEach((x, j) => x.classList.toggle("sel", j === i)); };
+    $$("[data-l]", el).forEach((b) => b.onclick = (e) => { e.stopPropagation(); leadAction(+el.dataset.id, b.dataset.l); });
+  });
+  $$(".post-card").forEach(bindPost);
+}
+function postCard(p, a) {
+  const chats = p.chats || [];
+  const res = p.result && Object.keys(p.result).length ? `<div class="small" style="color:var(--bad)">${Object.entries(p.result).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join("<br>")}</div>` : "";
+  return `<div class="card-b post-card" data-id="${p.id}" style="border-bottom:1px solid var(--line-2)"><div class="post">
+    <div class="col"><div class="row"><b>${esc(vacTitle(p.vacancy))}</b>${p.status === "failed" ? `<span class="badge bad">${t("post.failed")}</span>` : `<span class="badge info">${t("post.draft")}</span>`}<span class="faint small">${fmtTime(p.created_at)}</span></div>
+      <textarea class="input" data-f="text" maxlength="4000">${esc(p.text)}</textarea>${res}</div>
+    <div class="col"><label class="f">${t("post.chats")}<span class="hint">${t("post.chats_hint")}</span>
+        <div class="chips" data-f="chips">${chats.map((ch) => `<span class="chip">${esc(ch)}<button data-rm="${esc(ch)}">×</button></span>`).join("")}</div>
+        <div class="row"><input class="input" data-f="add" placeholder="@kanal"><button class="btn sm" data-f="addb">+</button></div></label>
+      ${a.post_chats.filter((x) => !chats.includes(x)).length ? `<div class="chips">${a.post_chats.filter((x) => !chats.includes(x)).map((x) => `<button class="btn sm ghost" data-addc="${esc(x)}">+ ${esc(x)}</button>`).join("")}</div>` : ""}
+      ${a.can_post ? "" : `<div class="notice warn small">${t("post.no_tg")}</div>`}
+      <div class="row wrap" style="margin-top:auto"><button class="btn primary" data-p="publish" ${a.can_post ? "" : "disabled"}>${t("post.publish")}</button>
+        <button class="btn" data-p="save">${t("common.save")}</button><button class="btn ghost bad" data-p="reject">${t("post.reject")}</button></div></div></div></div>`;
+}
+function bindPost(el) {
+  const id = +el.dataset.id;
+  const p = S.approvals.posts.find((x) => x.id === id);
+  let chats = [...(p.chats || [])];
+  const drawChips = () => {
+    $("[data-f=chips]", el).innerHTML = chats.map((ch) => `<span class="chip">${esc(ch)}<button data-rm="${esc(ch)}">×</button></span>`).join("");
+    $$("[data-rm]", el).forEach((b) => b.onclick = () => { chats = chats.filter((x) => x !== b.dataset.rm); drawChips(); });
+  };
+  drawChips();
+  const add = (v) => { v = v.trim(); if (v && !chats.includes(v)) chats.push(v); drawChips(); };
+  $("[data-f=addb]", el).onclick = () => { add($("[data-f=add]", el).value); $("[data-f=add]", el).value = ""; };
+  $("[data-f=add]", el).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("[data-f=addb]", el).click(); } };
+  $$("[data-addc]", el).forEach((b) => b.onclick = () => { add(b.dataset.addc); b.remove(); });
+  const save = () => api(`/api/posts/${id}`, {body: {text: $("[data-f=text]", el).value, chats}});
+  $$("[data-p]", el).forEach((b) => b.onclick = async () => {
+    const a = b.dataset.p;
+    if (a === "save") return act(b, save, t("common.saved"));
+    if (a === "reject") { if (await act(b, () => api(`/api/posts/${id}/reject`, {body: {}}))) pageApprovals(); return; }
+    if (!chats.length) return toast(t("err.no_chats"), "bad");
+    const ok = await confirmBox(t("post.confirm", {n: chats.length, list: chats.map(esc).join(", ")}), t("post.publish"));
+    if (!ok) return;
+    const r = await act(b, async () => { await save(); return api(`/api/posts/${id}/publish`, {body: {}}); });
+    if (r) { toast(r.status === "sent" ? t("post.sent") : t("post.failed"), r.status === "sent" ? "ok" : "bad"); pageApprovals(); refreshStatus(); }
+  });
+}
+async function leadAction(id, a) {
+  const r = await act(null, () => api(`/api/leads/${id}/${a}`, {body: {}}), a === "approve" ? t("appr.approved") : t("appr.skipped"));
+  if (r) { await pageApprovals(); refreshStatus(); }
+}
+
+// ------------------------------------------------------------------ vakansiyalar
+async function pageVacancies() {
+  const c = $("#content");
+  c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let d;
+  try { d = await api("/api/vacancies"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  const sc = (v, s) => v.counts[s] || 0;
+  c.innerHTML = `<div class="col gap-lg">
+    ${d.pending ? proposalCard(d.pending) : ""}
+    <div class="row between"><span class="muted">${t("vac.sub")}</span><div class="row"><button class="btn" id="v-know">${t("vac.knowledge")}</button><button class="btn primary" id="v-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("vac.new")}</button></div></div>
+    ${d.vacancies.length ? `<div class="vacs">${d.vacancies.map((v) => `<div class="card vac" data-slug="${esc(v.slug)}">
+      <div class="card-h"><h3 class="grow ellipsis">${esc(v.title)}</h3><span class="badge ${v.status === "open" ? "ok" : v.status === "paused" ? "warn" : ""}">${t("vac.s_" + v.status)}</span></div>
+      <div class="card-b col"><div class="small muted">${esc([v.salary, v.location_text, v.schedule].filter(Boolean).join(" · ") || "—")}</div>
+        <div class="stats"><span><b>${["new", "screening", "testing"].reduce((n, s) => n + sc(v, s), 0)}</b>${t("vac.c_talk")}</span><span><b>${sc(v, "shortlisted") + sc(v, "interview")}</b>${t("vac.c_short")}</span><span><b>${sc(v, "hired")}</b>${t("vac.c_hired")}</span><span><b>${v.criteria}</b>${t("vac.c_crit")}</span><span><b>${v.tests}</b>${t("vac.c_tests")}</span></div>
+        <div class="row wrap"><button class="btn sm" data-v="open">${t("vac.details")}</button><button class="btn sm" data-v="edit">${t("ve.edit")}</button><button class="btn sm" data-v="post">${t("post.new")}</button><span class="grow"></span>
+          <select class="input sm" data-v="status" style="width:auto;max-width:100%">${["open", "paused", "closed"].map((s) => opt(s, t("vac.s_" + s), s === v.status)).join("")}</select></div></div></div>`).join("")}</div>`
+      : `<div class="card"><div class="empty"><b>${t("vac.empty")}</b>${t("vac.empty_sub")}</div></div>`}
+    ${d.history.length ? `<details class="faint small"><summary>${t("vac.history")}</summary><div class="row wrap" style="margin-top:8px">${d.history.map((h) => `<button class="btn sm" data-rb="${esc(h)}">${esc(h)}</button>`).join("")}</div></details>` : ""}
+  </div>`;
+  $("#v-new").onclick = vacancyModal;
+  $("#v-know").onclick = knowledgeModal;
+  bindProposal(c);
+  $$(".vac").forEach((el) => {
+    const slug = el.dataset.slug;
+    $("[data-v=open]", el).onclick = () => vacancyDetail(slug);
+    $("[data-v=edit]", el).onclick = () => vacancyEdit(slug);
+    $("[data-v=post]", el).onclick = async (e) => { if (await act(e.currentTarget, () => api("/api/posts/draft", {body: {vacancy: slug}}), t("post.drafted"))) go("#/approvals"); };
+    $("[data-v=status]", el).onchange = async (e) => { if (await act(null, () => api(`/api/vacancies/${slug}/status`, {body: {status: e.target.value}}), t("common.saved"))) { S.me = await api("/api/me"); pageVacancies(); } };
+  });
+  $$("[data-rb]", c).forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox(t("vac.rollback_q", {name: esc(b.dataset.rb)}), t("vac.rollback")))) return;
+    if (await act(b, () => api(`/api/setup/rollback/${encodeURIComponent(b.dataset.rb)}`, {body: {}}), t("common.saved"))) { S.me = await api("/api/me"); pageVacancies(); }
+  });
+}
+function proposalCard(p) {
+  const list = (arr) => arr.length ? `<ul class="clean pts">${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  return `<div class="card" style="border-color:var(--accent)"><div class="card-h"><h2 class="grow">${t("prop.title")}</h2><span class="badge acc">${t("prop.waiting")}</span></div>
+    <div class="card-b col"><div style="white-space:pre-wrap">${esc(p.summary || p.text)}</div>
+      ${p.changes.length ? `<div><b class="small">${t("prop.changes")}</b>${list(p.changes)}</div>` : ""}
+      ${p.questions.length ? `<div class="notice warn"><b>${t("prop.questions")}</b>${list(p.questions)}</div>` : ""}
+      ${p.assumptions.length ? `<div class="small muted"><b>${t("prop.assumptions")}</b>${list(p.assumptions)}</div>` : ""}
+      <textarea class="input" id="prop-more" rows="2" placeholder="${t("prop.refine_ph")}"></textarea>
+      <div class="row"><button class="btn primary" id="prop-apply">${t("prop.apply")}</button><button class="btn" id="prop-refine">${t("prop.refine")}</button><span class="grow"></span><button class="btn ghost bad" id="prop-discard">${t("prop.discard")}</button></div></div></div>`;
+}
+function bindProposal(root) {
+  if (!$("#prop-apply", root)) return;
+  $("#prop-apply", root).onclick = async (e) => { if (await act(e.currentTarget, () => api("/api/setup/apply", {body: {}}), t("prop.applied"))) { S.me = await api("/api/me"); pageVacancies(); } };
+  $("#prop-discard", root).onclick = async (e) => { if (await act(e.currentTarget, () => api("/api/setup/discard", {body: {}}))) pageVacancies(); };
+  $("#prop-refine", root).onclick = async (e) => {
+    const txt = $("#prop-more", root).value.trim(); if (!txt) return $("#prop-more", root).focus();
+    if (await act(e.currentTarget, () => api("/api/setup/propose", {body: {instruction: txt, files: []}}))) pageVacancies();
+  };
+}
+function vacancyModal() {
+  const m = modal(t("vac.new"), `<div class="notice small">${t("vac.ai_note")}</div>
+    <label class="f">${t("vac.role")}<input class="input" id="vf-role" maxlength="120" placeholder="${t("vac.role_ph")}"></label>
+    <div class="grid2"><label class="f">${t("vac.headcount")}<input class="input" id="vf-n" type="number" min="1" value="1"></label>
+      <label class="f">${t("vac.region")}<input class="input" id="vf-region" placeholder="${t("vac.region_ph")}"></label></div>
+    <div class="grid2"><label class="f">${t("vac.salary")}<input class="input" id="vf-salary" placeholder="${t("vac.salary_ph")}"></label>
+      <label class="f">${t("vac.schedule")}<input class="input" id="vf-sched" placeholder="${t("vac.schedule_ph")}"></label></div>
+    <label class="f">${t("vac.industry")}<input class="input" id="vf-ind" placeholder="${t("vac.industry_ph")}"></label>
+    <label class="f">${t("vac.requirements")}<textarea class="input" id="vf-req" rows="3" placeholder="${t("vac.requirements_ph")}"></textarea></label>
+    <label class="f">${t("vac.notes")}<textarea class="input" id="vf-notes" rows="2"></textarea></label>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="vf-go">${t("vac.generate")}</button>`);
+  $("#vf-go", m).onclick = async (e) => {
+    const role = $("#vf-role").value.trim(); if (role.length < 2) return $("#vf-role").focus();
+    const body = {role, headcount: +$("#vf-n").value || 1, region: $("#vf-region").value, industry: $("#vf-ind").value, salary: $("#vf-salary").value,
+      schedule: $("#vf-sched").value, requirements: $("#vf-req").value, notes: $("#vf-notes").value};
+    if (await act(e.currentTarget, () => api("/api/vacancies/create", {body}))) { closeModal(); pageVacancies(); toast(t("prop.ready")); }
+  };
+}
+function knowledgeModal() {
+  const m = modal(t("vac.knowledge"), `<div class="muted small">${t("know.sub")}</div>
+    <textarea class="input" id="kn-text" rows="5" placeholder="${t("know.ph")}"></textarea>
+    <label class="f">${t("know.files")}<span class="hint">PDF, DOCX, TXT, PNG/JPG · ≤10 MB · ≤5</span><input type="file" id="kn-files" multiple accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"></label>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="kn-go">${t("know.go")}</button>`);
+  $("#kn-go", m).onclick = async (e) => {
+    const files = await Promise.all([...$("#kn-files").files].slice(0, 5).map((f) => new Promise((res, rej) => {
+      const r = new FileReader(); r.onload = () => res({name: f.name, data_b64: r.result}); r.onerror = rej; r.readAsDataURL(f);
+    })));
+    const instruction = $("#kn-text").value.trim();
+    if (!instruction && !files.length) return $("#kn-text").focus();
+    if (await act(e.currentTarget, () => api("/api/setup/propose", {body: {instruction, files}}))) { closeModal(); pageVacancies(); toast(t("prop.ready")); }
+  };
+}
+async function vacancyDetail(slug) {
+  const m = modal(t("vac.details"), `<div class="empty">${t("common.loading")}</div>`,
+    `<button class="btn" data-close>${t("common.close")}</button><button class="btn primary" id="vd-edit">${t("ve.edit")}</button>`, "wide");
+  $("#vd-edit", m).onclick = () => vacancyEdit(slug, true);
+  let v;
+  try { v = await api("/api/vacancies/" + encodeURIComponent(slug)); } catch (e) { closeModal(); return toast(errText(e), "bad"); }
+  if (!m.isConnected) return;
+  $(".modal-h h2", m).textContent = v.title;
+  const li = (arr, f) => arr.length ? `<ul class="clean pts">${arr.map((x) => `<li>${f(x)}</li>`).join("")}</ul>` : `<div class="faint">—</div>`;
+  $(".modal-b", m).innerHTML = `<dl class="kv"><dt>${t("vac.salary")}</dt><dd>${esc(v.salary_text || "—")}</dd><dt>${t("vac.region")}</dt><dd>${esc(v.location_text || "—")}</dd><dt>${t("vac.schedule")}</dt><dd>${esc(v.schedule || "—")}</dd>
+      <dt>${t("vac.thresholds")}</dt><dd>${t("vac.thr", {s: v.thresholds?.shortlist ?? "—", r: v.thresholds?.reserve ?? "—"})}</dd></dl>
+    ${v.description ? `<div style="white-space:pre-wrap" class="muted">${esc(v.description)}</div>` : ""}
+    ${(v.duties || []).length ? `<h3>${t("vac.duties")}</h3>${li(v.duties, esc)}` : ""}
+    <h3>${t("vac.must")}</h3>${li(v.must_have_all, esc)}
+    <h3>${t("vac.criteria")}</h3>${li(v.criteria || [], (k) => `<b>${esc(k.title)}</b> <span class="faint">· ${t("vac.weight")} ${k.weight}</span>${k.rubric ? `<div class="small muted">${esc(k.rubric)}</div>` : ""}`)}
+    <h3>${t("vac.tests")}</h3>${li(v.test || [], (q) => esc(q.question))}
+    <div class="notice small">${t("vac.edit_hint")}</div>`;
+}
+// Vakansiyani forma orqali tahrirlash: GET → forma → POST (qisman). fromDetail — saqlangach batafsil oyna qayta ochiladi.
+async function vacancyEdit(slug, fromDetail = false) {
+  const url = "/api/vacancies/" + encodeURIComponent(slug);
+  const m = modal(t("ve.title"), `<div class="empty">${t("common.loading")}</div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ve-save">${t("common.save")}</button>`, "wide");
+  let v;
+  try { v = await api(url); } catch (e) { closeModal(); return toast(errText(e), "bad"); }
+  if (!m.isConnected) return;
+  const sal = v.salary || {}, thr = v.thresholds || {};
+  const inp = (id, val, extra = "") => `<input class="input" id="${id}" value="${esc(val ?? "")}" ${extra}>`;
+  const area = (id, arr, rows = 3) => `<textarea class="input" id="${id}" rows="${rows}">${esc((arr || []).join("\n"))}</textarea>`;
+  const MUST_F = [{k: "id", type: "hidden"}, {k: "text", ph: t("co.must_text")}, {k: "ask", ph: t("co.must_ask"), w: "minmax(0,2fr)"}];
+  const SCR_F = [{k: "id", type: "hidden"}, {k: "ask", ph: t("co.screen_ask")}];
+  $(".modal-b", m).innerHTML = `
+    <div class="grid2"><label class="f">${t("ve.name")}${inp("ve-title", v.title, 'maxlength="120"')}</label>
+      <label class="f">${t("ve.status")}<select class="input" id="ve-status">${["open", "paused", "closed"].map((s) => opt(s, t("vac.s_" + s), s === v.status)).join("")}</select></label></div>
+    <div class="grid2"><label class="f">${t("vac.region")}${inp("ve-loc", v.location, `placeholder="${esc(t("ve.location_ph"))}"`)}
+        ${v.location_text ? `<span class="hint">${esc(t("ve.location_now", {a: v.location_text}))}</span>` : ""}</label>
+      <label class="f">${t("vac.schedule")}${inp("ve-sched", v.schedule, `placeholder="${esc(t("vac.schedule_ph"))}"`)}</label></div>
+    <div class="col"><b>${t("vac.salary")}</b>
+      <div class="grid3"><label class="f">${t("ve.sal_min")}${inp("ve-smin", sal.min, 'type="number" min="0" step="1"')}</label>
+        <label class="f">${t("ve.sal_max")}${inp("ve-smax", sal.max, 'type="number" min="0" step="1"')}</label>
+        <label class="f">${t("ve.currency")}${inp("ve-cur", sal.currency, 'maxlength="20"')}</label></div>
+      <label class="f">${t("ve.sal_note")}${inp("ve-snote", sal.note)}</label></div>
+    <label class="f">${t("ve.description")}<textarea class="input" id="ve-desc" rows="3">${esc(v.description || "")}</textarea></label>
+    <div class="grid2"><label class="f">${t("vac.duties")}<span class="hint">${t("ve.lines_hint")}</span>${area("ve-duties", v.duties, 4)}</label>
+      <label class="f">${t("ve.conditions")}<span class="hint">${t("ve.lines_hint")}</span>${area("ve-cond", v.conditions, 4)}</label></div>
+    <label class="f">${t("ve.aliases")}<span class="hint">${t("ve.aliases_hint")}</span>${area("ve-alias", v.aliases, 2)}</label>
+    <div class="col"><b>${t("vac.must")}</b><span class="small faint">${t("ve.must_hint")}</span>${rowsHtml("ve-must", MUST_F, v.must_have, t("co.must_add"))}</div>
+    <div class="col"><b>${t("co.screening")}</b>${rowsHtml("ve-scr", SCR_F, v.screening, t("co.screen_add"))}</div>
+    <div class="col"><b>${t("vac.thresholds")}</b>
+      <div class="grid2"><label class="f">${t("ve.shortlist")}${inp("ve-ths", thr.shortlist, 'type="number" min="0" max="100" step="1"')}</label>
+        <label class="f">${t("ve.reserve")}${inp("ve-thr", thr.reserve, 'type="number" min="0" max="100" step="1"')}</label></div></div>`;
+  bindRows(m);
+  $("#ve-save", m).onclick = async (e) => {
+    const val = (id) => $("#" + id, m).value;
+    const lines = (id) => val(id).split("\n").map((s) => s.trim()).filter(Boolean);
+    const num = (id) => { const s = val(id).trim(); return s === "" ? null : Math.round(+s); };
+    const title = val("ve-title").trim();
+    if (!title) return $("#ve-title", m).focus();
+    const thresholds = {};
+    if (val("ve-ths").trim() !== "") thresholds.shortlist = +val("ve-ths");
+    if (val("ve-thr").trim() !== "") thresholds.reserve = +val("ve-thr");
+    const body = {title, status: val("ve-status"), location: val("ve-loc"), schedule: val("ve-sched"),
+      salary: {min: num("ve-smin"), max: num("ve-smax"), currency: val("ve-cur").trim(), note: val("ve-snote").trim()},
+      description: val("ve-desc"), duties: lines("ve-duties"), conditions: lines("ve-cond"), aliases: lines("ve-alias"),
+      must_have: readRows("ve-must", m), screening: readRows("ve-scr", m), thresholds};
+    if (!(await act(e.currentTarget, () => api(url, {body}), t("ve.saved")))) return;
+    closeModal();
+    if (body.status !== v.status) { try { S.me = await api("/api/me"); } catch (err) { /* keyingi yuklashda yangilanadi */ } }
+    if (S.page === "vacancies") pageVacancies();
+    if (fromDetail) vacancyDetail(slug);
+  };
+}
+
+// ------------------------------------------------------------------ sozlamalar
+const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "interface", "users", "account"];
+async function pageSettings() {
+  const tab = SET_TABS.includes(S.param) ? S.param : "ai";
+  S.settingsTab = tab;
+  const c = $("#content");
+  let st;
+  try { st = await api("/api/settings"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  S.settings = st;
+  const tabs = SET_TABS.filter((x) => x !== "users" || st.is_admin);
+  const SIC = {ai: "spark", voice: "mic", telegram: "plane", channels: "hash", company: "building", interface: "sliders", users: "people", account: "user"};
+  const groups = [["ai", "voice", "telegram", "channels"], ["company", "users"], ["interface", "account"]];
+  const nav = groups.map((g) => g.filter((x) => tabs.includes(x)).map((x) => `<button data-s="${x}" class="${x === tab ? "on" : ""}">${icon(SIC[x])}<span>${t("set." + x)}</span></button>`).join("")).join('<div class="sep"></div>');
+  c.innerHTML = `<div class="settings"><nav class="snav">${nav}</nav><div class="sec" id="sec"></div></div>`;
+  $$(".snav button").forEach((b) => b.onclick = () => go("#/settings/" + b.dataset.s));
+  ({ai: setAI, voice: setVoice, telegram: setTelegram, channels: setChannels, company: setCompany, interface: setInterface, users: setUsers, account: setAccount})[tab]($("#sec"), st);
+}
+const cardSec = (title, sub, body) => `<div class="card"><div class="card-h"><div class="grow"><h2>${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div><div class="card-b">${body}</div></div>`;
+
+function setAI(el, st) {
+  const ai = st.ai;
+  const FIELDS = [["model", "ai-model", "ai.model", "ai.model_hint"], ["chat_model", "ai-chat", "ai.chat_model", "ai.chat_hint"],
+    ["tts_model", "ai-tts", "ai.tts_model", "ai.tts_hint"], ["stt_model", "ai-stt", "ai.stt_model", "ai.stt_hint"]];
+  const mrow = ([f, id, lk, hk]) => `<div class="mrow" data-f="${f}"><div><b>${t(lk)}</b><div class="hint">${t(hk)} · ${t("ai.default")}: ${esc(ai.defaults[f])}</div><div class="st" id="${id}-st"></div></div>
+    <div><input class="input" id="${id}" list="${id}-list" value="${esc(ai[f])}" spellcheck="false" autocomplete="off"><datalist id="${id}-list"></datalist></div></div>`;
+  el.innerHTML = cardSec(t("ai.title"), t("ai.sub"), `
+    <label class="f" for="ai-key">${t("ai.key")}<span class="hint">${ai.has_key ? t("ai.key_saved") : t("ai.key_hint")}</span></label>
+    <div class="keyrow"><input class="input grow" id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${ai.has_key ? "••••••••••••••••••••" : t("ai.key_ph")}">
+      <button class="btn" id="ai-eye" type="button" title="${t("ai.show")}">${icon("eye").replace("<svg", '<svg width="16" height="16"')}</button>
+      <a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">${t("ai.get_key")}</a></div>
+    <div class="actions"><button class="btn primary" id="ai-save">${t("ai.save_check")}</button><button class="btn" id="ai-test">${t("ai.test_only")}</button></div>
+    <div id="ai-check"></div>
+    <details class="more" id="ai-models"><summary>${t("ai.models_section")}</summary><div class="hint small faint" style="margin:6px 0 4px">${t("ai.models_sub")}</div>${FIELDS.map(mrow).join("")}</details>
+    <details class="more"><summary>${t("ai.more_section")}</summary><div class="grid2" style="margin-top:12px">
+      <label class="f">${t("ai.report_lang")}<span class="hint">${t("ai.report_lang_hint")}</span><select class="input" id="ai-lang">${["uz", "uz_cyrl", "ru", "en"].map((l) => opt(l, t("lang." + l), l === ai.report_lang)).join("")}</select></label>
+      <label class="f">${t("ai.rpm")}<span class="hint">${t("ai.rpm_hint")}</span><input class="input" id="ai-rpm" type="number" min="1" max="1000" value="${esc(ai.rpm || "")}"></label></div></details>
+    <div class="small faint">${t("ai.note")}</div>`);
+  const models = () => Object.fromEntries(FIELDS.map(([f, id]) => [f, $("#" + id).value.trim()]));
+  $("#ai-eye").onclick = () => { const k = $("#ai-key"); k.type = k.type === "password" ? "text" : "password"; };
+  const showCheck = (r) => {
+    const box = $("#ai-check");
+    if (!r) { box.innerHTML = `<div class="check wait"><div class="hd"><span class="ic">…</span><div class="grow"><div class="ttl">${t("ai.checking")}</div></div></div></div>`; return; }
+    if (r.ok) {
+      box.innerHTML = `<div class="check ok" role="status"><div class="hd"><span class="ic">✓</span><div class="grow"><div class="ttl">${t("ai.ok_title")}</div>
+        <div class="why">${t("ai.ok_sub", {n: r.models.length})}${r.source === "typed" ? " " + t("ai.ok_typed") : ""}</div></div></div></div>`;
+    } else {
+      const k = "ai.e_" + r.code, why = t(k) === k ? t("ai.e_unknown") : t(k);
+      box.innerHTML = `<div class="check bad" role="alert"><div class="hd"><span class="ic">!</span><div class="grow"><div class="ttl">${t("ai.bad_title")}${r.ping_model ? ` · ${esc(r.ping_model)}` : ""}</div>
+        <div class="why">${esc(why)}</div>${r.detail ? `<div class="g">${t("ai.google_says")}: ${esc(r.detail)}</div>` : ""}</div></div></div>`;
+    }
+    let missing = false;
+    for (const [f, id] of FIELDS) {
+      const c = (r.check || {})[f], stEl = $(`#${id}-st`);
+      if (!c) { stEl.innerHTML = ""; continue; }
+      if (c.ok) stEl.innerHTML = `<span class="st ok">✓ ${t("ai.m_ok")}</span>`;
+      else {
+        missing = true;
+        stEl.innerHTML = `<span class="st bad">✗ ${t("ai.m_missing")}</span>${c.suggest ? ` · ${t("ai.m_suggest", {m: `<b style="display:inline">${esc(c.suggest)}</b>`})} <button class="btn sm" data-apply="${id}" data-m="${esc(c.suggest)}">${t("ai.apply")}</button>` : ""}`;
+      }
+    }
+    $$("[data-apply]", el).forEach((b) => b.onclick = () => { $("#" + b.dataset.apply).value = b.dataset.m; b.parentElement.innerHTML = ""; });
+    if (missing) $("#ai-models").open = true;
+    if (r.models && r.models.length) {
+      const text = r.models.filter((m) => !m.includes("tts") && !/embedding|image|live|native-audio|robotics|computer-use/.test(m));
+      const tts = r.models.filter((m) => m.includes("tts"));
+      for (const id of ["ai-model", "ai-chat", "ai-stt"]) $(`#${id}-list`).innerHTML = text.map((m) => `<option value="${esc(m)}">`).join("");
+      $("#ai-tts-list").innerHTML = tts.map((m) => `<option value="${esc(m)}">`).join("");
+    }
+  };
+  const runCheck = async (btn, typed) => {
+    showCheck(null);
+    const r = await act(btn, () => api("/api/settings/ai/test", {body: {...models(), ...(typed ? {api_key: typed} : {})}}));
+    if (r) showCheck(r); else $("#ai-check").innerHTML = "";
+    return r;
+  };
+  $("#ai-test").onclick = (e) => runCheck(e.currentTarget, $("#ai-key").value.trim());
+  $("#ai-save").onclick = async (e) => {
+    const btn = e.currentTarget, key = $("#ai-key").value.trim();
+    const body = {...models(), report_lang: $("#ai-lang").value, rpm: +$("#ai-rpm").value || null};
+    if (key) body.api_key = key;
+    if (!(await act(btn, () => api("/api/settings/ai", {body})))) return;
+    $("#ai-key").value = ""; $("#ai-key").placeholder = "••••••••••••••••••••";
+    toast(t("common.saved"), "ok");
+    await runCheck(btn, "");
+    refreshStatus();
+  };
+}
+
+function setVoice(el, st) {
+  const v = st.voice;
+  let sel = v.voice, gender = "";
+  const draw = () => {
+    $("#vg").innerHTML = Object.entries(v.voices).filter(([, [g]]) => !gender || g === gender).map(([name, [g, style]]) =>
+      `<div class="voice ${name === sel ? "on" : ""}" data-v="${esc(name)}"><div><b>${esc(name)}</b><small>${g === "f" ? t("voice.f") : t("voice.m")} · ${esc(t("vs." + style) === "vs." + style ? style : t("vs." + style))}</small></div><button class="btn sm ghost" data-play="${esc(name)}" title="${t("voice.listen")}">▶</button></div>`).join("");
+    $$("#vg .voice").forEach((x) => x.onclick = () => { sel = x.dataset.v; draw(); });
+    $$("#vg [data-play]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); preview(b.dataset.play, b); });
+  };
+  el.innerHTML = cardSec(t("voice.title"), t("voice.sub"), `
+    <label class="f">${t("voice.mode")}<div class="seg" id="vm">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.replies ? "on" : ""}">${t("voice.m_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.mode_hint")}</span></label>
+    <div class="row between"><b>${t("voice.choose")}</b><div class="seg" id="vgf"><button data-g="" class="on">${t("common.all")}</button><button data-g="f">${t("voice.f")}</button><button data-g="m">${t("voice.m")}</button></div></div>
+    <div class="voice-grid" id="vg"></div>
+    <label class="f">${t("voice.sample")}<div class="row"><input class="input" id="v-text" placeholder="${t("voice.sample_ph")}"><button class="btn" id="v-play">▶ ${t("voice.listen")}</button></div></label>
+    <audio id="v-audio" class="hidden"></audio>
+    <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="live-box"></div>`;
+  setLive($("#live-box", el));
+  let mode = v.replies;
+  $$("#vm button").forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#vm button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $$("#vgf button").forEach((b) => b.onclick = () => { gender = b.dataset.g; $$("#vgf button").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
+  const preview = async (name, btn) => {
+    const r = await act(btn, () => api("/api/voice/preview", {body: {voice: name, text: $("#v-text").value}}));
+    if (r) { const a = $("#v-audio"); a.src = r.audio; a.play(); }
+  };
+  $("#v-play").onclick = (e) => preview(sel, e.currentTarget);
+  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel}}), t("common.saved"));
+  draw();
+}
+
+// Jonli Telegram qo'ng'iroqlari (Gemini Live) — alohida endpoint, ovoz bo'limi ichida.
+async function setLive(box) {
+  let L;
+  try { L = await api("/api/settings/live"); } catch (e) { if (box.isConnected && e.status !== 401) box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (!box.isConnected) return;
+  const model = L.live_model && L.live_model !== L.default_model ? L.live_model : "";
+  box.innerHTML = cardSec(t("live.title"), t("live.sub"), `
+    <div class="notice small">${t("live.note")}</div>
+    <label class="row"><span class="switch"><input type="checkbox" id="lv-on" ${L.live_calls ? "checked" : ""}><span></span></span>${t("live.enable")}</label>
+    <div class="grid2"><label class="f">${t("live.model")}<span class="hint">${t("live.model_hint")}</span><input class="input" id="lv-model" value="${esc(model)}" placeholder="${esc(L.default_model)}" maxlength="80" spellcheck="false" autocomplete="off"></label>
+      <label class="f">${t("live.max")}<span class="hint">${t("live.max_hint")}</span><input class="input" id="lv-max" type="number" min="1" max="60" step="1" value="${esc(L.live_max_minutes)}"></label>
+      <label class="f">${t("live.silence")}<span class="hint">${t("live.silence_hint")}</span><input class="input" id="lv-silence" type="number" min="500" max="5000" step="100" value="${esc(L.live_silence_ms)}"></label></div>
+    <div class="small">${L.available ? `<span style="color:var(--ok)">✓ ${t("live.ok")}</span>`
+      : `<span style="color:var(--bad)">✗ ${t("live.missing")}</span>${L.reason ? ` <span class="faint">· ${esc(L.reason)}</span>` : ""}`}</div>
+    <div class="row"><button class="btn primary" id="lv-save">${t("common.save")}</button></div>`);
+  $("#lv-save", box).onclick = async (e) => {
+    const max = Math.round(+$("#lv-max", box).value);
+    if (!(max >= 1 && max <= 60)) { toast(t("live.max_bad"), "bad"); return $("#lv-max", box).focus(); }
+    const silence = Math.round(+$("#lv-silence", box).value);
+    if (!(silence >= 500 && silence <= 5000)) { toast(t("live.silence_bad"), "bad"); return $("#lv-silence", box).focus(); }
+    const body = {live_calls: $("#lv-on", box).checked, live_model: $("#lv-model", box).value.trim() || L.default_model, live_max_minutes: max, live_silence_ms: silence};
+    const r = await act(e.currentTarget, () => api("/api/settings/live", {body}), t("common.saved"));
+    if (!r) return;
+    if (r.restarted) toast(t("live.restarted"), "ok");
+    setLive(box);
+  };
+}
+
+function setTelegram(el, st) {
+  const tg = st.telegram;
+  if (tg.connected) {
+    const me = tg.me || {};
+    el.innerHTML = cardSec(t("tg.title"), t("tg.sub"), `
+      <div class="row gap-lg"><div class="ava lg" style="background:#229ED9">${esc(initials(me.name || "TG"))}</div>
+        <div class="grow"><b>${esc(me.name || "—")}</b><div class="muted small">${me.username ? "@" + esc(me.username) + " · " : ""}${esc(me.phone ? "+" + String(me.phone).replace(/^\+/, "") : "")}</div></div>
+        <span class="badge ${tg.state === "on" ? "ok" : tg.state === "error" ? "bad" : "warn"}">${t("tg.s_" + tg.state)}</span></div>
+      ${tg.error ? `<div class="notice bad small">${esc(tg.error)}</div>` : ""}
+      <div class="notice small">${t("tg.working")}</div>
+      <div class="row"><button class="btn" id="tg-re">${t("tg.restart")}</button><span class="grow"></span><button class="btn bad" id="tg-out">${t("tg.disconnect")}</button></div>`);
+    $("#tg-re").onclick = async (e) => { if (await act(e.currentTarget, () => api("/api/telegram/restart", {body: {}}))) { refreshStatus(); setTimeout(pageSettings, 1500); } };
+    $("#tg-out").onclick = async (e) => {
+      if (!(await confirmBox(t("tg.disconnect_q"), t("tg.disconnect"), true))) return;
+      if (await act(e.currentTarget, () => api("/api/telegram/logout", {body: {}}))) { refreshStatus(); pageSettings(); }
+    };
+    return;
+  }
+  el.innerHTML = cardSec(t("tg.title"), t("tg.sub"), `
+    <div class="notice small">${t("tg.howto")}</div>
+    <div class="steps"><b id="tg-s1">1. ${t("tg.step1")}</b> → <span id="tg-s2">2. ${t("tg.step2")}</span> → <span id="tg-s3">3. ${t("tg.step3")}</span></div>
+    <div id="tg-form"></div>`);
+  const f = $("#tg-form");
+  const step = (n) => { ["tg-s1", "tg-s2", "tg-s3"].forEach((id, i) => { $("#" + id).outerHTML = `<${i + 1 === n ? "b" : "span"} id="${id}">${i + 1}. ${t("tg.step" + (i + 1))}</${i + 1 === n ? "b" : "span"}>`; }); };
+  const finish = (r) => { toast(t("tg.connected", {name: r.me?.name || ""}), "ok"); refreshStatus(); setTimeout(pageSettings, 1200); };
+  f.innerHTML = `<div class="col"><div class="grid2"><label class="f">API ID<input class="input mono" id="tg-id" inputmode="numeric" value="${esc(tg.api_id)}"></label>
+      <label class="f">API Hash<input class="input mono" id="tg-hash" type="password" placeholder="${tg.has_hash ? "••••••••" : ""}"></label></div>
+    <label class="f">${t("tg.phone")}<span class="hint">${t("tg.phone_hint")}</span><input class="input" id="tg-phone" placeholder="+998 90 123 45 67"></label>
+    <div><button class="btn primary" id="tg-send">${t("tg.send_code")}</button></div></div>`;
+  $("#tg-send").onclick = async (e) => {
+    const body = {api_id: +$("#tg-id").value.trim(), api_hash: $("#tg-hash").value.trim(), phone: $("#tg-phone").value.trim()};
+    if (!body.api_id || !body.api_hash || !body.phone) return toast(t("tg.fill_all"), "bad");
+    if (!(await act(e.currentTarget, () => api("/api/telegram/code", {body})))) return;
+    step(2);
+    f.innerHTML = `<div class="col"><label class="f">${t("tg.code")}<span class="hint">${t("tg.code_hint")}</span><input class="input mono" id="tg-code" inputmode="numeric" maxlength="12" style="max-width:200px;font-size:18px;letter-spacing:3px"></label>
+      <div><button class="btn primary" id="tg-in">${t("tg.sign_in")}</button></div></div>`;
+    $("#tg-code").focus();
+    $("#tg-in").onclick = async (e2) => {
+      const r = await act(e2.currentTarget, () => api("/api/telegram/sign_in", {body: {code: $("#tg-code").value.trim()}}));
+      if (!r) return;
+      if (r.status === "ok") return finish(r);
+      step(3);
+      f.innerHTML = `<div class="col"><label class="f">${t("tg.password")}<span class="hint">${t("tg.password_hint")}</span><input class="input" id="tg-pw" type="password" style="max-width:320px"></label>
+        <div><button class="btn primary" id="tg-pwb">${t("tg.sign_in")}</button></div></div>`;
+      $("#tg-pw").focus();
+      $("#tg-pwb").onclick = async (e3) => {
+        const r2 = await act(e3.currentTarget, () => api("/api/telegram/password", {body: {password: $("#tg-pw").value}}));
+        if (r2 && r2.status === "ok") finish(r2);
+      };
+    };
+  };
+}
+
+async function setChannels(el, st) {
+  el.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  const ch = await api("/api/channels").catch((e) => { toast(errText(e), "bad"); return null; });
+  if (!ch) return;
+  const lists = {post: [...ch.post_chats], monitor: [...ch.monitor_chats], kw: [...ch.keywords]};
+  el.innerHTML = cardSec(t("ch.title"), t("ch.sub"), `
+      <div class="grid2"><div class="col"><b>${t("ch.post")}</b><span class="small muted">${t("ch.post_hint")}</span><div class="chips" id="l-post"></div>
+          <div class="row"><input class="input" id="a-post" placeholder="@kanal_nomi"><button class="btn sm" data-add="post">+</button></div></div>
+        <div class="col"><b>${t("ch.monitor")}</b><span class="small muted">${t("ch.monitor_hint")}</span><div class="chips" id="l-monitor"></div>
+          <div class="row"><input class="input" id="a-monitor" placeholder="@ish_bor_toshkent"><button class="btn sm" data-add="monitor">+</button></div></div></div>
+      <div class="col"><b>${t("ch.keywords")}</b><span class="small muted">${t("ch.keywords_hint")}</span><div class="chips" id="l-kw"></div>
+        <div class="row" style="max-width:420px"><input class="input" id="a-kw"><button class="btn sm" data-add="kw">+</button></div></div>
+      <div class="grid3"><label class="f">${t("ch.limit")}<span class="hint">${t("ch.limit_hint")}</span><input class="input" id="c-limit" type="number" min="0" max="200" value="${ch.daily_outreach_limit}"></label>
+        <label class="f">${t("ch.owners")}<span class="hint">${t("ch.owners_hint")}</span><input class="input mono" id="c-owners" value="${esc(ch.owner_ids)}"></label>
+        <label class="f">${t("ch.report")}<span class="hint">${t("ch.report_hint")}</span><input class="input" id="c-report" value="${esc(ch.report_chat)}"></label></div>
+      <div class="row"><button class="btn primary" id="c-save">${t("common.save")}</button></div>`) +
+    cardSec(t("ch.find"), t("ch.find_sub"), `<div class="row"><input class="input" type="search" id="c-q" placeholder="${t("ch.find_ph")}"><button class="btn" id="c-go">${icon("search").replace("<svg", '<svg width="15" height="15"')} ${t("ch.search")}</button></div><div id="c-res"></div>`) +
+    cardSec(t("ch.rank"), t("ch.rank_sub"), ch.ranking.length ? `<table class="t"><thead><tr><th>${t("ch.channel")}</th><th>${t("ch.posts")}</th><th>${t("ch.cands")}</th><th>${t("ch.short")}</th><th>${t("ch.quality")}</th></tr></thead><tbody>
+      ${ch.ranking.map((r) => `<tr><td>${esc(r.chat)}</td><td>${r.posts}</td><td>${r.candidates}</td><td>${r.shortlisted}</td><td><div class="row"><div class="bar grow" style="max-width:120px"><i style="width:${r.quality}%"></i></div>${r.quality}%</div></td></tr>`).join("")}</tbody></table>` : `<div class="faint">${t("ch.rank_empty")}</div>`);
+  const draw = (k) => {
+    $("#l-" + k).innerHTML = lists[k].map((x) => `<span class="chip">${esc(x)}<button data-rm="${esc(x)}">×</button></span>`).join("") || `<span class="faint small">—</span>`;
+    $$(`#l-${k} [data-rm]`).forEach((b) => b.onclick = () => { lists[k] = lists[k].filter((x) => x !== b.dataset.rm); draw(k); });
+  };
+  const add = (k, v) => { v = (v || "").trim(); if (v && !lists[k].includes(v)) { lists[k].push(v); draw(k); } };
+  ["post", "monitor", "kw"].forEach((k) => {
+    draw(k);
+    const inp = $("#a-" + k);
+    $(`[data-add=${k}]`).onclick = () => { add(k, inp.value); inp.value = ""; };
+    inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(k, inp.value); inp.value = ""; } };
+  });
+  $("#c-save").onclick = (e) => act(e.currentTarget, () => api("/api/channels", {body: {post_chats: lists.post, monitor_chats: lists.monitor, keywords: lists.kw,
+    daily_outreach_limit: +$("#c-limit").value || 0, owner_ids: $("#c-owners").value, report_chat: $("#c-report").value}}), t("common.saved"));
+  const search = async (btn) => {
+    const q = $("#c-q").value.trim(); if (q.length < 3) return;
+    const r = await act(btn, () => api("/api/channels/search?q=" + encodeURIComponent(q)));
+    if (!r) return;
+    $("#c-res").innerHTML = r.length ? `<table class="t" style="margin-top:10px"><tbody>${r.map((x) => {
+      const ref = x.username ? "@" + x.username : String(x.id);
+      return `<tr><td><b>${esc(x.title)}</b><div class="small muted">${esc(ref)} · ${t("ch.kind_" + x.kind) === "ch.kind_" + x.kind ? esc(x.kind) : t("ch.kind_" + x.kind)}</div></td><td class="small">${x.members ? t("ch.members", {n: x.members.toLocaleString()}) : ""}</td>
+        <td style="text-align:right;white-space:nowrap">${x.can_post ? `<button class="btn sm" data-to="post" data-ref="${esc(ref)}">+ ${t("ch.to_post")}</button>` : ""} <button class="btn sm" data-to="monitor" data-ref="${esc(ref)}">+ ${t("ch.to_monitor")}</button></td></tr>`;
+    }).join("")}</tbody></table>` : `<div class="faint" style="margin-top:10px">${t("ch.nothing")}</div>`;
+    $$("#c-res [data-to]").forEach((b) => b.onclick = () => { add(b.dataset.to, b.dataset.ref); b.disabled = true; toast(t("ch.added")); });
+  };
+  $("#c-go").onclick = (e) => search(e.currentTarget);
+  $("#c-q").onkeydown = (e) => { if (e.key === "Enter") search($("#c-go")); };
+  if (st.telegram.state !== "on") { $("#c-go").disabled = true; $("#c-res").innerHTML = `<div class="notice warn small" style="margin-top:10px">${t("post.no_tg")}</div>`; }
+}
+
+// ------------------------------------------------------------------ qator-roʻyxat muharriri (qayta ishlatiladi)
+// fields: [{k, ph?, w?, type?}] — type "hidden" (masalan id) koʻrinmaydi, lekin saqlanadi; w — grid ustun kengligi.
+function rowHtml(fields, item = {}) {
+  const cols = fields.filter((f) => f.type !== "hidden").map((f) => f.w || "minmax(0,1fr)").concat("auto").join(" ");
+  return `<div class="rrow" style="grid-template-columns:${cols}">${fields.map((f) => f.type === "hidden"
+    ? `<input type="hidden" data-k="${esc(f.k)}" value="${esc(item[f.k])}">`
+    : `<input class="input" data-k="${esc(f.k)}"${f.type ? ` type="${esc(f.type)}"` : ""} value="${esc(item[f.k])}" placeholder="${esc(f.ph || "")}">`).join("")}
+    <button class="btn ghost sm" type="button" data-row-del title="${esc(t("co.row_del"))}">${icon("x").replace("<svg", '<svg width="14" height="14"')}</button></div>`;
+}
+function rowsHtml(id, fields, items, addLabel) {
+  return `<div class="rows" id="${id}" data-fields="${esc(JSON.stringify(fields))}">${(items || []).map((x) => rowHtml(fields, x)).join("")}</div>
+    <div><button class="btn sm" type="button" data-row-add="${id}">${icon("plus").replace("<svg", '<svg width="14" height="14"')} ${esc(addLabel)}</button></div>`;
+}
+// Bitta delegatsiya ishlovchisi; root qayta chizilsa ham ikki marta ulanmaydi.
+function bindRows(root) {
+  if (root._rowsBound) return;
+  root._rowsBound = true;
+  root.addEventListener("click", (e) => {
+    const del = e.target.closest("[data-row-del]");
+    if (del && root.contains(del)) { del.closest(".rrow").remove(); return; }
+    const add = e.target.closest("[data-row-add]");
+    if (!add || !root.contains(add)) return;
+    const box = $("#" + add.dataset.rowAdd, root);
+    box.insertAdjacentHTML("beforeend", rowHtml(JSON.parse(box.dataset.fields)));
+    box.lastElementChild.querySelector("input:not([type=hidden])")?.focus();
+  });
+}
+// Koʻrinadigan maydonlari hammasi boʻsh qatorlar tashlab yuboriladi.
+function readRows(id, root = document) {
+  const box = $("#" + id, root);
+  const vis = JSON.parse(box.dataset.fields).filter((f) => f.type !== "hidden").map((f) => f.k);
+  return $$(".rrow", box).map((r) => Object.fromEntries($$("[data-k]", r).map((i) => [i.dataset.k, i.value.trim()])))
+    .filter((o) => vis.some((k) => o[k]));
+}
+
+// address-check `where` yoʻli → oʻqiladigan matn: company.common_screening.2.ask → "Kompaniya › Skrining savollari › #3 › Savol"
+const CO_WHERE = {name: "co.name", industry: "co.industry", about: "co.about", address: "co.address", contacts: "co.contacts",
+  office_hours: "co.office_hours", links: "co.links", title: "co.link_title", interview: "co.interview", place: "co.iv_place",
+  slots: "co.iv_slots", what_to_bring: "co.iv_bring", contact_person: "co.iv_contact", agent_role: "co.role", greeting: "co.greeting",
+  tone: "co.tone", response_sla: "co.sla", policies: "co.policies", common_must_have: "co.must", must_have: "co.must",
+  common_screening: "co.screening", screening: "co.screening", text: "co.must_text", ask: "co.screen_ask",
+  location: "vac.region", schedule: "vac.schedule", duties: "vac.duties", conditions: "co.w_conditions", description: "co.w_description"};
+function whereLabel(where) {
+  return String(where || "").split(".").map((p, i) => {
+    if (i === 0 && p === "company") return t("co.w_company");
+    if (i === 0 && p.startsWith("vacancy:")) return t("co.w_vacancy", {slug: p.slice(8)});
+    if (/^\d+$/.test(p)) return "#" + (+p + 1);
+    return CO_WHERE[p] ? t(CO_WHERE[p]) : p.replace(/_/g, " ");
+  }).join(" › ");
+}
+
+async function coReload(el) {
+  try { const st = await api("/api/settings"); S.settings = st; setCompany(el, st); }
+  catch (e) { if (e.status !== 401) toast(errText(e), "bad"); }
+}
+async function coAddrCheck(el) {
+  const box = $("#co-addr", el);
+  let r;
+  try { r = await api("/api/settings/company/address-check"); } catch (e) { return; }
+  if (!box.isConnected) return;
+  if (!r.items || !r.items.length) { box.innerHTML = ""; return; }
+  const snip = (s) => { s = String(s || ""); return s.length > 180 ? s.slice(0, 180) + "…" : s; };
+  box.innerHTML = `<div class="notice warn col"><b>${t("co.addr_warn")}</b>
+    ${r.address ? `<div class="small">${esc(t("co.addr_current", {a: r.address}))}</div>` : ""}
+    <ul class="clean small">${r.items.map((x) => `<li><b>${esc(whereLabel(x.where))}</b>: ${esc(snip(x.text))}</li>`).join("")}</ul>
+    <div><button class="btn sm" type="button" id="co-fix">${t("co.addr_fix")}</button></div></div>`;
+  $("#co-fix", box).onclick = async (e) => {
+    const res = await act(e.currentTarget, () => api("/api/settings/company/address-fix", {body: {}}));
+    if (!res) return;
+    toast(t("co.addr_fixed", {n: res.fixed || 0}), "ok");
+    await coReload(el);
+  };
+}
+
+function setCompany(el, st) {
+  const c = st.company, iv = c.interview || {}, wh = c.working_hours || {};
+  const inp = (id, v, extra = "") => `<input class="input" id="${id}" value="${esc(v)}" ${extra}>`;
+  const ph = (k) => `placeholder="${esc(t(k))}"`;
+  const LINK_F = [{k: "title", ph: t("co.link_title")}, {k: "url", ph: "https://…", w: "minmax(0,2fr)"}];
+  const MUST_F = [{k: "id", type: "hidden"}, {k: "text", ph: t("co.must_text")}, {k: "ask", ph: t("co.must_ask"), w: "minmax(0,2fr)"}];
+  const SCR_F = [{k: "id", type: "hidden"}, {k: "ask", ph: t("co.screen_ask")}];
+  el.innerHTML = `<div id="co-addr"></div>` +
+    cardSec(t("co.title"), t("co.sub"), `
+      <div class="grid2"><label class="f">${t("co.name")}${inp("co-n", c.name, 'maxlength="120"')}</label>
+        <label class="f">${t("co.industry")}${inp("co-ind", c.industry)}</label></div>
+      <label class="f">${t("co.about")}<span class="hint">${t("co.about_hint")}</span><textarea class="input" id="co-a" rows="4">${esc(c.about)}</textarea></label>
+      <div class="grid2"><label class="f">${t("co.address")}${inp("co-ad", c.address)}</label>
+        <label class="f">${t("co.contacts")}${inp("co-c", c.contacts)}</label></div>
+      <label class="f">${t("co.office_hours")}<span class="hint">${t("co.office_hours_hint")}</span>${inp("co-oh", c.office_hours)}</label>`) +
+    cardSec(t("co.links"), t("co.links_hint"), rowsHtml("co-links", LINK_F, c.links, t("co.link_add"))) +
+    cardSec(t("co.interview"), t("co.interview_sub"), `
+      <div class="grid2"><label class="f">${t("co.iv_place")}${inp("co-ivp", iv.place, ph("co.iv_place_ph"))}</label>
+        <label class="f">${t("co.iv_contact")}${inp("co-ivc", iv.contact_person)}</label></div>
+      <div class="grid2"><label class="f">${t("co.iv_slots")}${inp("co-ivs", iv.slots, ph("co.iv_slots_ph"))}</label>
+        <label class="f">${t("co.iv_bring")}${inp("co-ivb", iv.what_to_bring, ph("co.iv_bring_ph"))}</label></div>`) +
+    cardSec(t("co.agent"), t("co.agent_sub"), `
+      <div class="grid2"><label class="f">${t("co.role")}<span class="hint">${t("co.role_hint")}</span>${inp("co-role", c.agent_role)}</label>
+        <label class="f">${t("co.sla")}<span class="hint">${t("co.sla_hint")}</span>${inp("co-sla", c.response_sla)}</label></div>
+      <label class="f">${t("co.greeting")}<span class="hint">${t("co.greeting_hint")}</span><textarea class="input" id="co-gr" rows="2">${esc(c.greeting)}</textarea></label>
+      <label class="f">${t("co.tone")}<span class="hint">${t("co.tone_hint")}</span><textarea class="input" id="co-tone" rows="2">${esc(c.tone)}</textarea></label>
+      <label class="f">${t("co.policies")}<span class="hint">${t("co.policies_hint")}</span><textarea class="input" id="co-pol" rows="5">${esc((c.policies || []).join("\n"))}</textarea></label>
+      <label class="row"><span class="switch"><input type="checkbox" id="co-r" ${c.notify_rejected ? "checked" : ""}><span></span></span>${t("co.notify")}</label>
+      <div class="col"><b>${t("co.window")}</b><span class="small faint">${t("co.window_hint")}</span>
+        <div class="grid3"><label class="f">${t("co.window_start")}<input class="input" type="time" id="co-s" value="${esc(wh.start)}"></label>
+          <label class="f">${t("co.window_end")}<input class="input" type="time" id="co-e" value="${esc(wh.end)}"></label>
+          <label class="f">${t("co.utc")}<input class="input" type="number" step="0.5" min="-12" max="14" id="co-u" value="${esc(c.utc_offset_hours)}"></label></div></div>`) +
+    cardSec(t("co.common"), t("co.common_sub"), `
+      <div class="notice small">${esc(t("co.common_hint"))}</div>
+      <div class="col"><b>${t("co.must")}</b>${rowsHtml("co-must", MUST_F, c.common_must_have, t("co.must_add"))}</div>
+      <div class="col"><b>${t("co.screening")}</b>${rowsHtml("co-scr", SCR_F, c.common_screening, t("co.screen_add"))}</div>`) +
+    `<div class="actions"><button class="btn primary" id="co-save">${t("common.save")}</button></div>`;
+  bindRows(el);
+  $("#co-save").onclick = async (e) => {
+    const v = (id) => $("#" + id).value;
+    const u = v("co-u").trim();
+    const body = {name: v("co-n").trim(), industry: v("co-ind"), about: v("co-a"), address: v("co-ad"), contacts: v("co-c"),
+      office_hours: v("co-oh"), links: readRows("co-links", el),
+      interview: {place: v("co-ivp"), slots: v("co-ivs"), what_to_bring: v("co-ivb"), contact_person: v("co-ivc")},
+      agent_role: v("co-role"), greeting: v("co-gr"), tone: v("co-tone"), response_sla: v("co-sla"),
+      policies: v("co-pol").split("\n").map((s) => s.trim()).filter(Boolean), notify_rejected: $("#co-r").checked,
+      working_hours: {start: v("co-s") || null, end: v("co-e") || null}, utc_offset_hours: u === "" ? undefined : +u,
+      common_must_have: readRows("co-must", el), common_screening: readRows("co-scr", el)};
+    const r = await act(e.currentTarget, () => api("/api/settings/company", {body}), t("common.saved"));
+    if (!r) return;
+    if (r.address_fixed > 0) toast(t("co.addr_fixed", {n: r.address_fixed}), "ok");
+    try { S.me = await api("/api/me"); const cn = $("#co-name"); if (cn) cn.textContent = S.me.company; } catch (err) { /* sarlavha keyin yangilanadi */ }
+    await coReload(el);
+  };
+  coAddrCheck(el);
+}
+
+function setInterface(el) {
+  const theme = localStorage.getItem("hr.theme") || "light";
+  el.innerHTML = cardSec(t("ui.title"), "", `
+    <div class="grid2"><label class="f">${t("ui.lang")}<select class="input" id="ui-l">${["uz", "uz_cyrl", "ru", "en"].map((l) => opt(l, t("lang." + l), l === S.lang)).join("")}</select></label>
+      <label class="f">${t("ui.theme")}<select class="input" id="ui-t">${["light", "dark", "auto"].map((x) => opt(x, t("ui.t_" + x), x === theme)).join("")}</select></label></div>`) +
+    cardSec(t("keys.title"), t("keys.custom_sub"), `<div class="keys">${KEY_ACTIONS.map((a) => `<input class="input mono" data-k="${a}" value="${esc(keyLabel(S.hotkeys[a]))}" style="width:110px;text-align:center" readonly><span>${t("keys." + a)}</span>`).join("")}</div>
+      <div class="row"><button class="btn primary" id="k-save">${t("common.save")}</button><button class="btn ghost" id="k-reset">${t("keys.reset")}</button></div>`);
+  $("#ui-l").onchange = async (e) => { setLang(e.target.value); await api("/api/me", {body: {lang: S.lang}}).catch(() => {}); startShell().then(() => go("#/settings/interface")); };
+  $("#ui-t").onchange = (e) => setTheme(e.target.value);
+  const keys = {...S.hotkeys};
+  $$("[data-k]").forEach((inp) => {
+    inp.onfocus = () => { inp.value = t("keys.press"); };
+    inp.onblur = () => { inp.value = keyLabel(keys[inp.dataset.k]); };
+    inp.onkeydown = (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === "Escape") return inp.blur();
+      if (e.key.length !== 1) return;
+      const k = e.key.toLowerCase();
+      const clash = Object.entries(keys).find(([a, v]) => v === k && a !== inp.dataset.k);
+      if (clash) { toast(t("keys.clash", {a: t("keys." + clash[0])}), "bad"); return; }
+      keys[inp.dataset.k] = k; inp.blur();
+    };
+  });
+  $("#k-save").onclick = async (e) => {
+    if (await act(e.currentTarget, () => api("/api/me", {body: {hotkeys: keys}}), t("common.saved"))) { S.hotkeys = {...DEFAULT_KEYS, ...keys}; startShell().then(() => go("#/settings/interface")); }
+  };
+  $("#k-reset").onclick = async (e) => {
+    if (await act(e.currentTarget, () => api("/api/me", {body: {hotkeys: {}}}), t("common.saved"))) { S.hotkeys = {...DEFAULT_KEYS}; startShell().then(() => go("#/settings/interface")); }
+  };
+}
+
+async function setUsers(el) {
+  const d = await api("/api/users").catch((e) => { toast(errText(e), "bad"); return null; });
+  if (!d) return;
+  el.innerHTML = cardSec(t("us.title"), t("us.sub"), `<table class="t"><thead><tr><th>${t("auth.name")}</th><th>${t("auth.username")}</th><th>${t("us.role")}</th><th>${t("us.agent")}</th><th></th></tr></thead><tbody>
+      ${d.users.map((u) => `<tr><td>${esc(u.name)}</td><td class="mono">${esc(u.username)}</td><td>${t("us.r_" + u.role)}</td><td>${esc(d.workspaces[u.workspace] || u.workspace || "—")}</td>
+        <td style="text-align:right">${u.id === S.user.id ? "" : `<button class="btn sm ghost bad" data-del="${u.id}">${t("common.delete")}</button>`}</td></tr>`).join("")}</tbody></table>`) +
+    cardSec(t("us.add"), t("us.add_sub"), `<div class="grid2"><label class="f">${t("auth.name")}<input class="input" id="u-name"></label><label class="f">${t("auth.username")}<input class="input" id="u-user"></label>
+      <label class="f">${t("auth.password")}<input class="input" id="u-pw" type="password" autocomplete="new-password"></label>
+      <label class="f">${t("us.role")}<select class="input" id="u-role">${opt("hr", t("us.r_hr"))}${opt("admin", t("us.r_admin"))}</select></label></div>
+      <label class="f">${t("us.agent")}<select class="input" id="u-ws">${opt("", t("us.new_agent"))}${Object.entries(d.workspaces).map(([k, v]) => opt(k, v)).join("")}</select></label>
+      <div class="grid2" id="u-newws"><label class="f">${t("auth.company")}<input class="input" id="u-co"></label>
+        <label class="f">${t("auth.template")}<select class="input" id="u-tpl">${opt("", t("auth.template_none"))}${d.templates.map((x) => opt(x, x)).join("")}</select></label></div>
+      <div class="notice small">${t("us.note")}</div>
+      <div class="row"><button class="btn primary" id="u-add">${t("us.add")}</button></div>`);
+  $("#u-ws").onchange = (e) => $("#u-newws").classList.toggle("hidden", !!e.target.value);
+  $$("[data-del]").forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox(t("us.del_q"), t("common.delete"), true))) return;
+    if (await act(b, () => api("/api/users/" + b.dataset.del, {method: "DELETE"}))) pageSettings();
+  });
+  $("#u-add").onclick = async (e) => {
+    const body = {name: $("#u-name").value.trim(), username: $("#u-user").value.trim(), password: $("#u-pw").value, role: $("#u-role").value,
+      workspace: $("#u-ws").value, company: $("#u-co").value.trim(), template: $("#u-tpl").value, lang: S.lang};
+    if (await act(e.currentTarget, () => api("/api/users", {body}), t("us.added"))) pageSettings();
+  };
+}
+
+function setAccount(el) {
+  el.innerHTML = cardSec(t("acc.title"), `${esc(S.user.username)} · ${t("us.r_" + S.user.role)}`, `
+    <label class="f">${t("auth.name")}<input class="input" id="a-name" value="${esc(S.user.name)}"></label>
+    <label class="f">${t("acc.new_pw")}<span class="hint">${t("auth.password_hint")}</span><input class="input" id="a-pw" type="password" autocomplete="new-password"></label>
+    <div class="row"><button class="btn primary" id="a-save">${t("common.save")}</button><span class="grow"></span><button class="btn" id="a-out">${t("cmd.logout")}</button></div>`)
+    + '<div id="upd-box"></div>';
+  setUpdate($("#upd-box"));
+  $("#a-save").onclick = async (e) => {
+    const body = {name: $("#a-name").value.trim()};
+    if ($("#a-pw").value) body.password = $("#a-pw").value;
+    if (await act(e.currentTarget, () => api("/api/me", {body}), t("common.saved"))) { S.user.name = body.name; $("#a-pw").value = ""; }
+  };
+  $("#a-out").onclick = logout;
+}
+
+// Ilova haqida: versiya va avtomatik yangilanish (GitHub Releases). Tugmalar faqat administratorga.
+async function setUpdate(box) {
+  let U;
+  try { U = await api("/api/update"); } catch (e) { if (box.isConnected && e.status !== 401) box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (!box.isConnected) return;
+  const admin = S.user?.role === "admin";
+  const st = t("upd.st_" + U.status);
+  const status = U.status === "error" ? `<span style="color:var(--bad)">✗ ${esc(errText({detail: U.error || "error"}))}</span>`
+    : U.available ? `<span style="color:var(--ok)">${esc(t("upd.st_available"))}</span>` : esc(st.startsWith("upd.") ? U.status : st);
+  box.innerHTML = cardSec(t("upd.title"), t("upd.sub"), `
+    <div class="grid2"><div><div class="faint small">${t("upd.current")}</div><b>${esc(U.version)}</b></div>
+      <div><div class="faint small">${t("upd.latest")}</div><b>${esc(U.latest || "—")}</b></div></div>
+    <div class="small">${t("upd.status")}: ${status}${U.last_check ? ` <span class="faint">· ${t("upd.checked")} ${esc(fmtTime(U.last_check))}</span>` : ""}</div>
+    ${admin ? `<label class="row"><span class="switch"><input type="checkbox" id="upd-auto" ${U.auto_update ? "checked" : ""}><span></span></span>${t("upd.auto")}</label>
+    <div class="hint small">${t("upd.auto_hint")}</div>
+    <div class="row"><button class="btn" id="upd-check">${t("upd.check")}</button>
+      ${U.available ? `<button class="btn primary" id="upd-install">${t("upd.install")}</button>` : ""}</div>` : ""}`);
+  if (!admin) return;
+  $("#upd-auto", box).onchange = async (e) => {
+    const on = e.target.checked;
+    if (!await act(null, () => api("/api/update/settings", {body: {auto_update: on}}), t("common.saved"))) e.target.checked = !on;
+  };
+  $("#upd-check", box).onclick = async (e) => {
+    const r = await act(e.currentTarget, () => api("/api/update/check", {body: {}}));
+    if (!r) return;
+    if (r.status === "up_to_date") toast(t("upd.st_up_to_date"), "ok");
+    setUpdate(box);
+  };
+  const inst = $("#upd-install", box);
+  if (inst) inst.onclick = async (e) => {
+    if (!await confirmBox(esc(t("upd.confirm", {v: U.latest})), t("upd.install"))) return;
+    const r = await act(e.currentTarget, () => api("/api/update/install", {body: {}}));
+    if (r) toast(t("upd.installing"), "ok");
+    setUpdate(box);
+  };
+}
+
+boot();
