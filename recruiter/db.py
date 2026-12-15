@@ -354,6 +354,12 @@ class DB:
             rows = self._q("SELECT * FROM messages WHERE candidate_id=? ORDER BY id", (cid,))
         return [dict(r) for r in rows]
 
+    def delete_chat_messages(self, cid: int) -> int:
+        """Nomzod bilan yozishma tarixini o'chiradi (HR ichki eslatmalari — role 'note' — qoladi)."""
+        n = int(self._q("SELECT COUNT(*) n FROM messages WHERE candidate_id=? AND role!='note'", (cid,))[0]["n"])
+        self._x("DELETE FROM messages WHERE candidate_id=? AND role!='note'", (cid,))
+        return n
+
     def last_message(self, cid: int) -> dict | None:
         rows = self._q("SELECT * FROM messages WHERE candidate_id=? AND role!='note' ORDER BY id DESC LIMIT 1", (cid,))
         return dict(rows[0]) if rows else None

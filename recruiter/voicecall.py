@@ -32,6 +32,7 @@ SILENCE = bytes(FRAME_BYTES)
 GOODBYE_BEFORE_S = 30      # vaqt chegarasidan shuncha oldin xayrlashish so'raladi
 END_QUIET_S = 1.0          # end_call dan keyin: turn_complete kelmasa, shuncha vaqt yangi audio bo'lmasa — tugatiladi
 STOP_GRACE_S = 3.0         # agent to'xtaganda qo'ng'iroq o'zi yopilib, matni saqlanishi uchun kutish
+NO_CALL_STAGES = ("rejected",)  # bu bosqichdagi odamning qo'ng'irog'i ko'tarilmaydi
 OPENING_WAIT_S = 2.0       # ulangach avval tinglaymiz; suhbatdosh shuncha vaqt jim tursa — agent o'zi salomlashadi
 ECHO_HOLD_S = 0.4          # agent ovozi tugagach shuncha vaqt suhbatdosh audiosi Geminiga yuborilmaydi (aks-sado)
 PREFIX_PADDING_MS = 300    # Gemini VAD: nutq boshlanishidan oldingi saqlanadigan audio
@@ -45,8 +46,7 @@ CALL_STYLE = """
 # BU SAFAR — JONLI TELEFON QO'NG'IROG'I (yozishma emas)
 Nomzod kompaniyaning Telegram akkauntiga qo'ng'iroq qildi va sen u bilan ovozda gaplashyapsan. Yuqoridagi
 "Chiqish maydonlari", JSON, status va boshqa maydonlar bu yerda YO'Q — faqat tabiiy gapirasan.
-- Birinchi gapingda salomlash va o'zingni tanishtir: sen "{company}" kompaniyasining AI HR-yordamchisisan.
-- Nomzod qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda gapir; u tilni almashtirsa, sen ham almashtir.
+{intro}- Nomzod qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda gapir; u tilni almashtirsa, sen ham almashtir.
 - Og'zaki uslub: qisqa, sodda jumlalar; bir gapda bitta savol; ro'yxat, raqamlash, emoji yo'q.
 {turns}- Quyidagi [HOLAT] dagi hali javob olinmagan skrining savollari va test savollarini birma-bir so'ra; nomzod
   yozishmada allaqachon aytgan narsani qayta so'rama.
@@ -88,14 +88,11 @@ Sen 24 soat Telegramda ishlaydigan agentsan. Umuman olganda sen:
   tasdiqdan keyin yozasan;
 - qidiruv topshiriqlarini yuritasan, saralangan ro'yxat va hisobotni (Excel/Word) tayyorlab rahbarga yuborasan;
 - rahbarning ko'p bosqichli topshirig'ini qabul qilib, reja tuzasan va uni bosqichma-bosqich bajarasan.
-Shu qo'ng'iroq ichida bularning hammasi give_task orqali bo'ladi: masalan "ertaga 10:00 da Aliga qo'ng'iroq qil" —
-give_task ga shu matnni ber, reja tuziladi va bajariladi. Qo'ng'iroqning o'zida faqat ma'lumot o'qiysan.
-- Pastda [Rahbar bilan oldingi suhbatlar] bo'limi bor — bu sening xotirang (Telegram yozishmasi va oldingi
+{direct}- Pastda [Rahbar bilan oldingi suhbatlar] bo'limi bor — bu sening xotirang (Telegram yozishmasi va oldingi
   qo'ng'iroqlar). "Oldin kim bilan gaplashding" yoki "oldin nima degandim" desa, shu bo'limga va nomzodlar ro'yxatiga
   qarab javob ber. Bo'lim bo'sh bo'lsagina "oldin gaplashmaganmiz" de. Sen nomzodlar bilan ham gaplashasan —
   ular haqida so'ralsa find_candidates bilan qidir.
-- Birinchi gapingda qisqa salomlash va o'zingni tanishtir.
-- Rahbar qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda, qisqa va aniq javob ber; ro'yxat o'qima, eng
+{intro}- Rahbar qaysi tilda gapirsa (o'zbek, rus, ingliz) — shu tilda, qisqa va aniq javob ber; ro'yxat o'qima, eng
   muhimini ayt.
 - Nomzodlar haqida erkin gapirishing mumkin (ism, bosqich, ball, xulosa) — bu ichki suhbat.
 - Faqat quyidagi ma'lumotlarga va funksiyalar qaytargan ma'lumotga tayan; hech narsani o'ylab topma.
@@ -109,12 +106,24 @@ give_task ga shu matnni ber, reja tuziladi va bajariladi. Qo'ng'iroqning o'zida 
   "ha" desa give_task funksiyasini topshiriqning TO'LIQ matni bilan (kim, nechta, qachongacha, nima qilish kerak)
   chaqir. Shundan keyin ayt: "reja tuzib, Telegramda yuboraman; odamlarga yozish yoki qo'ng'iroq bo'lsa, tasdig'ingizdan
   keyin boshlayman". Qo'ng'iroq ichida bu amallarni o'zing bajarmaysan va bajardim dema.
-- give_task dan boshqa amallar (nomzodga yozish, bosqichni o'zgartirish) bu qo'ng'iroqda yo'q — ularni va'da qilma.
+- To'g'ridan-to'g'ri amalni (qo'ng'iroq rejalashtirish, bosqich, rejani tasdiqlash va h.k.) bajarishdan oldin kim/
+  qachon/nima ekanini bir gap bilan qayta ayt va rahbar "ha" desagina funksiyani chaqir; natijasini qisqa ayt.
+  Funksiya xato qaytarsa — sababini ayt, "bajardim" dema.
+- Nomzodga yozish, suhbatga taklif, rad etish, e'lon va boshqa ko'p bosqichli ishlar — give_task orqali (reja).
 {turns}- Qo'ng'iroq ko'pi bilan {minutes} daqiqa davom etadi; rahbar xayrlashsa yoki vaqt tugayotgani haqida tizim xabari
   kelsa — qisqa xayrlash va qo'ng'iroqni tugat.
 """
 OPENING_CUE = ("(Tizim: qo'ng'iroq ulandi, lekin suhbatdosh hali gapirmadi. Nomzodga salom ber va o'zingni "
                "tanishtir.)")
+KNOWN_OPENING_CUE = ("(Tizim: qo'ng'iroq ulandi, lekin suhbatdosh hali gapirmadi. U seni taniydi — qisqa salom ber, "
+                     "o'zingni qayta tanishtirma.)")
+INTRO_FIRST = "- Birinchi gapingda salomlash va o'zingni tanishtir: sen \"{company}\" kompaniyasining AI HR-yordamchisisan.\n"
+INTRO_KNOWN = ("- Bu odam bilan OLDIN gaplashgansan (yozishma yoki qo'ng'iroq): o'zingni QAYTA TANISHTIRMA, \"men AI "
+               "yordamchiman\" deb takrorlama. Faqat qisqa salom ber (masalan \"Assalomu alaykum, yana {company}dan\") "
+               "va darhol mavzuga o't. \"Kimsiz?\" yoki \"odammisiz?\" deb so'rasagina qisqa va rost javob ber.\n")
+OWNER_INTRO_FIRST = "- Birinchi gapingda qisqa salomlash va o'zingni tanishtir.\n"
+OWNER_INTRO_KNOWN = ("- Rahbar seni yaxshi taniydi: o'zingni TANISHTIRMA, kimligingni aytma. Qisqa salom ber va darhol "
+                     "mavzuga o't.\n")
 OWNER_OPENING_CUE = "(Tizim: qo'ng'iroq ulandi, lekin rahbar hali gapirmadi. Unga salom ber.)"
 GOODBYE_CUE = ("(Tizim: qo'ng'iroq vaqti tugayapti. Nomzodga hozir qisqa rahmat ayt, ma'lumotlari HR mutaxassisiga "
                "yetkazilishini ayt, xayrlash va end_call ni chaqir.)")
@@ -123,16 +132,15 @@ OUTBOUND_OWNER = """
 # BU QO'NG'IROQNI SEN O'ZING QILDING (rahbar so'ragan vaqtda)
 Yuqoridagi "rahbar qo'ng'iroq qildi" degan gapni hisobga olma: bu safar sen rahbarga qo'ng'iroq qilding.
 Qo'ng'iroq maqsadi: {purpose}
-Rahbar javob bergach birinchi bo'lib sen gapirasan: salom ber, o'zingni tanishtir va nima uchun qo'ng'iroq
-qilganingni qisqa ayt, keyin maqsad bo'yicha gaplash.
+Rahbar javob bergach birinchi bo'lib sen gapirasan: qisqa salom ber (o'zingni tanishtirma — rahbar seni taniydi)
+va nima uchun qo'ng'iroq qilganingni qisqa ayt, keyin maqsad bo'yicha gaplash.
 """
 OUTBOUND_CANDIDATE = """
 # BU QO'NG'IROQNI SEN O'ZING QILDING (nomzod qo'ng'iroq qilmadi)
 Yuqoridagi "nomzod qo'ng'iroq qildi" degan gapni hisobga olma: bu safar sen nomzodga qo'ng'iroq qilding.
 Qo'ng'iroq maqsadi: {purpose}
-- Nomzod javob bergach (u faqat "Alo" deyishi mumkin) birinchi bo'lib sen gapirasan: salom ber, o'zingni kompaniya
-  nomidan qo'ng'iroq qilayotgan sun'iy intellekt (AI) yordamchisi deb tanishtir, maqsadni qisqa ayt, so'ng hozir
-  gaplashishga qulaymi — so'ra. AI ekaningni yashirma; "siz odammisiz?" deb so'rasa — rostini ayt.
+- Nomzod javob bergach (u faqat "Alo" deyishi mumkin) birinchi bo'lib sen gapirasan: {greet}, maqsadni qisqa ayt,
+  so'ng hozir gaplashishga qulaymi — so'ra. AI ekaningni yashirma; "siz odammisiz?" deb so'rasa — rostini ayt.
 - Qulay bo'lmasa — boshqa vaqt taklif qil; nomzod vaqtni aytsa, reschedule_call funksiyasini (when: mahalliy vaqt,
   masalan "ertaga 15:00" yoki "2026-12-16 10:00") chaqir, vaqtni tasdiqla, xayrlash va end_call ni chaqir.
 """
@@ -143,7 +151,12 @@ OUTBOUND_FIRST_CONTACT = """
 - Qiziqmasa yoki gaplashishni istamasa — bosim qilma: uzr so'ra, xayrlash va end_call ni chaqir.
 """
 OUTBOUND_CUE = ("(Tizim: sen {who} qo'ng'iroq qilding va u hozir javob berdi — balki faqat \"Alo\" dedi. Birinchi "
-                "bo'lib gapir: salom ber, o'zingni tanishtir va qo'ng'iroq sababini qisqa ayt: {purpose}{extra})")
+                "bo'lib gapir: {greet} va qo'ng'iroq sababini qisqa ayt: {purpose}{extra})")
+GREET_FIRST = ("salom ber, o'zingni kompaniya nomidan qo'ng'iroq qilayotgan sun'iy intellekt (AI) yordamchisi deb "
+               "tanishtir")
+GREET_KNOWN = ("qisqa salom ber va kompaniya nomini ayt (u seni oldingi suhbatdan taniydi — o'zingni qayta to'liq "
+               "tanishtirma)")
+GREET_OWNER = "qisqa salom ber (rahbar seni taniydi — o'zingni tanishtirma)"
 RESCHEDULE_DECL = {
     "name": "reschedule_call",
     "description": "Nomzod hozir gaplasha olmasa: qo'ng'iroqni u aytgan vaqtga ko'chiradi.",
@@ -164,6 +177,79 @@ SEND_MESSAGE_DECL = {
     "parameters": {"type": "OBJECT", "properties": {"text": {
         "type": "STRING", "description": "yuboriladigan to'liq matn, suhbatdosh tilida"}}, "required": ["text"]},
 }
+# Rahbar qo'ng'irog'ida to'g'ridan-to'g'ri bajariladigan admin amallari (Telegramdagi rahbar chati bilan bir xil).
+# Nomzodlarga yozish / taklif / rad etish / e'lon — give_task (reja) orqali, tasdiq bilan.
+OWNER_CALL_ADMIN_TOOLS = (
+    "pipeline_overview", "list_candidates", "candidate_conversation", "list_hiring_tasks", "shortlist_report",
+    "list_scheduled_calls", "schedule_call", "cancel_scheduled_call", "set_stage", "set_ai_paused",
+    "list_plans", "plan_details", "approve_plan", "pause_plan", "resume_plan", "cancel_plan",
+)
+OWNER_DIRECT_LABELS = {
+    "pipeline_overview": "umumiy holat", "list_candidates": "nomzodlar ro'yxati",
+    "candidate_conversation": "yozishmani to'liq o'qish", "list_hiring_tasks": "HR topshiriqlari",
+    "shortlist_report": "saralangan ro'yxat (Excel/Word — rahbarga Telegramda)",
+    "list_scheduled_calls": "rejalashtirilgan qo'ng'iroqlar",
+    "schedule_call": "qo'ng'iroq rejalashtirish (nomzodga, rahbarga yoki @username / raqam bo'yicha)",
+    "cancel_scheduled_call": "qo'ng'iroqni bekor qilish", "set_stage": "nomzod bosqichini o'zgartirish",
+    "set_ai_paused": "nomzod bilan AI suhbatini to'xtatish/yoqish", "list_plans": "rejalar",
+    "plan_details": "reja tafsiloti", "approve_plan": "rejani tasdiqlash", "pause_plan": "rejani pauza qilish",
+    "resume_plan": "rejani davom ettirish", "cancel_plan": "rejani bekor qilish",
+}
+
+
+def owner_direct_text() -> str:
+    names = ", ".join(OWNER_DIRECT_LABELS[n] for n in OWNER_CALL_ADMIN_TOOLS)
+    return ("Shu qo'ng'iroqning O'ZIDA funksiyalar bilan to'g'ridan-to'g'ri bajara olasan: " + names + ". "
+            "Boshqa ishlar (nomzodlarga yozish, suhbatga taklif, rad etish, e'lon, qidiruv topshirig'i va ko'p "
+            "bosqichli ishlar) — give_task orqali: reja tuziladi, rahbarga Telegramda yuboriladi va tasdiqlangach "
+            "bajariladi. Hech qachon \"qila olmayman\" dema — yo funksiya bilan bajar, yo give_task ga ber.\n")
+
+
+def _live_schema(s: dict) -> dict:
+    """admin.TOOLS (JSON schema) → Gemini Live funksiya parametrlari."""
+    t = s.get("type")
+    nullable = isinstance(t, list) and "null" in t
+    if isinstance(t, list):
+        t = next((x for x in t if x != "null"), "string")
+    out: dict = {"type": str(t or "string").upper()}
+    if nullable:
+        out["nullable"] = True
+    if s.get("description"):
+        out["description"] = s["description"]
+    if s.get("enum"):
+        out["enum"] = [str(x) for x in s["enum"] if x is not None]
+    if t == "object":
+        props = s.get("properties") or {}
+        out["properties"] = {k: _live_schema(v) for k, v in props.items()}
+        req = [k for k in (s.get("required") or []) if not _is_nullable(props.get(k) or {})]
+        if req:
+            out["required"] = req
+    if t == "array" and s.get("items"):
+        out["items"] = _live_schema(s["items"])
+    return out
+
+
+def _is_nullable(s: dict) -> bool:
+    t = s.get("type")
+    return isinstance(t, list) and "null" in t
+
+
+def owner_admin_decls() -> list[dict]:
+    from .admin import TOOLS
+    by_name = {t["name"]: t for t in TOOLS}
+    out = []
+    for name in OWNER_CALL_ADMIN_TOOLS:
+        t = by_name.get(name)
+        if t is None:
+            continue
+        decl = {"name": name, "description": t["description"]}
+        params = _live_schema(t["input_schema"])
+        if params.get("properties"):
+            decl["parameters"] = params      # parametrsiz amal (masalan, pipeline_overview) — end_call kabi
+        out.append(decl)
+    return out
+
+
 OWNER_DECLS = [
     {"name": "find_candidates",
      "description": "Nomzodlarni ism, username, telefon yoki raqam (id) bo'yicha qidiradi. Bo'sh so'rov — oxirgilar.",
@@ -268,7 +354,17 @@ def available() -> bool:
 
 
 # ============================================================ prompt
-def system_instruction(rec, cand: dict, minutes: int) -> str:
+def contacted_before(rec, cand: dict | None) -> bool:
+    """Agent (yoki HR) bu odamga oldin yozganmi yoki u bilan gaplashganmi — unda qayta tanishtirilmaydi."""
+    if not cand or cand.get("id") is None:
+        return False
+    try:
+        return any(m["role"] in ("agent", "hr") for m in rec.db.get_messages(int(cand["id"])))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def system_instruction(rec, cand: dict, minutes: int, known: bool | None = None) -> str:
     """Matnli suhbatdagi interviewer prompti + nomzod holati + yozishma + qo'ng'iroq uslubi."""
     iv = rec.interviewer
     parts = [iv.system]
@@ -284,7 +380,10 @@ def system_instruction(rec, cand: dict, minutes: int) -> str:
         who = {"user": "Nomzod", "assistant": "Kompaniya"}
         lines = [f"{who.get(m['role'], m['role'])}: {m['content']}" for m in hist[-40:]]
         parts.append("[Shu nomzod bilan avvalgi yozishma]\n" + "\n".join(lines))
-    parts.append(CALL_STYLE.format(company=rec.cfg.company.name, minutes=minutes, turns=TURN_RULES))
+    if known is None:
+        known = contacted_before(rec, cand)
+    intro = (INTRO_KNOWN if known else INTRO_FIRST).format(company=rec.cfg.company.name)
+    parts.append(CALL_STYLE.format(company=rec.cfg.company.name, minutes=minutes, turns=TURN_RULES, intro=intro))
     return "\n\n".join(parts)
 
 
@@ -355,7 +454,7 @@ def owner_memory_text(rec, owner_id) -> str:
     return "\n\n".join(out)
 
 
-def owner_instruction(rec, minutes: int, owner_id=None) -> str:
+def owner_instruction(rec, minutes: int, owner_id=None, known: bool | None = None) -> str:
     """HR rahbari qo'ng'iroq qilganda: rekruting holati, ochiq topshiriqlar, rejalar, rejalashtirilgan
     qo'ng'iroqlar, so'nggi nomzodlar va rahbar bilan oldingi suhbatlar (faqat o'qish)."""
     from . import reports
@@ -363,7 +462,11 @@ def owner_instruction(rec, minutes: int, owner_id=None) -> str:
     from .stages import label
     from .textutil import short
     db = rec.db
-    parts = [OWNER_STYLE.format(company=rec.cfg.company.name, minutes=minutes, turns=TURN_RULES)]
+    if known is None:
+        known = bool(owner_memory_text(rec, owner_id))
+    parts = [OWNER_STYLE.format(company=rec.cfg.company.name, minutes=minutes, turns=TURN_RULES,
+                                intro=OWNER_INTRO_KNOWN if known else OWNER_INTRO_FIRST,
+                                direct=owner_direct_text())]
     try:
         parts.append(reports.pipeline_text(rec.cfg, db))
     except Exception:  # noqa: BLE001
@@ -429,15 +532,20 @@ def is_first_contact(cand: dict | None) -> bool:
 
 
 def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SILENCE_MS, *,
-                owner: bool = False, purpose: str | None = None, owner_id=None) -> dict:
+                owner: bool = False, purpose: str | None = None, owner_id=None, known: bool | None = None) -> dict:
     """purpose berilsa — chiquvchi qo'ng'iroq (agent o'zi qildi): prompt maqsad bilan to'ldiriladi.
-    owner_id — rahbarning Telegram ID si (oldingi suhbatlar xotirasi uchun)."""
-    instr = owner_instruction(rec, minutes, owner_id) if owner else system_instruction(rec, cand, minutes)
+    owner_id — rahbarning Telegram ID si (oldingi suhbatlar xotirasi uchun).
+    known — bu odam bilan oldin gaplashilganmi (None: tarixdan aniqlanadi); True bo'lsa agent qayta tanishtirmaydi."""
+    if known is None:
+        known = bool(owner_memory_text(rec, owner_id)) if owner else contacted_before(rec, cand)
+    instr = (owner_instruction(rec, minutes, owner_id, known=known) if owner
+             else system_instruction(rec, cand, minutes, known=known))
     decls = list(END_CALL_TOOL["function_declarations"]) + [SEND_MESSAGE_DECL]
     if owner:
-        decls += OWNER_DECLS            # rahbar: nomzodlar va yozishmalarni o'qiy oladi (faqat o'qish)
+        decls += OWNER_DECLS + owner_admin_decls()   # rahbar: qidiruv, topshiriq va to'g'ridan-to'g'ri amallar
     if purpose is not None:
-        instr += (OUTBOUND_OWNER if owner else OUTBOUND_CANDIDATE).format(purpose=purpose or "—")
+        instr += (OUTBOUND_OWNER if owner else OUTBOUND_CANDIDATE).format(
+            purpose=purpose or "—", greet=GREET_KNOWN if known else GREET_FIRST)
         if not owner:
             decls.append(RESCHEDULE_DECL)
             if is_first_contact(cand):
@@ -482,6 +590,8 @@ class CallSession:
         self.minutes = min(int(minutes), LIVE_CONNECTION_MAX_MIN)
         self.silence_ms = silence_ms
         self.owner = False                   # HR rahbari qo'ng'iroq qildi (nomzod emas)
+        self.known = False                   # oldin gaplashilgan — agent qayta tanishtirmaydi
+        self._admin_calls: list[dict] = []   # rahbar qo'ng'irog'idagi to'g'ridan-to'g'ri amallar (navbat)
         self.purpose: str | None = None      # chiquvchi qo'ng'iroq (agent o'zi qildi) — maqsad
         self.dial_result = ""                # chiquvchi: no_answer | busy | failed (ulanmasa)
         self._tool_replies: list[dict] = []  # Gemini funksiya chaqiruvlariga javoblar (reschedule_call)
@@ -594,6 +704,9 @@ class CallSession:
                 result = self.mgr.reschedule(self, dict(getattr(f, "args", None) or {}))
                 self._tool_replies.append({"id": getattr(f, "id", None), "name": name,
                                            "response": {"result": result}})
+            elif name in OWNER_CALL_ADMIN_TOOLS:
+                self._admin_calls.append({"id": getattr(f, "id", None), "name": name,
+                                          "args": dict(getattr(f, "args", None) or {})})
             elif name in ("find_candidates", "candidate_info", "give_task"):
                 result = self.mgr.owner_lookup(self, name, dict(getattr(f, "args", None) or {}))
                 self._tool_replies.append({"id": getattr(f, "id", None), "name": name,
@@ -613,6 +726,11 @@ class CallSession:
                 for item in [x for x in self.outbox if x["status"] == "pending"]:
                     result = await self.deliver(item)
                     self._tool_replies.append({"id": item["id"], "name": "send_message",
+                                               "response": {"result": result}})
+                while self._admin_calls:
+                    item = self._admin_calls.pop(0)
+                    result = await self.mgr.owner_admin(self, item["name"], item["args"])
+                    self._tool_replies.append({"id": item["id"], "name": item["name"],
                                                "response": {"result": result}})
                 if self._tool_replies:
                     replies, self._tool_replies = self._tool_replies, []
@@ -661,7 +779,7 @@ class CallSession:
             return
         except asyncio.TimeoutError:
             pass
-        cue = OWNER_OPENING_CUE if self.owner else OPENING_CUE
+        cue = OWNER_OPENING_CUE if self.owner else (KNOWN_OPENING_CUE if self.known else OPENING_CUE)
         await live.send_client_content(turns={"role": "user", "parts": [{"text": cue}]}, turn_complete=True)
 
     async def _say_goodbye(self, live) -> None:
@@ -683,10 +801,10 @@ class CallSession:
         self.end("time_limit")
 
     def outbound_cue(self) -> str:
-        extra = "" if self.owner else (". O'zingni AI yordamchi deb tanishtir, keyin hozir gaplashishga qulaymi — "
-                                       "so'ra.")
+        extra = "" if self.owner else ". Keyin hozir gaplashishga qulaymi — so'ra."
+        greet = GREET_OWNER if self.owner else (GREET_KNOWN if self.known else GREET_FIRST)
         return OUTBOUND_CUE.format(who="rahbarga" if self.owner else "nomzodga", purpose=self.purpose or "—",
-                                   extra=extra)
+                                   extra=extra, greet=greet)
 
     async def deliver(self, item: dict) -> str:
         """send_message: matnni shu qo'ng'iroqdagi odamning o'ziga (chat_id) Telegramda yuboradi. → model uchun natija."""
@@ -768,8 +886,11 @@ class CallSession:
             self.answered = True
             self.started = time.monotonic()
             log.info("Qo'ng'iroq qabul qilindi: %s", self.who)
+            owner_id = self.chat_id if self.owner else None
+            self.known = (bool(owner_memory_text(mgr.rec, owner_id)) if self.owner
+                          else contacted_before(mgr.rec, self.cand))
             config = live_config(mgr.rec, self.cand, self.minutes, self.silence_ms, owner=self.owner,
-                                 purpose=self.purpose, owner_id=self.chat_id if self.owner else None)
+                                 purpose=self.purpose, owner_id=owner_id, known=self.known)
             async with mgr.live_factory(mgr.rec, self.model, config) as live:
                 self.connected = True
                 if self.purpose is not None:   # chiquvchi: agent birinchi gapiradi (suhbatdosh "Alo" deyishi mumkin)
@@ -975,6 +1096,27 @@ class CallManager:
             log.warning("Rahbar qo'ng'irog'i: %s bajarilmadi", name, exc_info=True)
             return f"Xato: {e}"
 
+    async def owner_admin(self, session: "CallSession", name: str, args: dict) -> str:
+        """Rahbar qo'ng'irog'idagi to'g'ridan-to'g'ri amal: Telegramdagi rahbar chati bilan bir xil admin vositasi."""
+        if not session.owner or name not in OWNER_CALL_ADMIN_TOOLS:
+            return "Faqat rahbar qo'ng'irog'ida mumkin."
+        admin = getattr(self.rec, "admin", None)
+        if admin is None:
+            return "Bu amal hozir mavjud emas."
+        try:
+            text, files = await admin.call_tool(str(session.chat_id), name, args)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Rahbar qo'ng'irog'i: %s bajarilmadi", name, exc_info=True)
+            return f"Xato: {e}"
+        self.rec.db.log(None, "owner_call_action", f"{name}: {str(text)[:300]}")
+        if files:
+            try:
+                await self.rec.notify(f"📞 Qo'ng'iroqda so'ralgan fayllar ({name})", files)
+                text += f"\n({len(files)} ta fayl rahbarga Telegramda yuborildi)"
+            except Exception:  # noqa: BLE001
+                log.warning("Qo'ng'iroq: fayllar yuborilmadi", exc_info=True)
+        return str(text)[:6000]
+
     def owner_task(self, session: "CallSession", instruction: str) -> str:
         """Qo'ng'iroqda berilgan topshiriq: reja fonda tuziladi va rahbarga Telegramda yuboriladi."""
         from . import planner
@@ -1122,6 +1264,10 @@ class CallManager:
                 session.owner = True   # rahbar: nomzod yaratilmaydi, should_reply tekshirilmaydi
             else:
                 cand = await self.resolve_candidate(chat_id, user)
+                if cand is not None and cand.get("stage") in NO_CALL_STAGES:
+                    log.info("Qo'ng'iroq ko'tarilmadi: nomzod #%s rad etilgan", cand["id"])
+                    self.rec.db.log(cand["id"], "call_ignored", "rad etilgan nomzod — qo'ng'iroq ko'tarilmadi")
+                    return "rejected"  # rad etilgan — agent qo'ng'iroqni ko'tarmaydi
                 if cand is None or not self.rec.should_reply(cand):
                     return "skipped"   # HR qo'lda boshqaryapti / AI pauzada — qabul qilinmaydi
                 session.cand = cand

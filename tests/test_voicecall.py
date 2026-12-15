@@ -679,7 +679,7 @@ def test_owner_call_gets_status_report_and_creates_no_candidate(caplog):
 
 
 def test_candidate_prompt_forbids_speaking_tool_names_and_chaining():
-    text = voicecall.CALL_STYLE.format(company="X", minutes=5, turns=voicecall.TURN_RULES)
+    text = voicecall.CALL_STYLE.format(company="X", minutes=5, turns=voicecall.TURN_RULES, intro="")
     assert "end_call" in text and "HECH QACHON ovoz chiqarib aytma" in text
     assert "javobni to'liq kut" in text and "aks-sado" in text
 
@@ -851,3 +851,94 @@ def test_call_pace_is_brisk():
     cfg = voicecall.live_config(h.rec, cand, 5)
     assert cfg["realtime_input_config"]["automatic_activity_detection"]["silence_duration_ms"] == 1000
     assert "TEZ VA QISQA GAPIR" in cfg["system_instruction"]
+
+
+# ================================================================== 2.3.1: qayta tanishtirmaslik
+def test_call_prompt_introduces_only_to_new_people():
+    h = Harness()
+    cand = h.rec.db.create_candidate("telegram", 780, full_name="Ali", stage="new", source="inbound")
+    first = voicecall.live_config(h.rec, cand, 5)["system_instruction"]
+    assert "Birinchi gapingda salomlash va o'zingni tanishtir" in first and "QAYTA TANISHTIRMA" not in first
+    h.rec.db.add_message(cand["id"], "agent", "Assalomu alaykum, men AI yordamchiman")
+    again = voicecall.live_config(h.rec, cand, 5)["system_instruction"]
+    assert "QAYTA TANISHTIRMA" in again and "Birinchi gapingda salomlash" not in again
+    out = voicecall.live_config(h.rec, cand, 5, purpose="suhbat vaqtini kelishish")["system_instruction"]
+    assert voicecall.GREET_KNOWN in out and voicecall.GREET_FIRST not in out
+
+
+def test_known_caller_gets_short_opening_without_intro(monkeypatch):
+    monkeypatch.setattr(voicecall, "OPENING_WAIT_S", 0.2)
+
+    async def main():
+        h = Harness()
+        cand = h.rec.db.create_candidate("telegram", CHAT, full_name="Ali", stage="screening", source="inbound")
+        h.rec.db.add_message(cand["id"], "agent", "Assalomu alaykum, men AI yordamchiman")
+        task, s, live = await accept(h)
+        await until(lambda: cues(live), timeout=1.0)
+        assert cues(live) == [voicecall.KNOWN_OPENING_CUE] and s.known
+        s.end("test")
+        assert await asyncio.wait_for(task, 2) == "done"
+    asyncio.run(main())
+
+
+def test_owner_with_history_is_not_reintroduced():
+    h = Harness(owner_ids=[CHAT])
+    cand = h.rec.db.create_candidate("telegram", 781, full_name="Vali", stage="new", source="inbound")
+    first = voicecall.live_config(h.rec, cand, 5, owner=True, owner_id=CHAT)["system_instruction"]
+    assert voicecall.OWNER_INTRO_FIRST.strip() in first
+    h.rec.db.kv_set(f"admin_history:{CHAT}", [{"role": "user", "content": "Salom"},
+                                              {"role": "assistant", "content": "Salom"}])
+    known = voicecall.live_config(h.rec, cand, 5, owner=True, owner_id=CHAT)["system_instruction"]
+    assert voicecall.OWNER_INTRO_KNOWN.strip() in known and voicecall.OWNER_INTRO_FIRST.strip() not in known
+
+
+# ================================================================== 2.3.1: rad etilganlar
+def test_rejected_candidate_call_is_not_answered():
+    async def main():
+        h = Harness()
+        cand = h.rec.db.create_candidate("telegram", CHAT, full_name="Ali", stage="rejected", source="inbound")
+        assert await asyncio.wait_for(h.mgr.handle_incoming(CHAT), 2) == "rejected"
+        assert h.lives == [] and h.call.played == [] and h.mgr.active is None
+        assert any(e["kind"] == "call_ignored" for e in h.rec.db.events(cand["id"]))
+    asyncio.run(main())
+
+
+# ================================================================== 2.3.1: rahbar qo'ng'irog'idagi amallar
+def test_owner_call_offers_direct_admin_tools_with_valid_schema():
+    h = Harness()
+    cand = h.rec.db.create_candidate("telegram", 782, full_name="Ali", stage="new", source="inbound")
+    owner = voicecall.live_config(h.rec, cand, 5, owner=True)["tools"][0]["function_declarations"]
+    names = {d["name"] for d in owner}
+    assert {"schedule_call", "set_stage", "approve_plan", "list_scheduled_calls", "give_task"} <= names
+    assert not {"message_candidate", "reject_candidate", "invite_to_interview"} & names
+
+    def check(schema):
+        assert isinstance(schema["type"], str) and schema["type"].isupper()
+        for sub in (schema.get("properties") or {}).values():
+            check(sub)
+        if "items" in schema:
+            check(schema["items"])
+    for d in owner:
+        if "parameters" in d:
+            check(d["parameters"])
+    cand_names = {d["name"] for d in voicecall.live_config(h.rec, cand, 5)["tools"][0]["function_declarations"]}
+    assert "schedule_call" not in cand_names and "set_stage" not in cand_names
+    text = voicecall.owner_instruction(h.rec, 5)
+    assert "faqat ma'lumot o'qiysan" not in text and "qo'ng'iroq rejalashtirish" in text
+
+
+def test_owner_call_runs_admin_action_and_returns_result():
+    async def main():
+        h = Harness(owner_ids=[CHAT])
+        cand = h.rec.db.create_candidate("telegram", 783, full_name="Vali", stage="screening", source="inbound")
+        task, s, live = await accept(h)
+        assert s.owner
+        live.q.put_nowait(model_msg(calls=[("set_stage", {"candidate_id": cand["id"], "stage": "reserve",
+                                                          "note": "qo'ng'iroqda"})], turn_complete=True))
+        await until(lambda: live.tool_responses)
+        resp = live.tool_responses[0][0]
+        assert resp["name"] == "set_stage" and "bosqichi" in resp["response"]["result"]
+        assert h.rec.db.get_candidate(cand["id"])["stage"] == "reserve"
+        s.end("test")
+        assert await asyncio.wait_for(task, 2) == "done"
+    asyncio.run(main())

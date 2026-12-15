@@ -123,6 +123,7 @@ class TelegramAgent:
         self.client.add_event_handler(self.on_incoming, events.NewMessage(incoming=True))
         self.client.add_event_handler(self.on_outgoing, events.NewMessage(outgoing=True))
         self.rec.senders["telegram"] = self.send_to_candidate
+        self.rec.chat_cleaners["telegram"] = self.clear_chat
         self.rec.voice_channels.add("telegram")
         self.rec.notifiers.append(self.notify)
         self.rec.reload_hooks.append(self._resolve_chats)
@@ -341,6 +342,13 @@ class TelegramAgent:
             self.rec.db.update_external_id(cand["id"], ent.id)
             return ent
         raise ValueError(f"Noma'lum manzil: {ext}")
+
+    async def clear_chat(self, cand: dict) -> None:
+        """Chatni faqat agent akkauntida o'chiradi (revoke=False: nomzodda yozishma qoladi)."""
+        if str(cand["external_id"]).startswith("tel:"):
+            return                       # chat hech qachon ochilmagan — kontakt import qilinmaydi
+        ent = await self._entity(cand)
+        await self.client.delete_dialog(ent, revoke=False)
 
     async def send_to_candidate(self, cand: dict, text: str, *, voice: bool = False):
         """Matn yuboradi → xabar ID. voice=True: ovozli xabar (matn — ostidagi yozuv) → (ID, ovoz bilan yuborildimi);

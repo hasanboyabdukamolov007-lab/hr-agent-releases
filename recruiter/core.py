@@ -40,6 +40,7 @@ class Recruiter:
         self.db = db
         self.llm = llm
         self.senders: dict[str, Sender] = {}
+        self.chat_cleaners: dict[str, Callable[[dict], Awaitable[None]]] = {}  # kanal -> chatni o'chirish (cleanup)
         self.voice_channels: set[str] = {"simulator"}   # Telegram ulanganda qo'shiladi
         self.notifiers: list[Notifier] = []
         self.pending: dict[str, Proposal] = {}       # tasdiq kutayotgan sozlama takliflari

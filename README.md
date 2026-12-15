@@ -38,6 +38,16 @@ Rahbar agentga topshiriqni oddiy so‘z bilan beradi: Telegramda (matn yoki ovoz
 
 Telegram buyruqlari: `/rejalar` — faol rejalar, `/reja 3` — 3-reja tafsiloti, `/reja_ok`, `/reja_bekor`, `/reja_pauza`, `/reja_davom`. Rejani o‘zgartirish uchun shunchaki javob yozing.
 
+## Keraksiz chatlarni tozalash
+
+**Sozlamalar → Hisobim → Chatlarni tozalash** (faqat admin). Tozalanadigan chatlar: bosqichi «rad etildi», «nomzod emas», «oʻzi voz kechdi» yoki «javob bermadi» boʻlgan va oxirgi xabardan beri belgilangan kun (standart 7) oʻtgan odamlar. Rahbar va qoʻngʻirogʻi rejalashtirilgan odamlar kirmaydi.
+
+- Telegramdagi chat faqat agent akkauntida oʻchadi (odamda yozishma qoladi) va bazadagi yozishma tarixi oʻchadi.
+- Nomzod kartasi, ball, xulosa va HR eslatmalari panelda qoladi.
+- Hech narsa oʻzi oʻchmaydi: sozlama yoqilsa, agent kuniga bir marta roʻyxatni Telegramda yuboradi, `/tozalash` deb tasdiqlasangiz oʻchiradi. Panelda ham belgilab oʻchirish mumkin.
+
+Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻzi yozmaydi, taklif yubormaydi va qoʻngʻiroq qilmaydi. Ular yozsa, matnli javob beradi.
+
 ## 24/7 ishlash
 
 ### 1-variant: o‘z kompyuteringizda (Windows)

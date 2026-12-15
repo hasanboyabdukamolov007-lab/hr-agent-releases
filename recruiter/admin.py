@@ -150,6 +150,17 @@ def find_candidates(rec: "Recruiter", query: str = "", limit: int = 10) -> list[
              "bosqich": label(c["stage"]), "ball": c.get("score")} for c in rows[:max(1, min(30, limit))]]
 
 
+NO_CONTACT_STAGES = ("rejected",)   # agent bu odamlarga o'zi yozmaydi, taklif yubormaydi, qo'ng'iroq qilmaydi
+
+
+def contact_blocked(db, cid: int) -> str | None:
+    c = db.get_candidate(cid)
+    if c and c.get("stage") in NO_CONTACT_STAGES:
+        return (f"Nomzod #{cid} rad etilgan — agent unga o'zi yozmaydi va qo'ng'iroq qilmaydi. Kerak bo'lsa avval "
+                "bosqichini o'zgartiring.")
+    return None
+
+
 PLAN_ADMIN_TOOLS = {"create_plan", "revise_plan", "approve_plan", "cancel_plan", "pause_plan", "resume_plan",
                     "list_plans", "plan_details"}
 
@@ -189,6 +200,7 @@ class AdminAgent:
                               "/qongiroqlar — rejalashtirilgan qo'ng'iroqlar · /qongiroq_bekor <id> — bekor qilish\n"
                               "/rejalar — topshiriq rejalari · /reja <id> — batafsil · /reja_ok <id> — tasdiqlash · "
                               "/reja_bekor <id> · /reja_davom <id>\n"
+                              "/tozalash — keraksiz chatlar ro'yxatini tasdiqlab tozalash\n"
                               "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
                               "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
                               "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"12-nomzodga ertaga 10:00 da "
@@ -259,8 +271,19 @@ class AdminAgent:
         return f"admin:{self._owner}"
 
     # ------------------------------------------------------------------ LLM
+    async def call_tool(self, owner_key: str, name: str, args: dict) -> tuple[str, list[Path]]:
+        """Rahbarning jonli qo'ng'irog'idan to'g'ridan-to'g'ri amal (Telegramdagi rahbar chati bilan bir xil)."""
+        self._owner = owner_key
+        if name in PLAN_ADMIN_TOOLS:
+            out, shown = await self._plan_tool(name, args)
+            return (shown or out), []
+        return await self._run_tool(name, args)
+
     async def handle(self, owner_key: str, text: str) -> AdminReply:
         self._owner = owner_key
+        if text.strip().split(" ")[0].lower().split("@")[0] in ("/tozalash", "/cleanup"):
+            from . import cleanup
+            return AdminReply(await cleanup.confirm(self.rec))
         q = self.quick(text)
         if q is not None:
             return q
@@ -447,6 +470,10 @@ class AdminAgent:
                 return "Nomzod topilmadi", []
             db.set_stage(cid, a["stage"], f"HR: {a.get('note', '')}")
             return f"#{cid} bosqichi: {label(a['stage'])}", []
+        if name in ("invite_to_interview", "message_candidate"):
+            blocked = contact_blocked(db, int(a["candidate_id"]))
+            if blocked:
+                return blocked, []
         if name == "invite_to_interview":
             text = await rec.invite_to_interview(int(a["candidate_id"]), a["when"], a.get("extra", ""))
             return f"Taklif yuborildi. Matn: {text}", []

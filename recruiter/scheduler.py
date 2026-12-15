@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from . import hiring, planner, reports
+from . import cleanup, hiring, planner, reports
 from .db import parse_iso
 from .stages import IN_PROGRESS
 from .textutil import local_now, within_hours
@@ -62,6 +62,10 @@ class Scheduler:
                 await self._followups()
                 await self._rejections()
                 await self.telegram.outreach_step()
+                try:
+                    await cleanup.propose(self.rec)      # yoqilgan bo'lsa: kuniga bir marta ro'yxat, rahbar tasdiqlaydi
+                except Exception:  # noqa: BLE001
+                    log.exception("Chat tozalash ro'yxati tayyorlanmadi")
         await self._daily_report()
 
     async def _retry_evaluations(self) -> None:

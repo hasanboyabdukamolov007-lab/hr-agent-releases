@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__, always_on, address, configio, gemini, hiring, media, planner, reports, updater
+from .. import __version__, always_on, address, cleanup, configio, gemini, hiring, media, planner, reports, updater
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
@@ -183,6 +183,15 @@ class LiveIn(BaseModel):
 
 class UpdateSettingsIn(BaseModel):
     auto_update: bool
+
+
+class CleanupSettingsIn(BaseModel):
+    enabled: bool | None = None
+    days: int | None = None
+
+
+class CleanupRunIn(BaseModel):
+    ids: list[int]
 
 
 class TgCodeIn(BaseModel):
@@ -1329,6 +1338,24 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     def update_settings(body: UpdateSettingsIn, _: dict = Depends(admin_only)) -> dict:
         app.state.updater.set_auto_update(body.auto_update)
         return app.state.updater.state()
+
+    # ------------------------------------------------------------------ keraksiz chatlarni tozalash
+    @app.get("/api/cleanup")
+    def cleanup_get(agent: Agent = Depends(agent_of)) -> dict:
+        return {**cleanup.get_settings(agent.rec), "stages": list(cleanup.STAGES),
+                "items": cleanup.eligible(agent.rec)}
+
+    @app.post("/api/cleanup/settings")
+    def cleanup_settings(body: CleanupSettingsIn, _: dict = Depends(admin_only),
+                         agent: Agent = Depends(agent_of)) -> dict:
+        return cleanup.set_settings(agent.rec, enabled=body.enabled, days=body.days)
+
+    @app.post("/api/cleanup/run")
+    async def cleanup_run(body: CleanupRunIn, _: dict = Depends(admin_only),
+                          agent: Agent = Depends(agent_of)) -> dict:
+        if not body.ids:
+            raise HTTPException(400, "no_ids")
+        return await cleanup.clear(agent.rec, body.ids)
 
     # ------------------------------------------------------------------ 24/7 rejim (Windows)
     @app.get("/api/always-on")

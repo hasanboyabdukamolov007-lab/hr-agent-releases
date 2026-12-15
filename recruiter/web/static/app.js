@@ -1457,8 +1457,9 @@ function setAccount(el) {
     <label class="f">${t("auth.name")}<input class="input" id="a-name" value="${esc(S.user.name)}"></label>
     <label class="f">${t("acc.new_pw")}<span class="hint">${t("auth.password_hint")}</span><input class="input" id="a-pw" type="password" autocomplete="new-password"></label>
     <div class="row"><button class="btn primary" id="a-save">${t("common.save")}</button><span class="grow"></span><button class="btn" id="a-out">${t("cmd.logout")}</button></div>`)
-    + '<div id="ao-box"></div><div id="upd-box"></div>';
+    + '<div id="ao-box"></div><div id="cl-box"></div><div id="upd-box"></div>';
   setAlwaysOn($("#ao-box"));
+  setCleanup($("#cl-box"));
   setUpdate($("#upd-box"));
   $("#a-save").onclick = async (e) => {
     const body = {name: $("#a-name").value.trim()};
@@ -1487,6 +1488,43 @@ async function setAlwaysOn(box) {
   }; };
   bind("#ao-auto", "autostart");
   bind("#ao-awake", "keep_awake");
+}
+
+// Keraksiz chatlarni tozalash: sozlama va ro'yxat. Hech narsa tasdiqsiz o'chmaydi. Faqat administratorga.
+async function setCleanup(box) {
+  if (S.user?.role !== "admin") return;
+  let C;
+  try { C = await api("/api/cleanup"); } catch (e) { return; }
+  if (!box.isConnected) return;
+  const rows = C.items.map((x) => `<label class="row small"><input type="checkbox" data-cl="${x.id}" checked>#${x.id} ${esc(x.name)} · ${esc(t("st." + x.stage))} · ${t("cl.msgs", {n: x.messages})} · ${esc(fmtTime(x.last_at))}</label>`).join("");
+  const list = C.items.length
+    ? `<div class="hint small">${t("cl.list", {n: C.items.length})}</div>${rows}<div class="row"><button class="btn bad" id="cl-run">${t("cl.run")}</button></div>`
+    : `<div class="hint small">${t("cl.empty", {n: C.days})}</div>`;
+  box.innerHTML = cardSec(t("cl.title"), t("cl.sub"), `
+    <label class="row"><span class="switch"><input type="checkbox" id="cl-on" ${C.enabled ? "checked" : ""}><span></span></span>${t("cl.enable")}</label>
+    <div class="hint small">${t("cl.enable_hint")}</div>
+    <label class="f">${t("cl.days")}<input class="input" id="cl-days" type="number" min="1" max="365" value="${C.days}"></label>
+    <div class="notice small">${t("cl.what")}</div>
+    ${list}`);
+  $("#cl-on", box).onchange = async (e) => {
+    const on = e.target.checked;
+    if (!await act(null, () => api("/api/cleanup/settings", {body: {enabled: on}}), t("common.saved"))) e.target.checked = !on;
+  };
+  $("#cl-days", box).onchange = async (e) => {
+    const days = parseInt(e.target.value, 10);
+    if (!(days >= 1 && days <= 365)) { e.target.value = C.days; return; }
+    if (await act(null, () => api("/api/cleanup/settings", {body: {days}}), t("common.saved"))) setCleanup(box);
+  };
+  const run = $("#cl-run", box);
+  if (run) run.onclick = async (e) => {
+    const ids = $$("[data-cl]", box).filter((c) => c.checked).map((c) => parseInt(c.dataset.cl, 10));
+    if (!ids.length) return;
+    if (!(await confirmBox(t("cl.confirm", {n: ids.length}), t("common.delete"), true))) return;
+    const r = await act(e.currentTarget, () => api("/api/cleanup/run", {body: {ids}}));
+    if (!r) return;
+    toast(t("cl.done", {n: r.cleared.length}) + (r.failed.length ? " · " + t("cl.failed", {n: r.failed.length}) : ""), r.failed.length ? "bad" : "ok");
+    setCleanup(box);
+  };
 }
 
 // Ilova haqida: versiya va avtomatik yangilanish (GitHub Releases). Tugmalar faqat administratorga.

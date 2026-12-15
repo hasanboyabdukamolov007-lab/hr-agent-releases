@@ -75,10 +75,16 @@ class Interviewer:
                         tests_done=len(answered))
         return Plan(vacancy=v, phase="closing", tests_done=len(answered))
 
+    def contacted_before(self, cand: dict) -> bool:
+        """Agent yoki HR bu odamga oldin yozgan/qo'ng'iroq qilganmi — unda o'zini qayta tanishtirmaydi."""
+        if cand.get("id") is None:
+            return False
+        return any(m["role"] in ("agent", "hr") for m in self.db.get_messages(cand["id"]))
+
     def _instruction(self, cand: dict, plan: Plan) -> str:
         c = self.cfg.company
         turns = (cand.get("progress") or {}).get("agent_turns", 0)
-        first = turns == 0
+        first = turns == 0 and not self.contacted_before(cand)
         if plan.phase == "identify":
             opener = (f"Bu suhbatdagi birinchi javobing: salomlash va o'zingni tanishtir: \"{self.greeting}\". "
                       if first else "")
@@ -311,6 +317,11 @@ class Interviewer:
     # ----------------------------------------------------------- maxsus holat
     async def opening(self, cand: dict) -> TurnResult:
         """Topilgan nomzodga (outreach) birinchi xabar."""
+        if self.contacted_before(cand):
+            note = ("Bu odam bilan oldin yozishgansan (yuqoridagi yozishmaga qara) — o'zingni QAYTA TANISHTIRMA. Qisqa "
+                    "salom ber, mos vakansiyani 1–2 gapda taklif qil va qiziqsa bir nechta savol berishga ruxsat so'ra. "
+                    "Bu xabarda skrining savollarini HALI BERMA. Bosim o'tkazma, 3–4 gapdan oshmasin.")
+            return await self.respond(cand, extra_instruction=note)
         note = ("Bu nomzodga biz BIRINCHI yozyapmiz (u bizga yozmagan). U yuqoridagi e'lonni joylagan. "
                 "Qisqa salomlash, o'zingni tanishtir, e'lonini ko'rganingni ayt, mos vakansiyani 1–2 gapda taklif qil "
                 "va qiziqsa bir nechta savol berishga ruxsat so'ra. Bu xabarda skrining savollarini HALI BERMA. "
