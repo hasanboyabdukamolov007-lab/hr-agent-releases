@@ -342,8 +342,7 @@ def deadline_check(rec: "Recruiter", out: PlanOut, now: datetime, *, ask: bool =
 
 # ================================================================ reja tuzish
 async def build(rec: "Recruiter", instruction: str, context: str = "") -> PlanOut:
-    from . import prompts
-    system = prompts.admin_system(rec.cfg, rec.settings.report_lang, form_ready=rec.interviewer.form_file is not None) + "\n" + PLANNER_RULES.format(tools=_tools_text())
+    system = rec.admin_prompt() + "\n" + PLANNER_RULES.format(tools=_tools_text())
     local = _now().astimezone(_tz(rec)).strftime("%Y-%m-%d %H:%M")
     text = f"Hozir (mahalliy vaqt): {local}\nRahbar topshirig'i:\n{instruction.strip()}"
     if context:
@@ -517,7 +516,6 @@ def tasks_goal(rec: "Recruiter", plan: dict) -> tuple[bool, str]:
 async def ai_goal(rec: "Recruiter", plan: dict) -> tuple[bool | None, str]:
     """AI vositalar bilan natija mezonini tekshiradi. Qaror bermasa yoki xato bo'lsa — (None, "")."""
     from . import admin as admin_mod
-    from . import prompts
     agent = admin_mod.AdminAgent(rec)
     agent._owner = owner_key(plan)
     verdict: list = [None, ""]
@@ -539,7 +537,7 @@ async def ai_goal(rec: "Recruiter", plan: dict) -> tuple[bool | None, str]:
     lines = [f"{s['n']}. {s['title']} — {s['status']}: {s.get('result') or ''}" for s in plan["steps"]]
     user = (f"Rahbar topshirig'i: {plan['instruction']}\nTushunilgan maqsad: {plan.get('understood')}\n"
             f"NATIJA MEZONI: {plan.get('success')}\n\nQadamlar natijasi:\n" + "\n".join(lines))
-    system = prompts.admin_system(rec.cfg, rec.settings.report_lang, form_ready=rec.interviewer.form_file is not None) + "\n" + VERIFY_RULES
+    system = rec.admin_prompt() + "\n" + VERIFY_RULES
     try:
         await rec.llm.run_tools(system=system, messages=[{"role": "user", "content": user}], tools=tools,
                                 handler=handler, purpose="plan_verify", effort="low", max_iterations=6)
@@ -571,7 +569,7 @@ class _StepOutcome:
 async def execute_step(rec: "Recruiter", plan: dict, step: dict, *, apply_link: Callable | None = None) -> _StepOutcome:
     """Bitta qadam: AI faqat shu qadam vositalari + boshqaruv vositalari bilan ishlaydi."""
     from . import admin as admin_mod
-    from . import hiring, prompts
+    from . import hiring
     out = _StepOutcome()
     agent = admin_mod.AdminAgent(rec)       # alohida nusxa: rahbar bilan parallel suhbatga xalaqit bermaydi
     agent._owner = owner_key(plan)
@@ -632,7 +630,7 @@ async def execute_step(rec: "Recruiter", plan: dict, step: dict, *, apply_link: 
             f"Ruxsat etilgan vositalar: {', '.join(step['tools'])}")
     if step["kind"] == "wait":
         user += f"\nBu kutish qadami (oldin {step.get('waits', 0)} marta tekshirilgan). Shartni tekshir."
-    system = prompts.admin_system(rec.cfg, rec.settings.report_lang, form_ready=rec.interviewer.form_file is not None) + "\n" + EXECUTOR_RULES
+    system = rec.admin_prompt() + "\n" + EXECUTOR_RULES
     text = await rec.llm.run_tools(system=system, messages=[{"role": "user", "content": user}], tools=tools,
                                    handler=handler, purpose="plan_step", effort="medium", max_iterations=12)
     if not out.kind:   # AI boshqaruv vositasini chaqirmadi — matnini natija deb olamiz

@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import configio, reports, screening
+from . import configio, prompts, reports, screening
 from .address import render as render_address
 from .config import AppConfig, load_config
 from .db import DB, now_iso
@@ -31,6 +31,22 @@ REJECTION_STEP = ("HR qarori: nomzod bu safar tanlanmadi. Nomzodga qisqa (2–3 
                   "qiziqishi uchun minnatdorchilik bildir, bu safar boshqa nomzodlar tanlanganini ayt (sabab, ball va "
                   "mezonlarni AYTMA), ma'lumotlari saqlanishi va mos vakansiya chiqsa bog'lanilishi mumkinligini ayt. "
                   "Yangi savol berma. status=continue.")
+
+
+def config_revision(config_dir: Path) -> str:
+    """Sozlamalar papkasining "versiyasi" — fayllarning eng so'nggi o'zgarish vaqti (ISO, UTC).
+    Suhbat tarixida sozlama o'zgarishidan oldingi gaplar qolganini aniqlash uchun."""
+    from datetime import datetime, timezone
+    latest = 0.0
+    try:
+        for p in Path(config_dir).rglob("*"):
+            if p.is_file() and p.suffix.lower() in (".yaml", ".yml", ".md", ".txt"):
+                latest = max(latest, p.stat().st_mtime)
+    except OSError:
+        pass
+    if not latest:
+        return ""
+    return datetime.fromtimestamp(latest, tz=timezone.utc).isoformat(timespec="microseconds")
 
 
 class Recruiter:
@@ -57,8 +73,12 @@ class Recruiter:
         self.skills = load_skills(self.settings.skills_dir)
         # Modelga boradigan nusxa: {address} -> joriy manzil, bo'sh joylar -> manzil (har reload_config'da yangilanadi)
         self.view = render_address(self.cfg)
+        self.cfg_rev = config_revision(self.settings.config_dir)
         self.interviewer = Interviewer(self.view, self.db, self.llm, self.skills)
         self.interviewer.form_file = screening.form_path(self.cfg, self.settings.config_dir)
+        self.interviewer.cfg_rev = self.cfg_rev
+        if self.interviewer.form_file is None:   # anketa fayli yuklanmagan — agent uni so'ramasin
+            self.interviewer.system = prompts.interviewer_system(self.view, self.skills, form_ready=False)
         self.evaluator = Evaluator(self.view, self.db, self.llm, self.skills, lang=self.settings.report_lang)
         self.sourcer = Sourcer(self.view, self.db, self.llm)
         self.intake = Intake(self.llm, self.skills)
@@ -72,6 +92,25 @@ class Recruiter:
         llm = LLM(settings.model, settings.fast_model, db, gemini_key=settings.gemini_api_key,
                   gemini_rpm=settings.gemini_rpm, key_loader=settings.refresh_gemini_key)
         return cls(settings, cfg, db, llm)
+
+    def set_report_lang(self, lang: str) -> None:
+        """Panel tili o'zgarganda hisobot/baholash tili darhol (qayta ishga tushirmasdan) yangilanadi."""
+        if lang and lang != self.settings.report_lang:
+            self.settings.report_lang = lang
+            self._build()
+
+    def live_calls_on(self) -> bool | None:
+        try:
+            from .settings import live_settings
+            return bool(live_settings(self.settings.workspace).get("live_calls"))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def admin_prompt(self, chat: bool = False) -> str:
+        """Rahbar agentining tizim matni — har chaqiruvda JORIY sozlamalardan (manzil render qilingan nusxa)."""
+        return prompts.admin_system(self.view, self.settings.report_lang, chat=chat,
+                                    form_ready=self.interviewer.form_file is not None,
+                                    live_calls=self.live_calls_on())
 
     def reload_config(self) -> None:
         self.cfg = load_config(self.settings.config_dir, allow_empty=True)

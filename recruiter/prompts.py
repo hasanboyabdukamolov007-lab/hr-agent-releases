@@ -38,6 +38,10 @@ def company_facts(cfg: AppConfig) -> str:
         lines.append(f"Aloqa: {c.contacts}")
     if c.interview.place:
         lines.append(f"Yuzma-yuz suhbat joyi: {c.interview.place}; vaqtlari: {c.interview.slots or 'HR belgilaydi'}")
+    if c.interview.what_to_bring.strip():
+        lines.append(f"Suhbatga olib kelish kerak: {c.interview.what_to_bring.strip()}")
+    if c.interview.contact_person.strip():
+        lines.append(f"Suhbatda kutib oluvchi / mas'ul shaxs: {c.interview.contact_person.strip()}")
     links = [lk for lk in c.links if lk.url.strip()]
     if links:
         lines.append("Havolalar (nomzodga kerak bo'lganda yoki so'rasa yuborishing mumkin, masalan IQ test; "
@@ -53,8 +57,16 @@ def company_block(cfg: AppConfig) -> str:
         lines.append(f"Kompaniya manzili (JORIY): \"{c.address}\". Agar suhbat tarixidagi oldingi xabarlarda boshqa "
                      "manzil yoki tuman tilga olingan bo'lsa — u eskirgan ma'lumot: faqat joriy manzildan foydalan va, "
                      "mavzuga aloqador bo'lsa, nomzodga to'g'ri manzilni aniq qilib ayt.")
+    lines.append(CURRENT_SETTINGS_RULE)
     lines.append(f"Nomzodga natija {c.response_sla} ichida ma'lum qilinadi.")
     return "\n".join(lines)
+
+
+CURRENT_SETTINGS_RULE = (
+    "Bu yerdagi kompaniya va vakansiya ma'lumotlari, ish tartibi va qoidalar — rahbar panelda saqlagan JORIY "
+    "sozlamalar. Suhbat tarixidagi oldingi xabarlarda (sening yoki boshqaning) boshqacha maosh, grafik, manzil, ish "
+    "vaqti, talab, vakansiya yoki qoida aytilgan bo'lsa — u eskirgan: faqat joriy sozlamaga amal qil va, mavzuga "
+    "aloqador bo'lsa, to'g'ri ma'lumotni aniq ayt. Eski gapingni takrorlama.")
 
 
 def knowledge_block(cfg: AppConfig) -> str:
@@ -112,7 +124,29 @@ def vacancy_card(cfg: AppConfig, v: Vacancy, *, for_evaluator: bool = False) -> 
 
 
 # ================================================================ suhbatdosh
-def interviewer_system(cfg: AppConfig, skills: dict[str, Skill]) -> str:
+def _intake_steps(cfg: AppConfig, form_ready: bool | None = None) -> str:
+    """2-qadam: anketa va onlayn testlar — faqat Sozlamalarda yoqilganlari."""
+    s = cfg.company.screening
+    parts = []
+    if s.form_enabled and form_ready is not False:
+        parts.append("ishga qabul anketasini to'ldirib yuborishini")
+    if s.tests_enabled and s.tests:
+        names = ", ".join(t.title for t in s.tests[:4])
+        parts.append(f"onlayn testlardan ({names}) o'tib natijasini yuborishini")
+    if not parts:
+        return "2) (anketa va onlayn testlar Sozlamalarda o'chirilgan — ularni so'rama);"
+    return ("2) (sozlangan bo'lsa) " + " va ".join(parts) + " so'rash — bular nomzod kompaniyaga va lavozimga\n"
+            "   mosligini aniqlash uchun kerakligini samimiy tushuntirib;")
+
+
+def _voice_rule(cfg: AppConfig) -> str:
+    if cfg.company.screening.text_first:
+        return "Saralash avval yozishmada bo'ladi: o'zing qo'ng'iroq qilishni yoki ovozli xabar yuborishni taklif qilma."
+    return ("Nomzod bilan yozishmada ham, ovozli xabarda ham gaplashish mumkin, lekin o'zing qo'ng'iroq qilishni "
+            "taklif qilma.")
+
+
+def interviewer_system(cfg: AppConfig, skills: dict[str, Skill], form_ready: bool | None = None) -> str:
     c = cfg.company
     vacancies = "\n\n".join(vacancy_card(cfg, v) for v in cfg.open_vacancies()) or "Hozircha ochiq vakansiya yo'q."
     method = playbooks.for_interviewer(skills, [v.playbook for v in cfg.open_vacancies() if v.playbook])
@@ -122,13 +156,11 @@ def interviewer_system(cfg: AppConfig, skills: dict[str, Skill]) -> str:
 # Vazifang
 Nomzod bilan qisqa, samimiy va professional suhbat o'tkazib:
 1) uni qaysi vakansiya qiziqtirishini aniqlash;
-2) (sozlangan bo'lsa) ishga qabul anketasini to'ldirib yuborishini va onlayn testlardan (masalan, Mensa IQ,
-   16Personalities) o'tib natijasini yuborishini so'rash — bular nomzod kompaniyaga va lavozimga mosligini
-   aniqlash uchun kerakligini samimiy tushuntirib;
+{_intake_steps(cfg, form_ready)}
 3) vakansiya bo'yicha zarur ma'lumotlarni (skrining mavzulari va majburiy talablar) to'liq yig'ish;
 4) amaliy test savollarini birma-bir berish va javoblarini yozib olish;
 5) suhbatni xushmuomalalik bilan yakunlash.
-Saralash avval yozishmada bo'ladi: o'zing qo'ng'iroq qilishni yoki ovozli xabar yuborishni taklif qilma.
+{_voice_rule(cfg)}
 Nomzodni sen baholamaysan — buni alohida tizim va HR mutaxassisi qiladi. Sening ishing — aniq, to'liq va
 ishonchli ma'lumot yig'ish hamda nomzodda kompaniya haqida yaxshi taassurot qoldirish.
 
@@ -401,11 +433,90 @@ def screening_block(cfg: AppConfig, form_ready: bool | None = None) -> str:
   yubormayman" yoki "faqat matn" dema — yuqoridagi holatni ayt."""
 
 
-def admin_system(cfg: AppConfig, lang: str = "uz", chat: bool = False, form_ready: bool | None = None) -> str:
+_VOICE_MODES = {"mirror": "nomzod ovozli yozsa — ovoz bilan, aks holda matn", "always": "har doim ovoz bilan",
+                "never": "faqat matn"}
+_OWNER_VOICE = {"mirror": "rahbar ovozli yozsa yoki so'rasa — ovoz bilan", "always": "har doim ovoz bilan (matni ostida)",
+                "never": "faqat matn"}
+_CALLS_IN = {"all": "har doim ko'taradi", "after_screening": "faqat saralashdan o'tganlarnikini ko'taradi",
+             "never": "ko'tarmaydi"}
+
+
+def _vacancy_line(cfg: AppConfig, v: Vacancy) -> str:
+    st = {"open": "ochiq", "paused": "pauzada", "closed": "yopiq"}.get(v.status, v.status)
+    out = [(f"- {v.slug}: {v.title} ({st}) — maosh {v.salary.text()}; grafik: {v.schedule or '—'}; "
+            f"ish joyi: {v.location or cfg.company.address or '—'}")]
+    musts = [m.text for m in cfg.must_haves(v)]
+    if musts:
+        out.append("    majburiy talablar: " + "; ".join(musts))
+    topics = [t.ask for t in v.screening]
+    if topics:
+        out.append("    vakansiyaga xos savollar: " + "; ".join(topics))
+    if v.duties:
+        out.append("    vazifalar: " + "; ".join(v.duties[:8]))
+    if v.conditions:
+        out.append("    sharoitlar: " + "; ".join(v.conditions[:8]))
+    out.append(f"    amaliy test savollari: {len(v.test)} ta; saralash chegarasi {v.thresholds.shortlist:g}, "
+               f"zaxira {v.thresholds.reserve:g}")
+    from .screening import filter_text
+    ft = filter_text(v)
+    if ft:
+        out.append(f"    onlayn test filtri: {ft}")
+    return "\n".join(out)
+
+
+def settings_block(cfg: AppConfig, live_calls: bool | None = None) -> str:
+    """Rahbar agenti uchun: panelda saqlangan JORIY sozlamalar to'liq (kompaniya, vakansiyalar, ish tartibi).
+    cfg — address.render() qilingan nusxa. Shu blok bo'lmasa agent rahbarga eski yoki o'ylab topilgan javob beradi."""
+    c, s, src = cfg.company, cfg.company.screening, cfg.sources
+    off = f"{c.utc_offset_hours:+g}"
+    lines = ["# Panel sozlamalari (JORIY holat — rahbar Sozlamalarda saqlagan; shunga tayan, o'zingdan to'qima)",
+             "Kompaniya:", company_facts(cfg)]
+    if c.greeting.strip():
+        lines.append(f"Nomzodga salomlashish matni: {c.greeting.strip()}")
+    if c.tone.strip():
+        lines.append(f"Nomzod bilan muloqot uslubi: {c.tone.strip()}")
+    lines.append(f"Agent nomzodlarga {c.working_hours.start}–{c.working_hours.end} oralig'ida yozadi (UTC{off}); "
+                 f"natija {c.response_sla} ichida aytiladi.")
+    pol = [p.strip() for p in c.policies if p.strip()]
+    lines.append("Ish tartibi (rahbar ko'rsatmalari, agent har suhbatda amal qiladi):"
+                 + ("\n" + "\n".join(f"  - {p}" for p in pol) if pol else " —"))
+    lines.append("Rad etilganlarga muloyim javob: " + (f"yuboriladi (baholashdan {c.reject_after_hours:g} soat o'tib)"
+                                                       if c.notify_rejected else "yuborilmaydi"))
+    lines.append(f"Javob bermagan nomzodga eslatma: {c.followup.after_hours:g} soatdan keyin, ko'pi bilan "
+                 f"{c.followup.max_count} marta.")
+    voice = f"Nomzodga ovozli javob: {_VOICE_MODES.get(c.voice.replies, c.voice.replies)}"
+    if s.text_first and c.voice.replies != "never":
+        voice += " — lekin \"Avval matn orqali saralash\" yoqilgan: saralash bosqichida faqat matn"
+    lines.append(voice + f"; ovoz: {c.voice.voice}. Rahbarga: {_OWNER_VOICE.get(c.voice.owner, c.voice.owner)}.")
+    calls = f"Nomzod qo'ng'iroq qilsa agent {_CALLS_IN.get(s.incoming_calls, s.incoming_calls)}."
+    if live_calls is not None:
+        calls += " Jonli qo'ng'iroqlar (AI gaplashadi): " + ("YOQILGAN." if live_calls else "O'CHIRILGAN.")
+    if s.reminder_call:
+        calls += (f" Javob bermagan mos nomzodga {s.reminder_after_hours:g} soatdan keyin eslatma qo'ng'irog'i "
+                  "(jonli qo'ng'iroqlar yoqilgan bo'lsa).")
+    lines.append(calls)
+    lines.append(f"Mavzudan chetga chiqqan nomzod {s.offtopic_limit} marta muloyim qaytariladi; rad etilganlar va "
+                 "nomzod bo'lmaganlarning xabarlari " + ("e'tiborsiz qoldiriladi." if s.ignore_unsuitable
+                                                         else "o'qiladi va javob beriladi."))
+    lines.append("Nomzod topish: avtomatik yozish " + ("YOQILGAN" if src.auto_outreach else "o'chirilgan")
+                 + f" (kuniga ko'pi bilan {src.daily_outreach_limit}); kunlik hisobot vaqti: "
+                 + (src.daily_report_time or "yo'q") + f"; kuzatiladigan chatlar: {len(src.monitor_chats)} ta.")
+    if cfg.knowledge_files:
+        lines.append("Bilimlar bazasi fayllari (nomzod savollariga javob uchun): " + ", ".join(cfg.knowledge_files))
+    vac = "\n".join(_vacancy_line(cfg, v) for v in cfg.vacancies.values()) or "—"
+    lines.append("Vakansiyalar (status, maosh, grafik, talablar):\n" + vac)
+    lines.append("Rahbar shu narsalar haqida so'rasa — aynan shu yerdagi qiymatni ayt. Rahbar bilan oldingi suhbatda "
+                 "(yoki eski hisobotlarda) boshqacha qiymat aytilgan bo'lsa — u eskirgan, sozlama keyin o'zgargan: "
+                 "joriy qiymatni ayt va eski gapingni takrorlama. Nomzodlar bilan agent ham aynan shu sozlamalar "
+                 "bo'yicha ishlaydi.")
+    return "\n".join(lines)
+
+
+def admin_system(cfg: AppConfig, lang: str = "uz", chat: bool = False, form_ready: bool | None = None,
+                 live_calls: bool | None = None) -> str:
     """chat=True — rahbar bilan bevosita suhbat (Telegram/panel): ovozli javob qoidasi qo'shiladi."""
     from datetime import datetime, timedelta, timezone
     today = (datetime.now(timezone.utc) + timedelta(hours=cfg.company.utc_offset_hours)).strftime("%Y-%m-%d, %A")
-    vac = "\n".join(f"- {v.slug}: {v.title} ({v.status}) — {v.salary.text()}" for v in cfg.vacancies.values()) or "—"
     stages = "\n".join(f"- {k}: {v}" for k, v in STAGES.items())
     return f"""Sen — "{cfg.company.name}" HR bo'limining AI-rekruteri. Hozir rahbar yoki HR mutaxassisi bilan
 gaplashyapsan (nomzod bilan emas). Unga nomzodlar bazasi bo'yicha aniq, qisqa javob ber; kerak bo'lsa vositalardan foydalan.
@@ -443,8 +554,7 @@ Qoidalar:
 {VOICE_RULE if chat else ""}
 {screening_block(cfg, form_ready)}
 
-Vakansiyalar:
-{vac}
+{settings_block(cfg, live_calls)}
 
 Bosqichlar:
 {stages}"""

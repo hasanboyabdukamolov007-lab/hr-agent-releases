@@ -233,7 +233,7 @@ async function startShell() {
     if (e.status === 409) { $("#app").innerHTML = `<div class="auth"><div class="card"><div class="notice bad">${t("err.no_workspace")}</div></div></div>`; return; }
     throw e;
   }
-  S.hotkeys = {...DEFAULT_KEYS, ...(S.me.hotkeys || {})};
+  S.hotkeys = mergeKeys(S.me.hotkeys);
   $("#app").innerHTML = `<div class="shell">
     <aside class="side">
       <div class="brand"><img src="/static/icon.svg" alt=""><div><b>HR-Agent</b><span id="co-name">${esc(S.me.company)}</span></div></div>
@@ -305,22 +305,86 @@ function route() {
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
 // ------------------------------------------------------------------ tugmalar
-const DEFAULT_KEYS = {cmd: " ", pause: "0", shortlist: "1", invite: "2", reject: "3", next: "j", prev: "k", search: "/", help: "?"};
-const KEY_ACTIONS = ["cmd", "pause", "shortlist", "invite", "reject", "next", "prev", "search", "help"];
+// voice va cmd bitta tugmada bo'lishi mumkin (standart — Probel): bosib turish = ovozli xabar, qisqa bosish = buyruq qatori
+const DEFAULT_KEYS = {voice: " ", cmd: " ", chat: "c", acts: "b", vo: "v", pause: "0", shortlist: "1", invite: "2", reject: "3",
+  next: "j", prev: "k", search: "/", help: "?"};
+const KEY_ACTIONS = ["voice", "cmd", "chat", "acts", "vo", "pause", "shortlist", "invite", "reject", "next", "prev", "search", "help"];
+const SHARED_KEYS = [["voice", "cmd"]];   // bir tugmada birga ishlay oladigan juftlar
+const HOLD_MS = 250;                       // shundan uzoq bosib turilsa — ovoz yozish boshlanadi
+const PTT = {key: null, timer: null, started: false, released: false, fromInput: false};
+function pttDown(e, fromInput) {
+  if (e.repeat || PTT.key) return;
+  PTT.key = e.key; PTT.started = false; PTT.released = false; PTT.fromInput = fromInput;
+  PTT.timer = setTimeout(pttBegin, HOLD_MS);
+}
+async function pttBegin() {
+  PTT.timer = null;
+  if (!PTT.key || PTT.released) return;
+  PTT.started = true;
+  if (CHAT.busy) { toast(t("act.wait")); return; }
+  if (S.page !== "chat") { go("#/chat"); await new Promise((r) => setTimeout(r, 200)); }
+  actClose();
+  await recStart();
+  if (PTT.released && CHAT.rec) recStop(true);   // tugma ruxsatdan oldin qo'yib yuborilgan bo'lsa ham yuboriladi
+  if (!PTT.key) return;
+  const h = $("#pc-rec .muted"); if (h && CHAT.rec) h.textContent = t("chat.recording_hold");
+}
+function pttUp() {
+  if (!PTT.key) return false;
+  const tap = !PTT.started;
+  clearTimeout(PTT.timer); PTT.timer = null;
+  PTT.released = true; PTT.key = null;
+  if (!tap) { if (CHAT.rec) recStop(true); return true; }
+  if (PTT.fromInput) return true;
+  if ((S.hotkeys.cmd || "") === (S.hotkeys.voice || "")) openCommand();
+  else if (CHAT.rec) recStop(true);                 // alohida ovoz tugmasi: qisqa bosish — yozishni boshlash / yuborish
+  else { if (S.page !== "chat") go("#/chat"); setTimeout(recStart, S.page === "chat" ? 0 : 200); }
+  return true;
+}
+window.addEventListener("blur", () => { if (PTT.key) pttUp(); });
+document.addEventListener("keyup", (e) => {
+  if (PTT.key && e.key.toLowerCase() === PTT.key.toLowerCase()) { e.preventDefault(); pttUp(); }
+});
+// Saqlangan tugmalar + yangi standartlar; foydalanuvchi o'zi band qilgan tugma yangi amalga berilmaydi
+function mergeKeys(saved) {
+  const own = {...(saved || {})}, out = {...DEFAULT_KEYS, ...own};
+  const used = new Set(Object.entries(own).map(([, v]) => (v || "").toLowerCase()));
+  for (const a of Object.keys(DEFAULT_KEYS)) {
+    if (a in own) continue;
+    const k = DEFAULT_KEYS[a];
+    const pair = SHARED_KEYS.find((p) => p.includes(a));
+    const partner = pair && pair.find((x) => x !== a);
+    if (used.has(k) && !(partner && (own[partner] ?? DEFAULT_KEYS[partner]) === k)) out[a] = "";
+  }
+  return out;
+}
 function keyLabel(k) { return k === " " ? t("keys.space") : (k || "").toUpperCase(); }
 function typing(e) {
   const el = e.target;
   return el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if (modalOpen()) { closeModal(); e.preventDefault(); } return; }
-  if (!S.user || !S.me || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (modalOpen()) return;
+  if (e.key === "Escape") {
+    if (CHAT.rec) { PTT.key = null; clearTimeout(PTT.timer); recStop(false); e.preventDefault(); return; }
+    if (modalOpen()) { closeModal(); e.preventDefault(); } return;
+  }
+  if (!S.user || !S.me || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (PTT.key && e.key.toLowerCase() === PTT.key.toLowerCase()) { e.preventDefault(); return; }   // bosib turilgan tugma takrori
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const H = S.hotkeys;
   const is = (a) => (H[a] || "").toLowerCase() === k;
+  // Suhbat maydoni bo'sh bo'lsa — ovoz tugmasini bosib turib gapirish mumkin (qisqa bosish hech narsa qilmaydi)
+  if (typing(e)) {
+    if (is("voice") && e.target.id === "pc-in" && !e.target.value && !e.isComposing) { e.preventDefault(); pttDown(e, true); }
+    return;
+  }
+  if (modalOpen()) return;
   let done = true;
-  if (is("cmd")) openCommand();
+  if (is("voice")) pttDown(e, false);
+  else if (is("cmd")) openCommand();
+  else if (is("chat")) go("#/chat");
+  else if (is("acts")) { if (S.page === "chat") { $("#pc-act")?.classList.contains("hidden") ? actOpen() : actClose(); } else { go("#/chat"); setTimeout(() => actOpen(), 150); } }
+  else if (is("vo") && S.page === "chat") voSet(!CHAT.voiceNext);
   else if (is("help")) showKeys();
   else if (is("pause")) togglePause();
   else if (is("next") || k === "ArrowDown") moveSel(1);
@@ -358,10 +422,12 @@ function hotAction(a) {
   }
 }
 function showKeys() {
-  const rows = [["cmd", "keys.cmd"], ["pause", "keys.pause"], ["shortlist", "keys.shortlist"], ["invite", "keys.invite"],
+  const same = (S.hotkeys.cmd || "") === (S.hotkeys.voice || "");
+  const rows = [["voice", same ? "keys.voice_hold" : "keys.voice"], ["cmd", same ? "keys.cmd_tap" : "keys.cmd"], ["chat", "keys.chat"],
+    ["acts", "keys.acts"], ["vo", "keys.vo"], ["pause", "keys.pause"], ["shortlist", "keys.shortlist"], ["invite", "keys.invite"],
     ["reject", "keys.reject"], ["next", "keys.next"], ["prev", "keys.prev"], ["search", "keys.search"], ["help", "keys.help"]];
-  modal(t("keys.title"), `<div class="keys">${rows.map(([a, k]) => `<kbd>${keyLabel(S.hotkeys[a])}</kbd><span>${t(k)}</span>`).join("")}
-    <kbd>Enter</kbd><span>${t("keys.enter")}</span><kbd>Esc</kbd><span>${t("keys.esc")}</span></div>
+  modal(t("keys.title"), `<div class="keys">${rows.filter(([a]) => S.hotkeys[a]).map(([a, k]) => `<kbd>${keyLabel(S.hotkeys[a])}</kbd><span>${t(k)}</span>`).join("")}
+    <kbd>Enter</kbd><span>${t("keys.enter")}</span><kbd>Esc</kbd><span>${t("keys.esc")} · ${t("keys.esc_rec")}</span></div>
     <div class="faint small">${t("keys.custom")}</div>`);
 }
 
@@ -631,7 +697,7 @@ async function pageChat() {
         <button type="button" class="pc-vo" id="pc-vo" aria-pressed="false" title="${t("act.vo_title")}">${icon("speaker")}<span>${t("act.vo")}</span></button>
         <button type="submit" class="pc-send" id="pc-send" title="${t("chat.send")}" aria-label="${t("chat.send")}">${icon("send")}</button>
       </div>
-      <div class="pchat-hint faint">${t("chat.keys")}</div>
+      <div class="pchat-hint faint">${esc(t("chat.keys", {v: keyLabel(S.hotkeys.voice), b: keyLabel(S.hotkeys.acts)}))}</div>
     </form>
   </div>`;
   const inp = $("#pc-in");
@@ -1924,13 +1990,14 @@ function setInterface(el) {
       if (e.key === "Escape") return inp.blur();
       if (e.key.length !== 1) return;
       const k = e.key.toLowerCase();
-      const clash = Object.entries(keys).find(([a, v]) => v === k && a !== inp.dataset.k);
+      const shared = (a, b) => SHARED_KEYS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+      const clash = Object.entries(keys).find(([a, v]) => v === k && a !== inp.dataset.k && !shared(a, inp.dataset.k));
       if (clash) { toast(t("keys.clash", {a: t("keys." + clash[0])}), "bad"); return; }
       keys[inp.dataset.k] = k; inp.blur();
     };
   });
   $("#k-save").onclick = async (e) => {
-    if (await act(e.currentTarget, () => api("/api/me", {body: {hotkeys: keys}}), t("common.saved"))) { S.hotkeys = {...DEFAULT_KEYS, ...keys}; startShell().then(() => go("#/settings/interface")); }
+    if (await act(e.currentTarget, () => api("/api/me", {body: {hotkeys: keys}}), t("common.saved"))) { S.hotkeys = mergeKeys(keys); startShell().then(() => go("#/settings/interface")); }
   };
   $("#k-reset").onclick = async (e) => {
     if (await act(e.currentTarget, () => api("/api/me", {body: {hotkeys: {}}}), t("common.saved"))) { S.hotkeys = {...DEFAULT_KEYS}; startShell().then(() => go("#/settings/interface")); }
