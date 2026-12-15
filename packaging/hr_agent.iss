@@ -10,7 +10,7 @@
 #endif
 #define AppName "HR-Agent"
 #define AppVersion AppVer
-#define AppPublisher "ALCANA"
+#define AppPublisher "HR-Agent"
 ; recruiter/__main__.py INSTANCE_MUTEX bilan bir xil bo'lishi shart
 #define AppRunningMutex "HR-Agent-App-Running"
 

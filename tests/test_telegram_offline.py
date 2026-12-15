@@ -149,7 +149,7 @@ async def main() -> int:
         sent.append(("text", {"text": text}))
         return NS(chat_id=501, id=900 + len(sent))
 
-    async def fake_tts(_s, text, voice="Kore"):
+    async def fake_tts(_s, text, voice="Kore", _db=None):
         return b"\x00\x10" * 24000, 24000          # 1 soniyalik PCM
 
     async def no_tts(*_a, **_k):

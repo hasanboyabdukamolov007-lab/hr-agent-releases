@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -102,7 +103,26 @@ TOOLS = [
           {"instruction": {"type": "string", "description": "rahbar ko'rsatmasi, uning so'zlariga yaqin"}}),
     _tool("apply_config_change", "Tayyorlangan sozlama taklifini saqlash (confirm=true) yoki bekor qilish (false). "
           "FAQAT rahbar aniq tasdiqlagandan keyin.", {"confirm": {"type": "boolean"}}),
+    _tool("voice_reply", "Rahbar javobni, hisobotni yoki xabarnomalarni O'ZIGA ovozli xabar qilib yuborishni "
+          "so'raganda chaqir (nomzodlarga emas). Javobing ovozli xabar bo'lib, matni ostida yuboriladi — shuning "
+          "uchun 'ovoz yubora olmayman' dema. mode: 'once' — faqat shu javob; 'always' — bundan keyin barcha javob va "
+          "xabarnomalar ovozli; 'mirror' — rahbar ovoz yuborganda ovoz bilan; 'never' — ovozli xabarni o'chirish.",
+          {"mode": {"type": "string", "enum": ["once", "always", "mirror", "never"]}}),
 ]
+
+# Rahbar "ovozli yubor / голосом / voice" deb so'radimi (AI vositani chaqirmasa ham ovoz ketadi)
+_VOICE_WORD = r"(?:ovozli|ovozda|ovoz bilan|голосов\w*|голосом|voice|audio)"
+_VOICE_VERB = (r"(?:yubor|jo['ʻ’`]?nat|ayt|gapir|javob|o['ʻ’`]?qi|tashla|send|reply|tell|read|отправ|пришл|скаж|"
+               r"ответ|расскаж|прочит)")
+_VOICE_ASK = re.compile(rf"{_VOICE_WORD}\W+(?:\w+\W+){{0,3}}?{_VOICE_VERB}|"
+                        rf"{_VOICE_VERB}\w*\W+(?:\w+\W+){{0,3}}?{_VOICE_WORD}", re.I)
+_ABOUT_CANDIDATE = re.compile(r"nomzod|candidate|кандидат|#\d|\b\d+-", re.I)
+
+
+def asks_for_voice(text: str) -> bool:
+    """Rahbar javobni o'ziga ovozli xabar qilib so'rayaptimi (nomzodga ovoz yuborish so'rovi emas)."""
+    t = text or ""
+    return bool(_VOICE_ASK.search(t)) and not _ABOUT_CANDIDATE.search(t)
 
 
 def candidate_details(rec: "Recruiter", cid: int, n_messages: int = 30, chars: int = 1500) -> dict | None:
@@ -169,6 +189,7 @@ PLAN_ADMIN_TOOLS = {"create_plan", "revise_plan", "approve_plan", "cancel_plan",
 class AdminReply:
     text: str
     files: list[Path] = field(default_factory=list)
+    voice: bool = False   # rahbarga ovozli xabar qilib yuborilsin (matni ostida)
 
 
 class AdminAgent:
@@ -248,9 +269,12 @@ class AdminAgent:
                     return AdminReply(planner.format_plan(plan, with_results=True))
                 fn = {"/reja_ok": planner.approve, "/reja_bekor": planner.cancel, "/reja_davom": planner.resume,
                       "/reja_pauza": planner.pause}[cmd]
+                before = (rec.db.get_plan(pid) or {}).get("status")
                 plan = fn(rec, pid)
             except ValueError as e:
                 return AdminReply(str(e))
+            if cmd == "/reja_ok" and before == "waiting_owner":
+                return AdminReply(f"Reja #{pid}: qadamingiz qabul qilindi — keyingi qadamlarni davom ettiryapman.")
             msg = {"/reja_ok": "tasdiqlandi — bajarishni boshladim. Har bir natijani yozib boraman.",
                    "/reja_bekor": "bekor qilindi.", "/reja_davom": "davom ettirilmoqda.",
                    "/reja_pauza": "pauza qilindi."}[cmd]
@@ -286,14 +310,23 @@ class AdminAgent:
             return AdminReply(await cleanup.confirm(self.rec))
         q = self.quick(text)
         if q is not None:
+            q.voice = q.voice or asks_for_voice(text)
             return q
         files: list[Path] = []
         plan_texts: list[str] = []
+        voice = [asks_for_voice(text)]
         hist_key = f"admin_history:{owner_key}"
         history: list[dict] = self.rec.db.kv_get(hist_key, [])
         messages = [*history, {"role": "user", "content": text}]
 
         async def handler(name: str, args: dict) -> str:
+            if name == "voice_reply":
+                mode = str(args.get("mode") or "once")
+                voice[0] = mode != "never"
+                if mode != "once":
+                    self.rec.set_owner_voice(mode)
+                return ("Javobing ovozli xabar bo'lib yuboriladi (matni ostida). Uni og'zaki uslubda, qisqa yoz."
+                        if voice[0] else "Ovozli xabar o'chirildi — faqat matn yuboriladi.")
             if name in PLAN_ADMIN_TOOLS:
                 out, shown = await self._plan_tool(name, args)
                 if shown:
@@ -313,7 +346,7 @@ class AdminAgent:
         history = [*history, {"role": "user", "content": text},
                    {"role": "assistant", "content": (answer or "—")[:3000]}]
         self.rec.db.kv_set(hist_key, history[-2 * HISTORY_TURNS:])
-        return AdminReply(answer or "Bajarildi.", files)
+        return AdminReply(answer or "Bajarildi.", files, voice=voice[0])
 
     async def _plan_tool(self, name: str, a: dict) -> tuple[str, str]:
         """(AI uchun natija, rahbarga o'zgarishsiz ko'rsatiladigan reja matni yoki "")."""
@@ -417,7 +450,12 @@ class AdminAgent:
                 return "Dedlayn sanasi noto'g'ri (YYYY-MM-DD kerak).", []
             t = db.add_task(a["vacancy"], int(a.get("headcount") or 1), a["deadline"], note=a.get("note", ""),
                             created_by=self._owner)
-            return f"Topshiriq #{t['id']} yaratildi: {a['vacancy']} ×{t['headcount']}, dedlayn {t['deadline']}.", []
+            from . import hiring
+            left = (date.fromisoformat(t["deadline"]) - hiring._today(rec)).days
+            warn = (f" DIQQAT: dedlaynga {max(left, 0)} kun — yangi nomzodlarni topish, javob olish va saralash odatda "
+                    "2–3 kun oladi. Rahbarga buni ochiq ayt va ko'proq muddat so'ra; natija yo'q bo'lsa «bajarildi» "
+                    "dema.") if left < 2 else ""
+            return f"Topshiriq #{t['id']} yaratildi: {a['vacancy']} ×{t['headcount']}, dedlayn {t['deadline']}.{warn}", []
         if name == "reject_candidate":
             cid = int(a["candidate_id"])
             if not db.get_candidate(cid):

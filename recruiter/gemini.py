@@ -19,6 +19,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from .llm_errors import LLMError, LLMQuotaError, LLMSetupError
+from .pricing import usage_parts
 
 log = logging.getLogger("recruiter.gemini")
 T = TypeVar("T", bound=BaseModel)
@@ -234,11 +235,10 @@ class GeminiBackend:
                 continue
             if r.status_code == 200:
                 data = r.json()
-                u = data.get("usageMetadata") or {}
                 if self.record:
-                    self.record(model, purpose, int(u.get("promptTokenCount", 0)),
-                                int(u.get("candidatesTokenCount", 0)) + int(u.get("thoughtsTokenCount", 0)),
-                                int(u.get("cachedContentTokenCount", 0)))
+                    u = usage_parts(data.get("usageMetadata"))
+                    extra = {k: u[k] for k in ("audio_in", "audio_out") if u[k]}   # audio bo'lsa (narxi boshqa)
+                    self.record(model, purpose, u["inp"], u["out"], u["cached"], **extra)
                 return data
             try:
                 err = r.json().get("error", {})

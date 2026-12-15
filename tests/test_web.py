@@ -82,7 +82,7 @@ def test_simulator_voice_reply():
     client, rec = setup_agent()
     mock_gemini(rec)
 
-    async def fake_tts(_s, text, voice="Kore"):
+    async def fake_tts(_s, text, voice="Kore", _db=None):
         assert voice == rec.cfg.company.voice.voice
         return b"\x00\x00" * 2400, 24000
     orig = media.synthesize

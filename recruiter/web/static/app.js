@@ -65,6 +65,20 @@ async function act(btn, fn, okMsg) {
 // ------------------------------------------------------------------ formatlash
 function parseDate(s) { if (!s) return null; const d = new Date(s); return isNaN(d) ? null : d; }
 const pad = (n) => String(n).padStart(2, "0");
+function usd(v) {
+  v = +v || 0;
+  return v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+}
+function costCard(c) {
+  const k = c.by_kind || {};
+  const row = (label, v, extra = "") => `<div class="cost-row"><span class="grow">${label}${extra ? ` <span class="faint">${extra}</span>` : ""}</span><b>${usd(v)}</b></div>`;
+  const est = (c.estimated || []).length ? `<div class="small faint" style="margin-top:4px">${esc(t("cost.estimated", {models: c.estimated.join(", ")}))}</div>` : "";
+  return `<div class="card cost-card"><div class="card-h"><h2 class="grow">${t("cost.title")}</h2><span class="faint small">${t("home.today")}: ${usd(c.today)}</span></div>
+    <div class="cost-main"><div><div class="faint small">${t("cost.month")}</div><b>${usd(c.month)}</b></div>
+      <div class="cost-fc"><div class="faint small">${t("cost.forecast")}</div><span>≈ ${usd(c.forecast)}</span></div></div>
+    <div class="cost-rows">${row(t("cost.text"), k.text)}${row(t("cost.voice"), k.voice)}${row(t("cost.calls"), k.calls, c.call_minutes ? t("cost.minutes", {n: c.call_minutes}) : "")}</div>
+    <div class="cost-note small faint">${esc(t("cost.note", {date: c.checked || ""}))}${est}</div></div>`;
+}
 function fmtTime(s) {
   const d = parseDate(s); if (!d) return "";
   const now = new Date(), diff = (now - d) / 1000;
@@ -176,7 +190,7 @@ function renderAuth() {
     <form id="auth-f">
       ${setup ? `
         <label class="f">${t("auth.company")}<input class="input" name="company" required maxlength="120" placeholder="${t("auth.company_ph")}"></label>
-        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x, x === "alcana")).join("")}</select></label>` : ""}
+        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x)).join("")}</select></label>` : ""}
         <label class="f">${t("auth.name")}<input class="input" name="name" required maxlength="80"></label>` : ""}
       <label class="f">${t("auth.username")}<input class="input" name="username" required autocomplete="username" minlength="2" maxlength="40"></label>
       <label class="f">${t("auth.password")}${setup ? `<span class="hint">${t("auth.password_hint")}</span>` : ""}<input class="input" type="password" name="password" required autocomplete="${setup ? "new-password" : "current-password"}" minlength="${setup ? 6 : 1}"></label>
@@ -401,6 +415,10 @@ function setTheme(v, save = true) {
 const EVENT_KINDS = ["created", "stage", "evaluated", "eval_error", "ai_error", "ai_paused", "human_takeover", "max_turns", "vacancy",
   "lead", "lead_skipped", "lead_no_contact", "outreach", "outreach_error", "outreach_approved", "rejection_sent", "post_draft", "post_drafted", "post_sent", "post_failed", "task", "handoff", "config_applied", "ai_setup"];
 function evLabel(kind) { const k = "ev." + kind; const s = t(k); return s === k ? kind : s; }
+function evDetail(e) {   // "plan" yozuvi: "#3 waiting_owner" → "#3 Sizning qadamingiz kutilmoqda"
+  const m = e.kind === "plan" && /^(#\d+) (\w+)$/.exec(e.detail || "");
+  return m ? `${m[1]} ${t("plan.st_" + m[2])}` : e.detail;
+}
 async function pageHome() {
   const c = $("#content");
   c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
@@ -433,8 +451,8 @@ async function pageHome() {
       </div>
       <div class="col gap-lg">
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.activity")}</h2></div>
-          <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(e.detail.slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
-        <div class="card cost"><span class="grow">${t("home.cost", {days: ov.cost.days})}</span><b>$${ov.cost.usd}</b><span>${t("home.today")}: $${ov.cost.today_usd}</span></div>
+          <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(evDetail(e).slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
+        ${costCard(ov.cost)}
       </div>
     </div>`;
   $("#h-new").onclick = taskModal;
@@ -486,10 +504,10 @@ async function pageTasks() {
 }
 
 // ------------------------------------------------------------------ rahbar topshiriqlari (reja bilan)
-const PLAN_ICON = {pending: "○", running: "◐", waiting: "⏳", done: "✓", failed: "✗", manual: "👤", skipped: "–"};
-const PLAN_BADGE = {needs_info: "warn", awaiting_approval: "warn", running: "", paused: "", blocked: "bad", done: "ok", cancelled: ""};
+const PLAN_ICON = {pending: "○", running: "◐", waiting: "⏳", done: "✓", failed: "✗", manual: "👤", owner_wait: "👤⏳", skipped: "–"};
+const PLAN_BADGE = {needs_info: "warn", awaiting_approval: "warn", waiting_owner: "warn", running: "", paused: "", blocked: "bad", done: "ok", cancelled: ""};
 function planCard(p) {
-  const st = p.status, active = ["needs_info", "awaiting_approval", "running", "paused", "blocked"].includes(st);
+  const st = p.status, active = ["needs_info", "awaiting_approval", "waiting_owner", "running", "paused", "blocked"].includes(st);
   const steps = (p.steps || []).map((s) => {
     const tag = s.needs_approval ? " 🔒" : s.kind === "manual" ? ` <span class="faint">(${t("plan.manual")})</span>` : s.kind === "wait" ? ` <span class="faint">(${t("plan.wait")})</span>` : "";
     return `<li><span title="${esc(s.status)}">${PLAN_ICON[s.status] || "○"}</span> <b>${esc(s.title)}</b>${tag}
@@ -498,6 +516,7 @@ function planCard(p) {
   const qs = st === "needs_info" && (p.questions || []).length ? `<div class="notice small"><b>${t("plan.questions")}:</b><ol style="margin:6px 0 0 18px;padding:0">${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : "";
   const btns = [];
   if (st === "awaiting_approval") btns.push(`<button class="btn sm primary" data-pa="approve">${t("plan.approve")}</button>`);
+  if (st === "waiting_owner") btns.push(`<button class="btn sm primary" data-pa="approve">${t("plan.owner_done")}</button>`);
   if (st === "running") btns.push(`<button class="btn sm" data-pa="pause">${t("plan.pause")}</button>`);
   if (st === "paused" || st === "blocked") btns.push(`<button class="btn sm primary" data-pa="resume">${t("plan.resume")}</button>`);
   if (active) btns.push(`<button class="btn sm bad" data-pa="cancel">${t("plan.cancel")}</button>`);
@@ -508,8 +527,9 @@ function planCard(p) {
     <div style="margin:6px 0"><span class="faint small">${t("plan.understood")}:</span> ${esc(p.understood || p.instruction)}</div>
     ${qs}${steps ? `<ol style="list-style:none;margin:6px 0;padding:0;display:grid;gap:6px">${steps}</ol>` : ""}
     ${p.success ? `<div class="small muted">${t("plan.success")}: ${esc(p.success)}</div>` : ""}
+    ${p.deadline ? `<div class="small muted">${t("plan.deadline")}: <b>${esc(p.deadline)}</b></div>` : ""}
     ${st === "awaiting_approval" && (p.steps || []).some((s) => s.needs_approval) ? `<div class="hint small">${t("plan.approve_hint")}</div>` : ""}
-    ${p.result && st === "done" ? `<div class="notice small" style="white-space:pre-wrap">${esc(p.result)}</div>` : ""}
+    ${p.result && (st === "done" || st === "blocked") ? `<div class="notice small" style="white-space:pre-wrap">${esc(p.result)}</div>` : ""}
     ${active ? `<div class="row" style="margin-top:8px"><input class="input" data-pr placeholder="${esc(t("plan.answer_ph"))}"><button class="btn sm" data-pa="revise">${t("plan.revise")}</button></div>` : ""}
     ${btns.length ? `<div class="row wrap" style="margin-top:8px">${btns.join("")}</div>` : ""}
     ${pr.total ? `<div class="bar ${st === "blocked" ? "bad" : st === "done" ? "ok" : ""}"><i style="width:${Math.max(2, Math.round(100 * pr.done / pr.total))}%"></i></div>` : ""}</div>`;
@@ -1116,21 +1136,23 @@ function setVoice(el, st) {
   };
   el.innerHTML = cardSec(t("voice.title"), t("voice.sub"), `
     <label class="f">${t("voice.mode")}<div class="seg" id="vm">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.replies ? "on" : ""}">${t("voice.m_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.mode_hint")}</span></label>
+    <label class="f">${t("voice.owner")}<div class="seg" id="vo">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.owner ? "on" : ""}">${t("voice.o_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.owner_hint")}</span></label>
     <div class="row between"><b>${t("voice.choose")}</b><div class="seg" id="vgf"><button data-g="" class="on">${t("common.all")}</button><button data-g="f">${t("voice.f")}</button><button data-g="m">${t("voice.m")}</button></div></div>
     <div class="voice-grid" id="vg"></div>
     <label class="f">${t("voice.sample")}<div class="row"><input class="input" id="v-text" placeholder="${t("voice.sample_ph")}"><button class="btn" id="v-play">▶ ${t("voice.listen")}</button></div></label>
     <audio id="v-audio" class="hidden"></audio>
     <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="live-box"></div>`;
   setLive($("#live-box", el));
-  let mode = v.replies;
+  let mode = v.replies, owner = v.owner || "mirror";
   $$("#vm button").forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#vm button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $$("#vo button").forEach((b) => b.onclick = () => { owner = b.dataset.m; $$("#vo button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#vgf button").forEach((b) => b.onclick = () => { gender = b.dataset.g; $$("#vgf button").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
   const preview = async (name, btn) => {
     const r = await act(btn, () => api("/api/voice/preview", {body: {voice: name, text: $("#v-text").value}}));
     if (r) { const a = $("#v-audio"); a.src = r.audio; a.play(); }
   };
   $("#v-play").onclick = (e) => preview(sel, e.currentTarget);
-  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel}}), t("common.saved"));
+  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel, owner}}), t("common.saved"));
   draw();
 }
 
