@@ -113,6 +113,8 @@ Agar winget bo‘lmasa: python.org’dan **Python 3.12** (3.13/3.14 emas) va jrs
 
 GitHub’ga yuklasangiz, `.github/workflows/build-windows.yml` o‘rnatuvchini avtomatik yig‘adi (Actions → «Windows o‘rnatuvchi» → Run workflow).
 
+**Reliz chiqarish (buyruqsiz):** `recruiter/__init__.py` dagi versiyani oshiring va main’ga qo‘shing. Keyin GitHub’da Actions → «Windows o‘rnatuvchi» → **Run workflow** → tarmoq `main`, «Reliz chiqarish» belgisini qo‘ying → **Run workflow**. Testlar o‘tsa, o‘rnatuvchi yig‘iladi va `vX.Y.Z` reliz (exe va sha256) chiqadi; o‘rnatilgan ilovalar uni o‘zi yuklab oladi. Bu versiya avval chiqarilgan bo‘lsa, ish to‘xtaydi va hech narsa o‘zgarmaydi.
+
 Dasturchilar uchun: `python -m recruiter` — ish stoli oynasi (`--background` — oynasiz, faqat belgi), `python -m recruiter serve --port 8765` — faqat server (brauzerda ochiladi), `python -m pytest tests` — testlar.
 
 ## Tekshirilishi kerak

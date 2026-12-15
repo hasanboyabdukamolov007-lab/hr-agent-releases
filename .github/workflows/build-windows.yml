@@ -1,6 +1,11 @@
 name: Windows o'rnatuvchi
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Reliz chiqarish (versiya kod ichidagi raqamdan olinadi; faqat main)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 permissions:
@@ -10,6 +15,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Reliz tekshiruvi (tugma bilan)
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        run: |
+          if ("${{ github.ref }}" -ne "refs/heads/main") { throw "Reliz faqat main tarmog'idan chiqariladi (tanlangan: ${{ github.ref_name }})" }
+          $ver = (Select-String -Path recruiter\__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if (-not $ver) { throw "versiya topilmadi" }
+          $found = git ls-remote --tags origin "refs/tags/v$ver"
+          if ($found) { throw "v$ver allaqachon chiqarilgan. Yangi reliz uchun recruiter/__init__.py dagi versiyani oshiring." }
+          Write-Host "Reliz v$ver chiqariladi"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,16 +47,17 @@ jobs:
           name: HR-Agent-Setup
           path: dist/HR-Agent-Setup-*.exe
           if-no-files-found: error
-      - name: Reliz (faqat v* teg)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Reliz (v* teg yoki tugma)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ver = (Select-String -Path recruiter\__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$ver" -ne "${{ github.ref_name }}") { throw "Teg ${{ github.ref_name }} versiya $ver bilan mos emas" }
+          if ("${{ github.ref_type }}" -eq "tag" -and "v$ver" -ne "${{ github.ref_name }}") { throw "Teg ${{ github.ref_name }} versiya $ver bilan mos emas" }
           $exe = "dist\HR-Agent-Setup-$ver.exe"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText("$PWD\$exe.sha256", "$hash  HR-Agent-Setup-$ver.exe`n", (New-Object System.Text.UTF8Encoding($false)))
-          $notes = "HR-Agent ${ver}: 24/7 ishlash (oyna yopilsa agent soat yonidagi belgida ishlayveradi, Windows bilan birga oynasiz ishga tushadi, kompyuter uyquga ketmaydi, server va Telegram uzilsa o'zi qayta ulanadi) va rahbar topshiriqlarini reja bilan bajarish (agent tushunganini aytadi, bosqichma-bosqich reja tuzadi, odamlarga yozishdan oldin tasdiq so'raydi, bajarib hisobot beradi)."
-          gh release create "v$ver" "$exe" "$exe.sha256" --repo "${{ github.repository }}" --title "HR-Agent $ver" --notes $notes
+          $notes = "HR-Agent ${ver}: 24/7 ishlash (oyna yopilsa agent soat yonidagi belgida ishlayveradi, Windows bilan birga oynasiz ishga tushadi, kompyuter uyquga ketmaydi, server va Telegram uzilsa o'zi qayta ulanadi) va rahbar topshiriqlarini reja bilan bajarish (agent tushunganini aytadi, bosqichma-bosqich reja tuzadi, odamlarga yozishdan oldin tasdiq so'raydi, bajarib hisobot beradi). Qo'ng'iroqda agent o'z imkoniyatlarini va rahbar bilan oldingi suhbatlarni biladi, topshiriqni ovozda qabul qiladi va tezroq gapiradi. Reliz endi GitHub'dagi tugma bilan chiqadi."
+          # Tugma bilan chiqarilganda teg shu commit'ga qo'yiladi (gh release create tegni o'zi yaratadi)
+          gh release create "v$ver" "$exe" "$exe.sha256" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "HR-Agent $ver" --notes $notes
           if ($LASTEXITCODE -ne 0) { throw "gh release create xato: $LASTEXITCODE" }
