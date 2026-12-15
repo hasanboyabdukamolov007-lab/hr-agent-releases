@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -31,3 +33,16 @@ jobs:
           name: HR-Agent-Setup
           path: dist/HR-Agent-Setup-*.exe
           if-no-files-found: error
+      - name: Reliz (faqat v* teg)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path recruiter\__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$ver" -ne "${{ github.ref_name }}") { throw "Teg ${{ github.ref_name }} versiya $ver bilan mos emas" }
+          $exe = "dist\HR-Agent-Setup-$ver.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$PWD\$exe.sha256", "$hash  HR-Agent-Setup-$ver.exe`n", (New-Object System.Text.UTF8Encoding($false)))
+          $notes = "HR-Agent $ver: agent Telegramdan o'zi qo'ng'iroq qila oladi (rejalashtirilgan qo'ng'iroqlar), yozishmalarni to'liq o'qiydi, qo'ng'iroq xatolari tuzatildi. Ilova yangilanishni avtomatik o'rnatadi."
+          gh release create "v$ver" "$exe" "$exe.sha256" --repo "${{ github.repository }}" --title "HR-Agent $ver" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw "gh release create xato: $LASTEXITCODE" }
