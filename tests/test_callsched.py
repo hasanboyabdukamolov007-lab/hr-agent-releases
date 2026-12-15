@@ -291,8 +291,8 @@ def test_telegram_agent_starts_call_loop(rec, monkeypatch):
     class FakeMgr:
         ready, busy = False, False
 
-        def __init__(self, *_a):
-            pass
+        def __init__(self, *_a, **kw):
+            self.kw = kw
 
         async def start(self):
             return True
@@ -315,6 +315,185 @@ def test_telegram_agent_starts_call_loop(rec, monkeypatch):
         await tg._start_calls()
         await asyncio.sleep(0)
         assert isinstance(tg.calls, FakeMgr) and len(started) == 1
+        assert tg.calls.kw.get("resolver") == tg._entity     # @username / telefon bo'yicha topish ulangan
         await tg.stop()
         assert tg._call_loop is None
     asyncio.run(main())
+
+
+# ================================================================== tizimda yo'q odamga qo'ng'iroq
+@pytest.mark.parametrize("text, expected", [
+    ("@Ali_Valiyev", ("username", "ali_valiyev")),
+    ("t.me/ali_valiyev", ("username", "ali_valiyev")),
+    ("https://t.me/ali_valiyev/", ("username", "ali_valiyev")),
+    ("+998 90 123-45-67", ("phone", "+998901234567")),
+    ("998 (90) 123 45 67", ("phone", "+998901234567")),
+])
+def test_parse_contact_formats(text, expected):
+    assert callsched.parse_contact(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "Ali", "@abc", "901234567", "90 123 45 67", "t.me/1abcde", "ali@mail.uz"])
+def test_parse_contact_rejects_unclear(text):
+    with pytest.raises(ValueError, match="Kontaktni tushunmadim"):
+        callsched.parse_contact(text)
+
+
+def test_schedule_by_contact_creates_candidate_once(rec):
+    row = schedule(rec, target="candidate", when="bugun 15:00", purpose="vakansiya haqida", contact="@Ali_Valiyev",
+                   name="Ali", created_by=str(OWNER), now=NOW)
+    assert row["new_candidate"] and row["tg_user_id"] == 0          # ID qo'ng'iroq paytida topiladi
+    c = rec.db.get_candidate(row["candidate_id"])
+    assert (c["external_id"], c["username"], c["full_name"], c["stage"], c["source"]) == (
+        "@ali_valiyev", "ali_valiyev", "Ali", "new", callsched.CONTACT_SOURCE)
+    again = schedule(rec, target="candidate", when="bugun 16:00", purpose="x", contact="t.me/ali_valiyev", now=NOW)
+    assert "new_candidate" not in again and again["candidate_id"] == c["id"]
+    assert rec.db.get_scheduled_call(row["id"])["status"] == "cancelled"    # eski vaqt almashtirildi
+    phone = schedule(rec, target="candidate", when="bugun 15:00", purpose="x", contact="+998 90 123 45 67", now=NOW)
+    pc = rec.db.get_candidate(phone["candidate_id"])
+    assert (pc["external_id"], pc["phone"]) == ("tel:+998901234567", "+998901234567")
+    same = schedule(rec, target="candidate", when="bugun 16:00", purpose="x", contact="998901234567", now=NOW)
+    assert same["candidate_id"] == pc["id"]
+
+
+def test_schedule_by_contact_finds_existing_candidate(rec):
+    c = cand(rec, 55555)                                             # username u55555, Telegram ID 55555
+    row = schedule(rec, target="candidate", when="bugun 15:00", purpose="x", contact="@U55555", now=NOW)
+    assert (row["candidate_id"], row["tg_user_id"]) == (c["id"], 55555) and "new_candidate" not in row
+
+
+def test_schedule_by_contact_checks_before_creating(rec):
+    before = len(rec.db.list_candidates(limit=500))
+    with pytest.raises(ValueError, match="ish vaqtida"):
+        schedule(rec, target="candidate", when="ertaga 22:00", purpose="x", contact="@new_person", now=NOW)
+    with pytest.raises(ValueError, match="Kontaktni tushunmadim"):
+        schedule(rec, target="candidate", when="bugun 15:00", purpose="x", contact="901234567", now=NOW)
+    with pytest.raises(ValueError, match="tushunmadim"):
+        schedule(rec, target="candidate", when="keyinroq", purpose="x", contact="@new_person", now=NOW)
+    assert len(rec.db.list_candidates(limit=500)) == before            # ortiqcha yozuv yaratilmadi
+
+
+def test_schedule_by_contact_daily_limit(rec):
+    rec.cfg.sources.daily_outreach_limit = 1
+    schedule(rec, target="candidate", when="bugun 15:00", purpose="x", contact="@first_person", now=NOW)
+    with pytest.raises(ValueError, match="kunlik limit"):
+        schedule(rec, target="candidate", when="bugun 15:00", purpose="x", contact="@second_person", now=NOW)
+    # tizimda bor odamga limit ta'sir qilmaydi
+    schedule(rec, target="candidate", when="bugun 16:00", purpose="x", contact="@first_person", now=NOW)
+
+
+def test_schedule_refuses_opted_out(rec):
+    c = cand(rec)
+    rec.db.update_candidate(c["id"], opted_out=True)
+    with pytest.raises(ValueError, match="rad etgan"):
+        schedule(rec, target="candidate", when="bugun 15:00", purpose="x", candidate_id=c["id"], now=NOW)
+
+
+class ResolvingCalls(FakeCalls):
+    def __init__(self, resolved=None, error=None, results=("done",)):
+        super().__init__(results)
+        self.resolved, self.error, self.asked = resolved, error, []
+
+    async def resolve_user(self, c):
+        self.asked.append(c["external_id"])
+        if self.error:
+            raise self.error
+        return self.resolved
+
+
+def test_loop_resolves_contact_then_calls(rec):
+    row = schedule(rec, target="candidate", when="hozir", purpose="skrining", contact="@ali_valiyev", now=NOW)
+    calls = ResolvingCalls(resolved=4242)
+    tick(rec, calls, NOW)
+    assert calls.asked == ["@ali_valiyev"] and calls.placed == [(4242, False, "skrining")]
+    done = rec.db.get_scheduled_call(row["id"])
+    assert (done["status"], done["tg_user_id"]) == ("done", 4242)
+
+
+@pytest.mark.parametrize("err_name, text", [
+    ("UsernameNotOccupiedError", "Telegramda topilmadi"),
+    ("FloodWaitError", "vaqtincha chekladi"),
+    ("PeerFloodError", "vaqtincha chekladi"),
+])
+def test_loop_explains_why_contact_unreachable(rec, err_name, text):
+    row = schedule(rec, target="candidate", when="hozir", purpose="x", contact="@ghost_person", now=NOW)
+    calls = ResolvingCalls(error=type(err_name, (Exception,), {})("x"))
+    tick(rec, calls, NOW)
+    assert calls.placed == []                                         # qo'ng'iroq qilinmadi
+    assert rec.db.get_scheduled_call(row["id"])["status"] == "failed"  # qayta urinilmaydi
+    assert len(rec.notes) == 1 and text in rec.notes[0]
+
+
+def test_tg_error_result_maps_telegram_errors():
+    def err(name, base=Exception):
+        return type(name, (base,), {})("x")
+    assert callsched.tg_error_result(err("UserPrivacyRestrictedError")) == "privacy"
+    assert callsched.tg_error_result(err("FloodWaitError")) == "flood"
+    assert callsched.tg_error_result(err("UserIsBlockedError")) == "blocked"
+    assert callsched.tg_error_result(ValueError("No user has \"x\" as username")) == "not_found"
+    assert callsched.tg_error_result(err("RPCError")) == "failed"
+
+
+def _mgr(rec, play_error=None, resolver=None):
+    from recruiter.voicecall import CallManager
+
+    class Call:
+        async def play(self, *a):
+            if play_error:
+                raise play_error
+
+        async def record(self, *a):
+            pass
+    deps = SimpleNamespace(MediaStream=lambda *a: None, AudioParameters=lambda *a: None, CallConfig=lambda **k: None,
+                           RecordStream=lambda *a: None, ExternalMedia=SimpleNamespace(AUDIO=1))
+    mgr = CallManager(rec, None, deps=deps, live_factory=lambda *a: None, get_user=lambda _id: None,
+                      settings_reader=lambda: {"live_calls": True, "live_model": "m", "live_max_minutes": 5},
+                      resolver=resolver)
+    mgr.call = Call()
+    return mgr
+
+
+def test_place_call_reports_privacy_block(rec):
+    c = cand(rec)
+    mgr = _mgr(rec, play_error=type("UserPrivacyRestrictedError", (Exception,), {})("x"))
+    assert asyncio.run(mgr.place_call(555, owner=False, cand=c, purpose="x")) == "privacy"
+    assert callsched.RESULT_TEXT["privacy"].startswith("bu odamning maxfiylik")
+
+
+def test_resolve_user_by_contact(rec):
+    async def resolver(c):
+        return {"@person_one": SimpleNamespace(id=42), "@some_channel": SimpleNamespace(id=7, title="Kanal"),
+                "@some_bot": SimpleNamespace(id=8, bot=True)}[c["external_id"]]
+    mgr = _mgr(rec, resolver=resolver)
+    assert asyncio.run(mgr.resolve_user({"external_id": "555"})) == 555
+    assert asyncio.run(mgr.resolve_user({"external_id": "@person_one"})) == 42
+    for ext in ("@some_channel", "@some_bot"):
+        with pytest.raises(ValueError, match="shaxsiy Telegram akkaunti emas"):
+            asyncio.run(mgr.resolve_user({"external_id": ext}))
+    with pytest.raises(ValueError):
+        asyncio.run(_mgr(rec).resolve_user({"external_id": "@person_one"}))
+
+
+def test_first_contact_call_discloses_ai(rec):
+    from recruiter import voicecall
+    row = schedule(rec, target="candidate", when="bugun 15:00", purpose="x", contact="@new_person", now=NOW)
+    fresh = rec.db.get_candidate(row["candidate_id"])
+    conf = voicecall.live_config(rec, fresh, 5, owner=False, purpose="vakansiya")
+    text = json.dumps(conf["system_instruction"], ensure_ascii=False)
+    assert "sun'iy intellekt (AI) yordamchisi" in text and "BIRINCHI ALOQA" in text
+    known = voicecall.live_config(rec, cand(rec), 5, owner=False, purpose="vakansiya")
+    known_text = json.dumps(known["system_instruction"], ensure_ascii=False)
+    assert "sun'iy intellekt (AI) yordamchisi" in known_text and "BIRINCHI ALOQA" not in known_text
+
+
+def test_admin_schedules_call_to_unknown_person(rec):
+    adm = rec.admin
+    adm._owner = str(OWNER)
+    ask = adm._calls_tool("schedule_call", {"target": "candidate", "candidate_id": None, "contact": None,
+                                            "name": None, "when": "bugun 15:00", "purpose": "x"})
+    assert "@username yoki telefon" in ask
+    out = adm._calls_tool("schedule_call", {"target": "candidate", "candidate_id": None, "contact": "@ali_valiyev",
+                                            "name": "Ali", "when": "ertaga 10:00", "purpose": "vakansiya"})
+    assert "rejalashtirildi" in out and "yangi nomzod" in out
+    schema = next(t for t in __import__("recruiter.admin", fromlist=["TOOLS"]).TOOLS if t["name"] == "schedule_call")
+    assert {"contact", "name"} <= set(schema["input_schema"]["properties"])

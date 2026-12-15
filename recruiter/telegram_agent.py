@@ -139,7 +139,7 @@ class TelegramAgent:
         Har qanday xato bu yerda qoladi — xabarlar bilan ishlash buzilmaydi."""
         try:
             from .voicecall import CallManager
-            mgr = CallManager(self.rec, self.client)
+            mgr = CallManager(self.rec, self.client, resolver=self._entity)
             if await mgr.start():
                 self.calls = mgr
                 from .callsched import CallLoop

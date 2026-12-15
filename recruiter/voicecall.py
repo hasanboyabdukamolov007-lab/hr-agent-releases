@@ -97,10 +97,17 @@ OUTBOUND_CANDIDATE = """
 # BU QO'NG'IROQNI SEN O'ZING QILDING (nomzod qo'ng'iroq qilmadi)
 Yuqoridagi "nomzod qo'ng'iroq qildi" degan gapni hisobga olma: bu safar sen nomzodga qo'ng'iroq qilding.
 Qo'ng'iroq maqsadi: {purpose}
-- Nomzod javob bergach (u faqat "Alo" deyishi mumkin) birinchi bo'lib sen gapirasan: salom ber, kompaniya nomidan
-  qo'ng'iroq qilayotganingni va maqsadni qisqa ayt, so'ng hozir gaplashishga qulaymi — so'ra.
+- Nomzod javob bergach (u faqat "Alo" deyishi mumkin) birinchi bo'lib sen gapirasan: salom ber, o'zingni kompaniya
+  nomidan qo'ng'iroq qilayotgan sun'iy intellekt (AI) yordamchisi deb tanishtir, maqsadni qisqa ayt, so'ng hozir
+  gaplashishga qulaymi — so'ra. AI ekaningni yashirma; "siz odammisiz?" deb so'rasa — rostini ayt.
 - Qulay bo'lmasa — boshqa vaqt taklif qil; nomzod vaqtni aytsa, reschedule_call funksiyasini (when: mahalliy vaqt,
   masalan "ertaga 15:00" yoki "2026-12-16 10:00") chaqir, vaqtni tasdiqla, xayrlash va end_call ni chaqir.
+"""
+OUTBOUND_FIRST_CONTACT = """
+# BU ODAM BILAN BIRINCHI ALOQA (rahbar topshirig'i bilan, u hali tizimda yozishmagan)
+- U kompaniyani bilmasligi mumkin: kompaniya nomini va nima uchun qo'ng'iroq qilayotganingni aniq ayt.
+- Raqami yoki akkaunti qayerdan olinganini so'rasa — kompaniya rahbari topshirig'i bilan qo'ng'iroq qilayotganingni ayt.
+- Qiziqmasa yoki gaplashishni istamasa — bosim qilma: uzr so'ra, xayrlash va end_call ni chaqir.
 """
 OUTBOUND_CUE = ("(Tizim: sen {who} qo'ng'iroq qilding va u hozir javob berdi — balki faqat \"Alo\" dedi. Birinchi "
                 "bo'lib gapir: salom ber, o'zingni tanishtir va qo'ng'iroq sababini qisqa ayt: {purpose}{extra})")
@@ -275,6 +282,12 @@ def owner_instruction(rec, minutes: int) -> str:
     return "\n\n".join(parts)
 
 
+def is_first_contact(cand: dict | None) -> bool:
+    """Rahbar kontakt bo'yicha qo'shgan va hali hech narsa yozmagan odam."""
+    from .callsched import CONTACT_SOURCE
+    return bool(cand) and cand.get("source") == CONTACT_SOURCE and not cand.get("last_candidate_at")
+
+
 def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SILENCE_MS, *,
                 owner: bool = False, purpose: str | None = None) -> dict:
     """purpose berilsa — chiquvchi qo'ng'iroq (agent o'zi qildi): prompt maqsad bilan to'ldiriladi."""
@@ -286,6 +299,8 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
         instr += (OUTBOUND_OWNER if owner else OUTBOUND_CANDIDATE).format(purpose=purpose or "—")
         if not owner:
             decls.append(RESCHEDULE_DECL)
+            if is_first_contact(cand):
+                instr += OUTBOUND_FIRST_CONTACT
     tools = [{"function_declarations": decls}]
     return {
         "response_modalities": ["AUDIO"],
@@ -518,7 +533,8 @@ class CallSession:
         self.end("time_limit")
 
     def outbound_cue(self) -> str:
-        extra = "" if self.owner else ". Keyin hozir gaplashishga qulaymi — so'ra."
+        extra = "" if self.owner else (". O'zingni AI yordamchi deb tanishtir, keyin hozir gaplashishga qulaymi — "
+                                       "so'ra.")
         return OUTBOUND_CUE.format(who="rahbarga" if self.owner else "nomzodga", purpose=self.purpose or "—",
                                    extra=extra)
 
@@ -554,8 +570,11 @@ class CallSession:
         if self.purpose is not None and answer.exception() is not None:
             e = answer.exception()
             name = type(e).__name__
+            from .callsched import tg_error_result
+            mapped = tg_error_result(e)       # maxfiylik, flood, bloklangan — rahbarga aniq sabab
             self.dial_result = {"TimedOutAnswer": "no_answer", "CallDeclined": "no_answer",
-                                "CallBusy": "busy"}.get(name, "failed")
+                                "CallBusy": "busy"}.get(name) or (
+                mapped if mapped in ("privacy", "flood", "blocked") else "failed")
             log.info("Chiquvchi qo'ng'iroq ulanmadi (%s): %s", self.who, name)
             self.end(self.dial_result)
             return False
@@ -663,12 +682,14 @@ class CallManager:
     """PyTgCalls ni Telethon mijoziga ulaydi va kiruvchi qo'ng'iroqlarni boshqaradi (bir vaqtda bitta)."""
 
     def __init__(self, rec, client, *, deps: Deps | None = None, live_factory: Callable | None = None,
-                 settings_reader: Callable[[], dict] | None = None, get_user: Callable | None = None):
+                 settings_reader: Callable[[], dict] | None = None, get_user: Callable | None = None,
+                 resolver: Callable | None = None):
         self.rec, self.client = rec, client
         self.deps = deps
         self.live_factory = live_factory or default_live_factory
         self.settings_reader = settings_reader or (lambda: live_settings(rec.settings.workspace))
         self.get_user = get_user or client.get_entity
+        self.resolver = resolver          # async (cand) → Telegram User (@username / telefon bo'yicha)
         self.call = None
         self.active: CallSession | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -712,6 +733,19 @@ class CallManager:
         if session.connected:
             return "done"
         return session.dial_result or "failed"
+
+    async def resolve_user(self, cand: dict) -> int:
+        """Nomzodning Telegram ID si. @username yoki telefon bo'lsa — Telegramdan topadi (resolver).
+        Topilmasa ValueError; Telegram xatolari (FloodWait, PeerFlood, ...) o'zgarishsiz ko'tariladi."""
+        ext = str(cand.get("external_id") or "")
+        if ext.lstrip("-").isdigit():
+            return int(ext)
+        if self.resolver is None:
+            raise ValueError(f"Telegram manzilini aniqlab bo'lmadi: {ext}")
+        ent = await self.resolver(cand)
+        if ent is None or getattr(ent, "title", None) is not None or getattr(ent, "bot", False):
+            raise ValueError(f"{ext} — shaxsiy Telegram akkaunti emas")
+        return int(ent.id)
 
     def has_key(self) -> bool:
         """Gemini kaliti bormi (faqat haqiqiy Gemini ulanishi uchun; testlardagi soxta ulanish kalit talab qilmaydi)."""

@@ -216,6 +216,21 @@ class DB:
                        (channel, str(external_id)))
         return self._cand(rows[0] if rows else None)
 
+    def find_candidate_by_contact(self, *, username: str | None = None, phone: str | None = None) -> dict | None:
+        """Telegram nomzodini @username yoki telefon bo'yicha topadi (rahbar bergan kontakt)."""
+        if username:
+            u = username.lstrip("@").lower()
+            rows = self._q("SELECT * FROM candidates WHERE channel='telegram' AND (lower(username)=? OR "
+                           "lower(external_id)=?) ORDER BY id LIMIT 1", (u, f"@{u}"))
+        elif phone:
+            digits = "".join(ch for ch in phone if ch.isdigit())
+            rows = self._q("SELECT * FROM candidates WHERE channel='telegram' AND (replace(replace(replace("
+                           "phone,'+',''),' ',''),'-','')=? OR external_id=?) ORDER BY id LIMIT 1",
+                           (digits, f"tel:+{digits}"))
+        else:
+            return None
+        return self._cand(rows[0] if rows else None)
+
     def create_candidate(self, channel: str, external_id: str | int, **fields: Any) -> dict:
         ts = now_iso()
         fields = {k: v for k, v in fields.items() if k in CANDIDATE_FIELDS}

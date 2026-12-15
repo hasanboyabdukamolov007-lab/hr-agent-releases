@@ -40,12 +40,17 @@ TOOLS = [
           "matni, HR yozganlari). Eng oxirgi `limit` ta xabar, eskisidan yangisiga.",
           {"candidate_id": {"type": "integer"}, "limit": {"type": "integer", "description": "nechta xabar (1–200)"}}),
     _tool("list_hiring_tasks", "HR topshiriqlari: vakansiya, kerakli soni, dedlayn, holat va jarayon.", {}),
-    _tool("schedule_call", "Agent Telegram orqali o'zi ovozli qo'ng'iroq qilishini rejalashtirish. target='candidate' — "
-          "nomzodga (candidate_id kerak, faqat ish vaqtida), target='owner' — shu rahbarning o'ziga. when — mahalliy "
-          "vaqt: 'hozir', 'bugun 15:30', 'ertaga 10:00', 'juma 11:00', '16.12.2026 10:00'. purpose — qo'ng'iroq "
-          "maqsadi (agent suhbatni shundan boshlaydi).",
+    _tool("schedule_call", "Agent Telegram orqali o'zi ovozli qo'ng'iroq qilishini rejalashtirish (FAQAT rahbar aniq "
+          "so'raganda). target='candidate' — nomzodga (faqat ish vaqtida): tizimdagi nomzod uchun candidate_id; "
+          "tizimda yo'q odam uchun candidate_id=null va contact (@username, t.me/username yoki +998... telefon) — "
+          "agent uni Telegramdan topadi va yangi nomzod yozuvini yaratadi. target='owner' — shu rahbarning o'ziga. "
+          "when — mahalliy vaqt: 'hozir', 'bugun 15:30', 'ertaga 10:00', 'juma 11:00', '16.12.2026 10:00'. "
+          "purpose — qo'ng'iroq maqsadi (agent suhbatni shundan boshlaydi).",
           {"target": {"type": "string", "enum": ["candidate", "owner"]},
-           "candidate_id": {"type": ["integer", "null"], "description": "nomzod id (target=owner bo'lsa null)"},
+           "candidate_id": {"type": ["integer", "null"], "description": "tizimdagi nomzod id (aks holda null)"},
+           "contact": {"type": ["string", "null"],
+                       "description": "tizimda yo'q odam: @username, t.me/username yoki +998901234567 (aks holda null)"},
+           "name": {"type": ["string", "null"], "description": "yangi odamning ismi, rahbar aytgan bo'lsa"},
            "when": {"type": "string"}, "purpose": {"type": "string"}}),
     _tool("list_scheduled_calls", "Rejalashtirilgan qo'ng'iroqlar: kutilayotganlar va oxirgi natijalar.", {}),
     _tool("cancel_scheduled_call", "Kutilayotgan rejalashtirilgan qo'ng'iroqni bekor qilish.",
@@ -167,7 +172,8 @@ class AdminAgent:
                               "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
                               "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
                               "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"12-nomzodga ertaga 10:00 da "
-                              "qo'ng'iroq qil\", \"menga hozir qo'ng'iroq qil\", \"yangi vakansiya qo'sh: buxgalter, "
+                              "qo'ng'iroq qil\", \"@ali_valiyev ga bugun 15:00 da qo'ng'iroq qil, vakansiya "
+                              "haqida gaplash\", \"menga hozir qo'ng'iroq qil\", \"yangi vakansiya qo'sh: buxgalter, "
                               "6 mln, 1C bilishi shart\". Vakansiya faylini (PDF/Word) ham yuborishingiz mumkin.")
         if cmd == "/tasdiq":
             try:
@@ -257,18 +263,27 @@ class AdminAgent:
                 row = callsched.schedule(rec, target="owner", when=a.get("when", ""), purpose=a.get("purpose", ""),
                                          tg_user_id=self._owner_tg_id(), created_by=self._owner)
             else:
-                if a.get("candidate_id") is None:
-                    return "candidate_id kerak (avval list_candidates bilan toping)."
+                cid, contact = a.get("candidate_id"), (a.get("contact") or "").strip()
+                if cid is None and not contact:
+                    return ("Kimga qo'ng'iroq qilish kerak? Tizimdagi nomzod bo'lsa — candidate_id (list_candidates "
+                            "bilan toping); tizimda yo'q bo'lsa — rahbardan @username yoki telefon raqamini so'rang.")
                 row = callsched.schedule(rec, target="candidate", when=a.get("when", ""),
-                                         purpose=a.get("purpose", ""), candidate_id=int(a["candidate_id"]),
-                                         created_by=self._owner)
+                                         purpose=a.get("purpose", ""),
+                                         candidate_id=int(cid) if cid is not None else None,
+                                         contact=contact or None, name=a.get("name"), created_by=self._owner)
         except ValueError as e:
             return str(e)
         from .settings import live_settings
         note = "" if live_settings(rec.settings.workspace)["live_calls"] else (
             " DIQQAT: jonli qo'ng'iroqlar o'chiq — Sozlamalar → AI bo'limida «Jonli qo'ng'iroqlar»ni yoqing, "
             "aks holda qo'ng'iroq qilinmaydi.")
-        return f"Qo'ng'iroq #{row['id']} rejalashtirildi: {callsched.local_str(rec, row['due_at'])}.{note}"
+        who = ""
+        if row.get("new_candidate"):
+            who = (f" Tizimda yo'q edi — yangi nomzod #{row['candidate_id']} yaratildi; Telegram akkaunti qo'ng'iroq "
+                   "paytida topiladi. Agent o'zini AI yordamchi deb tanishtiradi.")
+        elif row["target"] == "candidate":
+            who = f" Nomzod #{row['candidate_id']}."
+        return f"Qo'ng'iroq #{row['id']} rejalashtirildi: {callsched.local_str(rec, row['due_at'])}.{who}{note}"
 
     async def _run_tool(self, name: str, a: dict) -> tuple[str, list[Path]]:
         rec, db, cfg = self.rec, self.rec.db, self.rec.cfg
