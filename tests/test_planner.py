@@ -309,6 +309,8 @@ def test_plans_api(monkeypatch):
     os.environ["HR_AGENT_AUTOSTART"] = "0"
     monkeypatch.setenv("HR_AGENT_DATA", tempfile.mkdtemp())
     from fastapi.testclient import TestClient
+    from recruiter import always_on
+    monkeypatch.setattr(always_on, "is_windows", lambda: False)   # Windows CI'da ham registrga tegmaymiz
 
     from recruiter.web.app import create_app
     app = create_app()
