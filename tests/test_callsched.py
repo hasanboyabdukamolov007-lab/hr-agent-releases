@@ -267,7 +267,8 @@ def test_owner_call_can_look_up_candidates(rec):
     names = {d["name"] for t in cfg["tools"] for d in t["function_declarations"]}
     assert {"end_call", "find_candidates", "candidate_info"} <= names
     cand_cfg = voicecall.live_config(rec, c, 5)
-    assert {d["name"] for t in cand_cfg["tools"] for d in t["function_declarations"]} == {"end_call"}
+    # nomzod: o'qish funksiyalari yo'q; faqat tugatish va o'ziga xabar yuborish
+    assert {d["name"] for t in cand_cfg["tools"] for d in t["function_declarations"]} == {"end_call", "send_message"}
     mgr = voicecall.CallManager(rec, None, deps=SimpleNamespace(), live_factory=lambda *a: None,
                                 settings_reader=lambda: {}, get_user=lambda _id: None)
     owner_s, cand_s = SimpleNamespace(owner=True), SimpleNamespace(owner=False)

@@ -113,6 +113,7 @@ class FakeLive:
         self.q: asyncio.Queue = asyncio.Queue()
         self.audio_in: list[dict] = []
         self.client_content: list[dict] = []
+        self.tool_responses: list[list[dict]] = []
         self.pending_at_exit: list[str] | None = None
 
     async def __aenter__(self):
@@ -131,6 +132,9 @@ class FakeLive:
     async def send_client_content(self, **kw):
         self.client_content.append(kw)
 
+    async def send_tool_response(self, *, function_responses):
+        self.tool_responses.append(function_responses)
+
     async def receive(self):
         while True:
             m = await self.q.get()
@@ -141,14 +145,18 @@ class FakeLive:
 
 
 def model_msg(data=None, *, said=None, heard=None, interrupted=False, turn_complete=False, end_call=False,
-              usage=None):
+              usage=None, calls=None):
+    """calls: [(name, args), ...] — Gemini funksiya chaqiruvlari (end_call=True dan tashqari)."""
+    fcs = [SimpleNamespace(name=n, args=a, id=f"fc{i}") for i, (n, a) in enumerate(calls or [])]
+    if end_call:
+        fcs.append(SimpleNamespace(name="end_call", args=None, id="fc-end"))
     return SimpleNamespace(
         data=data,
         server_content=SimpleNamespace(
             interrupted=interrupted, turn_complete=turn_complete,
             input_transcription=SimpleNamespace(text=heard) if heard else None,
             output_transcription=SimpleNamespace(text=said) if said else None),
-        tool_call=SimpleNamespace(function_calls=[SimpleNamespace(name="end_call")]) if end_call else None,
+        tool_call=SimpleNamespace(function_calls=fcs) if fcs else None,
         usage_metadata=SimpleNamespace(prompt_token_count=usage[0], response_token_count=usage[1],
                                        cached_content_token_count=usage[2]) if usage else None)
 
@@ -182,8 +190,17 @@ class Harness:
         async def default_get_user(chat_id):
             return tg_user(chat_id)
 
+        self.sent: list[tuple[int, str]] = []
+
+        async def sender(chat_id, text):
+            if self.send_error is not None:
+                raise self.send_error
+            self.sent.append((chat_id, text))
+
+        self.send_error: Exception | None = None
         self.mgr = CallManager(self.rec, None, deps=DEPS, live_factory=factory or default_factory,
-                               settings_reader=lambda: dict(conf), get_user=get_user or default_get_user)
+                               settings_reader=lambda: dict(conf), get_user=get_user or default_get_user,
+                               sender=sender)
         self.call = call or FakeCall()
         self.mgr.call = self.call
 
@@ -665,3 +682,112 @@ def test_candidate_prompt_forbids_speaking_tool_names_and_chaining():
     text = voicecall.CALL_STYLE.format(company="X", minutes=5, turns=voicecall.TURN_RULES)
     assert "end_call" in text and "HECH QACHON ovoz chiqarib aytma" in text
     assert "javobni to'liq kut" in text and "aks-sado" in text
+
+
+# ================================================================== send_message (qo'ng'iroqda Telegram xabari)
+def test_live_config_offers_send_message_to_candidate_and_owner():
+    h = Harness()
+    cand = h.rec.db.create_candidate("telegram", 777, full_name="Ali", stage="new", source="inbound")
+    for owner in (False, True):
+        names = [d["name"] for d in voicecall.live_config(h.rec, cand, 5, owner=owner)["tools"][0]
+                 ["function_declarations"]]
+        assert "send_message" in names and "end_call" in names
+    rules = voicecall.TURN_RULES
+    assert "send_message" in rules and "HECH QACHON va'da qilma" in rules
+    assert "tugatishni so'rasa" in rules
+    owner_text = voicecall.OWNER_STYLE
+    assert "send_message" in owner_text and "hech qanday amal bajarmaysan" not in owner_text
+
+
+def test_send_message_during_call_reaches_only_the_caller_and_is_saved():
+    async def main():
+        h = Harness()
+        task, s, live = await accept(h)
+        live.q.put_nowait(model_msg(heard="Manzilni Telegramga yozib yuboring", said="Hozir yuboraman.",
+                                    calls=[("send_message", {"text": "Manzil: Toshkent, Chilonzor 5"})],
+                                    turn_complete=True))
+        await until(lambda: live.tool_responses)
+        assert h.sent == [(CHAT, "Manzil: Toshkent, Chilonzor 5")]
+        resp = live.tool_responses[0][0]
+        assert resp["name"] == "send_message" and resp["id"] == "fc0"
+        assert "yuborildi" in resp["response"]["result"]
+        await h.mgr.on_update(None, ChatUpdate(CHAT, ChatUpdate.Status.DISCARDED_CALL))
+        assert await asyncio.wait_for(task, 2) == "done"
+        rows = [(m["role"], m["text"], m["kind"]) for m in h.messages()]
+        assert ("agent", "Manzil: Toshkent, Chilonzor 5", "text") in rows
+        assert len(h.sent) == 1                       # qo'ng'iroq tugaganda qayta yuborilmaydi
+    asyncio.run(main())
+
+
+def test_owner_asks_to_end_call_and_send_info_gets_both():
+    async def main():
+        h = Harness(owner_ids=[CHAT])
+        task, s, live = await accept(h)
+        # rahbar: "qo'ng'iroqni tugat va menga yubor" — model bitta javobda send_message va end_call chaqiradi
+        live.q.put_nowait(model_msg(tone(0.05, 24000), heard="Tugat va menga ro'yxatni yubor",
+                                    said="Yubordim, xayr!",
+                                    calls=[("send_message", {"text": "Nomzodlar: Karim, Aziz"})],
+                                    end_call=True, turn_complete=True))
+        assert await asyncio.wait_for(task, 3) == "done"
+        assert s.reason == "agent_hangup"
+        assert h.sent == [(CHAT, "Nomzodlar: Karim, Aziz")]
+        assert CHAT in h.call.left
+        assert [e for e in h.rec.db.events(limit=50) if e["kind"] == "owner_call_message"]
+    asyncio.run(main())
+
+
+def test_send_message_left_pending_at_hangup_is_still_delivered():
+    async def main():
+        h = Harness()
+        task, s, live = await accept(h)
+        s.outbox.append({"id": "x", "text": "Havola: example.uz/vakansiya", "status": "pending"})
+        s.end("candidate_hangup")
+        assert await asyncio.wait_for(task, 2) == "done"
+        assert h.sent == [(CHAT, "Havola: example.uz/vakansiya")]
+    asyncio.run(main())
+
+
+def test_send_message_failure_is_reported_to_model_not_claimed():
+    async def main():
+        h = Harness()
+        h.send_error = RuntimeError("tarmoq")
+        task, s, live = await accept(h)
+        live.q.put_nowait(model_msg(calls=[("send_message", {"text": "Ma'lumot"})], turn_complete=True))
+        await until(lambda: live.tool_responses)
+        assert "yuborilmadi" in live.tool_responses[0][0]["response"]["result"]
+        s.end("test")
+        assert await asyncio.wait_for(task, 2) == "done"
+        assert h.sent == []
+        assert not [m for m in h.messages() if m["text"] == "Ma'lumot"]
+    asyncio.run(main())
+
+
+def test_send_message_empty_and_limit():
+    async def main():
+        h = Harness()
+        task, s, live = await accept(h)
+        calls = [("send_message", {"text": " "})] + [("send_message", {"text": f"x{i}"})
+                                                       for i in range(voicecall.MAX_CALL_MESSAGES + 1)]
+        live.q.put_nowait(model_msg(calls=calls, turn_complete=True))
+        await until(lambda: live.tool_responses)
+        results = [r["response"]["result"] for r in live.tool_responses[0]]
+        assert "bo'sh" in results[0]
+        assert "ko'pi bilan" in results[-1]
+        assert len(h.sent) == voicecall.MAX_CALL_MESSAGES
+        s.end("test")
+        await asyncio.wait_for(task, 2)
+    asyncio.run(main())
+
+
+def test_manager_send_text_uses_telegram_client():
+    class Client:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, chat_id, text, **kw):
+            self.sent.append((chat_id, text, kw))
+
+    c = Client()
+    mgr = CallManager(make_rec(), c, deps=DEPS, settings_reader=lambda: dict(ON), get_user=lambda _i: None)
+    asyncio.run(mgr.send_text(42, "salom"))
+    assert c.sent == [(42, "salom", {"link_preview": False})]

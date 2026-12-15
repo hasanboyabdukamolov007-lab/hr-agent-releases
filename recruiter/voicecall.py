@@ -60,7 +60,14 @@ TURN_RULES = """- Navbat qoidasi: savol berganingdan keyin gapingni SHU YERDA tu
   bilan birga keyingi savolni, xulosani yoki xayrlashuvni aytma. Suhbatdoshni bo'lma.
 - Funksiya va asbob nomlarini (masalan, end_call) HECH QACHON ovoz chiqarib aytma — ular faqat chaqiriladi.
 - Go'shakni qo'yish (end_call funksiyasini chaqirish) faqat suhbatdosh oxirgi savolingga javob berib bo'lgach va
-  ikkala tomon xayrlashgandan keyin, yoki vaqt tugayotgani haqida tizim xabari kelganda mumkin.
+  ikkala tomon xayrlashgandan keyin, yoki vaqt tugayotgani haqida tizim xabari kelganda mumkin. Suhbatdosh o'zi
+  qo'ng'iroqni tugatishni so'rasa — qisqa xayrlash va end_call ni chaqir.
+- Suhbatdosh Telegramda unga biror ma'lumot (manzil, havola, ro'yxat, xulosa va h.k.) yozib yuborishni so'rasa —
+  send_message funksiyasini matn bilan HOZIROQ chaqir; xabar shu odamning o'ziga Telegramda boradi. Funksiya
+  natijasini kutib, keyin "yubordim" de. Suhbatdosh "qo'ng'iroqni tugatib, yuborib qo'y" desa — avval send_message,
+  keyin xayrlash va end_call.
+- Qila olmaydigan ishingni (funksiyasi yo'q amalni) HECH QACHON va'da qilma — "qilaman", "yuboraman" dema; buni
+  qila olmasligingni ochiq ayt.
 - Agar eshitgan gaping aynan o'zing hozirgina aytgan gapning takrori bo'lsa — bu aks-sado (echo), unga javob berma
   va uni suhbatdoshning javobi deb hisoblama; uning haqiqiy javobini kut.
 """
@@ -75,8 +82,11 @@ gaplashyapti. U sendan rekruting jarayoni, nomzodlar va vakansiyalar haqida so'r
 - Faqat quyidagi ma'lumotlarga va funksiyalar qaytargan ma'lumotga tayan; hech narsani o'ylab topma.
 - Nomzodning yozishmasi, profili yoki baholashi so'ralsa — find_candidates (ism, username yoki raqam bo'yicha)
   va candidate_info funksiyalarini chaqirib, o'qib javob ber. "Yozishmani o'qiy olmayman" dema.
-- Bu qo'ng'iroqda hech qanday amal bajarmaysan (nomzodga yozish, bosqichni o'zgartirish va h.k. yo'q) — bunday
-  so'rovni Telegramda matn bilan yozishni yoki panelda bajarishni tavsiya qil.
+- Rahbar o'ziga Telegramda biror ma'lumotni (nomzodlar ro'yxati, yozishma xulosasi, kontakt va h.k.) yuborishni
+  so'rasa — kerak bo'lsa avval find_candidates / candidate_info bilan ma'lumotni ol, so'ng send_message bilan
+  rahbarning o'ziga yubor. send_message faqat shu qo'ng'iroqdagi rahbarga yozadi.
+- Boshqa amallarni bu qo'ng'iroqda bajarmaysan (nomzodga yozish, bosqichni o'zgartirish, qo'ng'iroq rejalashtirish
+  va h.k. yo'q) — ularni va'da qilma; Telegramda matn bilan yozishni yoki panelda bajarishni tavsiya qil.
 {turns}- Qo'ng'iroq ko'pi bilan {minutes} daqiqa davom etadi; rahbar xayrlashsa yoki vaqt tugayotgani haqida tizim xabari
   kelsa — qisqa xayrlash va qo'ng'iroqni tugat.
 """
@@ -120,8 +130,17 @@ RESCHEDULE_DECL = {
 }
 END_CALL_TOOL = {"function_declarations": [{
     "name": "end_call",
-    "description": "Xayrlashib bo'lgach qo'ng'iroqni tugatadi (go'shakni qo'yadi).",
+    "description": "Xayrlashib bo'lgach (yoki suhbatdosh tugatishni so'rasa) qo'ng'iroqni tugatadi (go'shakni qo'yadi).",
 }]}
+MAX_CALL_MESSAGES = 5      # bitta qo'ng'iroqda send_message bilan ko'pi bilan shuncha xabar
+MAX_MESSAGE_CHARS = 4000   # Telegram xabari chegarasi (4096) ichida
+SEND_MESSAGE_DECL = {
+    "name": "send_message",
+    "description": ("Shu qo'ng'iroqdagi suhbatdoshning o'ziga Telegramda matnli xabar yuboradi (u so'ragan ma'lumot). "
+                    "Boshqa odamga yubora olmaydi."),
+    "parameters": {"type": "OBJECT", "properties": {"text": {
+        "type": "STRING", "description": "yuboriladigan to'liq matn, suhbatdosh tilida"}}, "required": ["text"]},
+}
 OWNER_DECLS = [
     {"name": "find_candidates",
      "description": "Nomzodlarni ism, username, telefon yoki raqam (id) bo'yicha qidiradi. Bo'sh so'rov — oxirgilar.",
@@ -292,7 +311,7 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
                 owner: bool = False, purpose: str | None = None) -> dict:
     """purpose berilsa — chiquvchi qo'ng'iroq (agent o'zi qildi): prompt maqsad bilan to'ldiriladi."""
     instr = owner_instruction(rec, minutes) if owner else system_instruction(rec, cand, minutes)
-    decls = list(END_CALL_TOOL["function_declarations"])
+    decls = list(END_CALL_TOOL["function_declarations"]) + [SEND_MESSAGE_DECL]
     if owner:
         decls += OWNER_DECLS            # rahbar: nomzodlar va yozishmalarni o'qiy oladi (faqat o'qish)
     if purpose is not None:
@@ -344,6 +363,7 @@ class CallSession:
         self.purpose: str | None = None      # chiquvchi qo'ng'iroq (agent o'zi qildi) — maqsad
         self.dial_result = ""                # chiquvchi: no_answer | busy | failed (ulanmasa)
         self._tool_replies: list[dict] = []  # Gemini funksiya chaqiruvlariga javoblar (reschedule_call)
+        self.outbox: list[dict] = []         # send_message: {id, text, status} — qo'ng'iroq paytida yuboriladi
         self.frames_by_device: Counter[str] = Counter()   # kiruvchi kadrlar (aks-sado tashxisi uchun)
         self.forwarded = self.dropped_echo = 0
         self._heard = asyncio.Event()         # suhbatdosh gapirdi (yoki model javob bera boshladi)
@@ -444,6 +464,9 @@ class CallSession:
             name = getattr(f, "name", "")
             if name == "end_call":
                 self._end_after_drain = True
+            elif name == "send_message":
+                text = str((getattr(f, "args", None) or {}).get("text") or "").strip()
+                self.outbox.append({"id": getattr(f, "id", None), "text": text, "status": "pending"})
             elif name == "reschedule_call":
                 result = self.mgr.reschedule(self, dict(getattr(f, "args", None) or {}))
                 self._tool_replies.append({"id": getattr(f, "id", None), "name": name,
@@ -464,6 +487,10 @@ class CallSession:
             async for m in live.receive():   # receive() har navbat oxirida (turn_complete) to'xtaydi
                 got = True
                 self.handle_message(m)
+                for item in [x for x in self.outbox if x["status"] == "pending"]:
+                    result = await self.deliver(item)
+                    self._tool_replies.append({"id": item["id"], "name": "send_message",
+                                               "response": {"result": result}})
                 if self._tool_replies:
                     replies, self._tool_replies = self._tool_replies, []
                     await live.send_tool_response(function_responses=replies)
@@ -537,6 +564,34 @@ class CallSession:
                                        "so'ra.")
         return OUTBOUND_CUE.format(who="rahbarga" if self.owner else "nomzodga", purpose=self.purpose or "—",
                                    extra=extra)
+
+    async def deliver(self, item: dict) -> str:
+        """send_message: matnni shu qo'ng'iroqdagi odamning o'ziga (chat_id) Telegramda yuboradi. → model uchun natija."""
+        text = item["text"]
+        if not text:
+            item["status"] = "empty"
+            return "Xabar yuborilmadi: matn bo'sh."
+        if len(text) > MAX_MESSAGE_CHARS:
+            text = text[:MAX_MESSAGE_CHARS - 1] + "…"
+        if sum(1 for x in self.outbox if x["status"] == "sent") >= MAX_CALL_MESSAGES:
+            item["status"] = "limit"
+            return f"Xabar yuborilmadi: bitta qo'ng'iroqda ko'pi bilan {MAX_CALL_MESSAGES} ta xabar."
+        item["status"] = "sending"
+        try:
+            await self.mgr.send_text(self.chat_id, text)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Qo'ng'iroq: xabar yuborilmadi (%s)", self.who, exc_info=True)
+            item["status"] = "failed"
+            return f"Xabar yuborilmadi ({type(e).__name__}). Suhbatdoshga buni ayt."
+        item["status"], item["text"] = "sent", text
+        log.info("Qo'ng'iroq: %s ga Telegramda xabar yuborildi (%d belgi)", self.who, len(text))
+        return "Xabar Telegramda yuborildi."
+
+    async def deliver_pending(self) -> None:
+        """Qo'ng'iroq yopilganda hali yuborilmay qolgan send_message xabarlari (end_call bilan birga kelgan)."""
+        for item in self.outbox:
+            if item["status"] in ("pending", "sending"):
+                await self.deliver(item)
 
     def end(self, reason: str) -> None:
         if not self.ended.is_set():
@@ -628,6 +683,9 @@ class CallSession:
         finally:
             try:
                 await mgr.hang_up(self.chat_id)
+                await self.deliver_pending()
+            except Exception:  # noqa: BLE001
+                log.warning("Qo'ng'iroq: yakuniy xabarlar yuborilmadi", exc_info=True)
             finally:
                 self.save()
             if self.answered and not self.connected and self.reason == "error":
@@ -652,6 +710,9 @@ class CallSession:
             spoken = [(role, text.strip()) for role, text in self.turns if text.strip()]
             for role, text in spoken:
                 rec.db.add_message(cid, role, text, kind="call")
+            for item in self.outbox:
+                if item["status"] == "sent":    # qo'ng'iroq paytida Telegramda yuborilgan matn — yozishmada ham bo'lsin
+                    rec.db.add_message(cid, "agent", item["text"])
             # Yakunlovchi qayd (agent nomidan): nomzodning so'nggi gapi "javobsiz xabar" bo'lib qolib,
             # fon vazifasi unga avtomatik matnli javob yubormasin. Faqat qo'ng'iroq haqiqatan bo'lgan bo'lsa —
             # ulanmagan qo'ng'iroq (kalit yo'q, play xatosi, Gemini xatosi) javobsiz matnni "yutib" yubormasin.
@@ -671,6 +732,9 @@ class CallSession:
         try:
             if self.connected:
                 rec.db.log(None, "owner_call", f"{secs}s, {self.model}, {self.reason}")
+            sent = sum(1 for x in self.outbox if x["status"] == "sent")
+            if sent:
+                rec.db.log(None, "owner_call_message", f"{sent} ta xabar yuborildi")
             if any(self.usage.values()):
                 rec.db.add_usage(self.model, "call", self.usage["in"], self.usage["out"], self.usage["cached"], 0)
         except Exception:  # noqa: BLE001
@@ -683,13 +747,14 @@ class CallManager:
 
     def __init__(self, rec, client, *, deps: Deps | None = None, live_factory: Callable | None = None,
                  settings_reader: Callable[[], dict] | None = None, get_user: Callable | None = None,
-                 resolver: Callable | None = None):
+                 resolver: Callable | None = None, sender: Callable | None = None):
         self.rec, self.client = rec, client
         self.deps = deps
         self.live_factory = live_factory or default_live_factory
         self.settings_reader = settings_reader or (lambda: live_settings(rec.settings.workspace))
         self.get_user = get_user or client.get_entity
         self.resolver = resolver          # async (cand) → Telegram User (@username / telefon bo'yicha)
+        self.sender = sender              # async (chat_id, text) — qo'ng'iroqdagi odamga Telegram xabari
         self.call = None
         self.active: CallSession | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -746,6 +811,15 @@ class CallManager:
         if ent is None or getattr(ent, "title", None) is not None or getattr(ent, "bot", False):
             raise ValueError(f"{ext} — shaxsiy Telegram akkaunti emas")
         return int(ent.id)
+
+    async def send_text(self, chat_id: int, text: str) -> None:
+        """Qo'ng'iroqdagi odamga (faqat shu chat_id ga) matnli Telegram xabari."""
+        if self.sender is not None:
+            await self.sender(chat_id, text)
+            return
+        if self.client is None:
+            raise RuntimeError("Telegram mijozi yo'q")
+        await self.client.send_message(chat_id, text, link_preview=False)
 
     def has_key(self) -> bool:
         """Gemini kaliti bormi (faqat haqiqiy Gemini ulanishi uchun; testlardagi soxta ulanish kalit talab qilmaydi)."""
