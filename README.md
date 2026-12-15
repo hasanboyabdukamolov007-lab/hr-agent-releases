@@ -48,6 +48,18 @@ Telegram buyruqlari: `/rejalar` — faol rejalar, `/reja 3` — 3-reja tafsiloti
 
 Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻzi yozmaydi, taklif yubormaydi va qoʻngʻiroq qilmaydi. Ular yozsa, matnli javob beradi.
 
+## Saralash tartibi (2.4.0)
+
+**Sozlamalar → Saralash**. Maqsad: AI (API) sarfini tejash va nomzodni bosqichma-bosqich filtrlash.
+
+- **Avval matn.** Saralash bosqichida agent faqat yozishmada ishlaydi: ovozli xabar yubormaydi, qoʻngʻiroq taklif qilmaydi. Nomzod qoʻngʻiroq qilsa, standart boʻyicha saralashdan oʻtganlarnikini koʻtaradi, qolganlarga bir marta qisqa matn yozadi (AIʼsiz).
+- **Anketa.** Vakansiya aniqlangach, agent yuklangan ishga qabul anketasini yuboradi va toʻldirib qaytarishni soʻraydi. Anketa faylini Sozlamalarda yuklang (repozitoriyda saqlanmaydi). Toʻldirilgan anketa faqat kompyuterdagi nomzod kartasida saqlanadi va AIʼga yuborilmaydi. Bunday shaxsiy maʼlumotlarni yigʻish va saqlash qonun boʻyicha kompaniya masʼuliyatida.
+- **Onlayn testlar.** Keyin agent Mensa IQ Challenge va 16Personalities testlaridan oʻtib, natija skrinshotini yoki havolasini yuborishni soʻraydi va testlar nega kerakligini tushuntiradi. Testlar roʻyxati va havolalari tahrirlanadi.
+- **Vakansiya filtri.** Har bir vakansiya uchun eng kam IQ va mos shaxsiyat turlari (masalan `ENTJ`, `xNTx`, `E`). Natija toʻgʻri kelmasa, baholashda nomzod rad etiladi. Natija yoʻq boʻlsa, «aniqlash kerak» deb yoziladi.
+- **Mavzudan chetga chiqish.** Agent belgilangan marta muloyim uzr soʻrab mavzuga qaytaradi, keyin rad etilishi mumkinligini jiddiy ogohlantiradi va rahbarga xabar beradi. Rad etishni rahbar oʻzi qiladi.
+- **Mos boʻlmaganlar.** Rad etilgan va nomzod boʻlmaganlarning xabarlari oʻqilmaydi, fayllari yuklanmaydi, javob berilmaydi. Chatlari tozalash roʻyxatiga tushadi va faqat tasdiq bilan oʻchadi.
+- **Eslatma qoʻngʻirogʻi.** Mos nomzod belgilangan soat (standart 48) javob bermasa, agent bir marta qoʻngʻiroq qilib eslatadi. Jonli qoʻngʻiroqlar yoqilgan boʻlishi kerak.
+
 ## 24/7 ishlash
 
 ### 1-variant: o‘z kompyuteringizda (Windows)

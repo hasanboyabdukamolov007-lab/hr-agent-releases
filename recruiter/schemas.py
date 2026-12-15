@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 Language = Literal["uz_latn", "uz_cyrl", "ru", "en", "other"]
 
@@ -21,7 +21,20 @@ class TestAnswer(BaseModel):
     answer: str = Field(description="Nomzod javobining to'liq mazmuni, iloji boricha o'z so'zlari bilan")
 
 
+class ExtResult(BaseModel):
+    test_id: str = Field(description="Onlayn test id si ([HOLAT] dagi ro'yxatdan)")
+    result: str = Field(description="Natija qisqa: IQ uchun ball (masalan \"IQ 118\"), 16Personalities uchun tur "
+                                    "(masalan \"ENTJ-A\"); nomzod topshirishdan bosh tortsa — \"bermadi\"")
+
+
+def _all_required(schema: dict, _cls=None) -> None:
+    """Python'da standart qiymatli maydonlar ham AI javobida majburiy bo'lsin (Gemini sxemasi)."""
+    schema["required"] = list(schema.get("properties") or {})
+
+
 class InterviewTurn(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_all_required)
+
     reply: str = Field(description="Nomzodga yuboriladigan xabar. Faqat status=not_candidate bo'lsa bo'sh.")
     language: Language = Field(description="Nomzodning tili va yozuvi")
     vacancy: str | None = Field(description="Aniqlangan vakansiya slug'i (ro'yxatdagidan) yoki null")
@@ -31,6 +44,13 @@ class InterviewTurn(BaseModel):
     test_answers: list[TestAnswer] = Field(description="Nomzod oxirgi xabar(lar)ida javob bergan test savollari")
     status: Literal["continue", "finished", "declined", "opt_out", "not_candidate", "needs_human"]
     hr_note: str = Field(description="HR uchun muhim izoh; bo'lmasa bo'sh qator")
+    form_status: Literal["none", "received", "refused"] = Field(
+        default="none", description="Anketa: nomzod to'ldirilgan anketani shu xabar(lar)da yubordi — received; "
+                                    "to'ldirishdan aniq bosh tortdi — refused; aks holda none")
+    ext_results: list[ExtResult] = Field(default=[], description="Nomzod oxirgi xabar(lar)ida yuborgan onlayn test "
+                                                                 "natijalari")
+    off_topic: bool = Field(default=False, description="Nomzodning oxirgi xabari vakansiya/ishga kirishga aloqasiz "
+                                                       "mavzuda bo'lsa true")
 
 
 # ------------------------------------------------------------------ baholash

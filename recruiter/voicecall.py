@@ -1268,6 +1268,13 @@ class CallManager:
                     log.info("Qo'ng'iroq ko'tarilmadi: nomzod #%s rad etilgan", cand["id"])
                     self.rec.db.log(cand["id"], "call_ignored", "rad etilgan nomzod — qo'ng'iroq ko'tarilmadi")
                     return "rejected"  # rad etilgan — agent qo'ng'iroqni ko'tarmaydi
+                from . import screening
+                if cand is not None and self.rec.should_reply(cand) and not screening.call_allowed(self.rec.cfg, cand):
+                    # API tejash: saralash avval yozishmada — qo'ng'iroq ko'tarilmaydi, bir marta qisqa matn yoziladi
+                    log.info("Qo'ng'iroq ko'tarilmadi: nomzod #%s hali yozishmada saralanmoqda", cand["id"])
+                    self.rec.db.log(cand["id"], "call_ignored", "saralash yozishmada — qo'ng'iroq ko'tarilmadi")
+                    await screening.after_ignored_call(self.rec, cand)
+                    return "text_first"
                 if cand is None or not self.rec.should_reply(cand):
                     return "skipped"   # HR qo'lda boshqaryapti / AI pauzada — qabul qilinmaydi
                 session.cand = cand

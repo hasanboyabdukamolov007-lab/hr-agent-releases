@@ -73,7 +73,13 @@ def eligible(rec: "Recruiter", now: datetime | None = None, days: int | None = N
         chat = [m for m in db.get_messages(c["id"]) if m["role"] != "note"]
         if not chat:
             continue                         # tozalanadigan narsa yo'q (yoki allaqachon tozalangan)
-        last = parse_iso(chat[-1]["created_at"])
+        ref = chat[-1]
+        if rec.ignored(c):
+            # Javob berilmaydigan (rad etilgan) odam yozishda davom etsa ham ro'yxatdan chiqib ketmasin:
+            # bizning oxirgi xabarimiz (bo'lmasa — birinchi xabar) hisobga olinadi
+            ours = [m for m in chat if m["role"] in ("agent", "hr")]
+            ref = ours[-1] if ours else chat[0]
+        last = parse_iso(ref["created_at"])
         if last is None or last > cutoff:
             continue
         out.append({"id": c["id"], "name": _name(c), "stage": c["stage"], "stage_label": label(c["stage"]),

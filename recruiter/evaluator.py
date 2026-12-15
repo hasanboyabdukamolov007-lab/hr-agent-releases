@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from . import prompts
+from . import prompts, screening
 from .config import AppConfig, Vacancy
 from .db import DB
 from .llm import LLM, LLMError
@@ -124,6 +124,14 @@ class Evaluator:
             messages=[{"role": "user", "content": prompts.evaluator_input(self.cfg, v, cand, transcript, self.skills)}],
             schema=EvaluationOut, purpose="evaluate", effort="high", max_tokens=12000)
         sc = compute_score(self.cfg, v, out)
+        # Onlayn testlar bo'yicha vakansiya filtri (Mensa IQ, 16Personalities) — kodda, aniq qoida bilan
+        fails, unknown = screening.filter_check(self.cfg, v, cand)
+        if fails:
+            if sc.verdict != "rejected":
+                sc.verdict = "rejected"
+            sc.reasons.append("Onlayn test filtri: " + "; ".join(fails))
+        elif unknown and sc.verdict != "rejected":
+            sc.reasons.append("Aniqlash kerak (onlayn test): " + "; ".join(unknown))
         data = {
             "criteria": sc.criteria, "tests": sc.tests, "knockouts": sc.knockouts, "reasons": sc.reasons,
             "strengths": out.strengths, "risks": out.risks, "missing_info": out.missing_info,

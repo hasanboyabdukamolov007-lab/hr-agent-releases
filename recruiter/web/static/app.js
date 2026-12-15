@@ -1018,7 +1018,7 @@ async function vacancyEdit(slug, fromDetail = false) {
 }
 
 // ------------------------------------------------------------------ sozlamalar
-const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "interface", "users", "account"];
+const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "screening", "interface", "users", "account"];
 async function pageSettings() {
   const tab = SET_TABS.includes(S.param) ? S.param : "ai";
   S.settingsTab = tab;
@@ -1027,12 +1027,12 @@ async function pageSettings() {
   try { st = await api("/api/settings"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
   S.settings = st;
   const tabs = SET_TABS.filter((x) => x !== "users" || st.is_admin);
-  const SIC = {ai: "spark", voice: "mic", telegram: "plane", channels: "hash", company: "building", interface: "sliders", users: "people", account: "user"};
-  const groups = [["ai", "voice", "telegram", "channels"], ["company", "users"], ["interface", "account"]];
+  const SIC = {ai: "spark", voice: "mic", telegram: "plane", channels: "hash", company: "building", screening: "check", interface: "sliders", users: "people", account: "user"};
+  const groups = [["ai", "voice", "telegram", "channels"], ["company", "screening", "users"], ["interface", "account"]];
   const nav = groups.map((g) => g.filter((x) => tabs.includes(x)).map((x) => `<button data-s="${x}" class="${x === tab ? "on" : ""}">${icon(SIC[x])}<span>${t("set." + x)}</span></button>`).join("")).join('<div class="sep"></div>');
   c.innerHTML = `<div class="settings"><nav class="snav">${nav}</nav><div class="sec" id="sec"></div></div>`;
   $$(".snav button").forEach((b) => b.onclick = () => go("#/settings/" + b.dataset.s));
-  ({ai: setAI, voice: setVoice, telegram: setTelegram, channels: setChannels, company: setCompany, interface: setInterface, users: setUsers, account: setAccount})[tab]($("#sec"), st);
+  ({ai: setAI, voice: setVoice, telegram: setTelegram, channels: setChannels, company: setCompany, screening: setScreening, interface: setInterface, users: setUsers, account: setAccount})[tab]($("#sec"), st);
 }
 const cardSec = (title, sub, body) => `<div class="card"><div class="card-h"><div class="grow"><h2>${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div><div class="card-b">${body}</div></div>`;
 
@@ -1392,6 +1392,83 @@ function setCompany(el, st) {
     await coReload(el);
   };
   coAddrCheck(el);
+}
+
+// Saralash tartibi (2.4.0): matn birinchi, anketa, onlayn testlar, eslatma qoʻngʻiroq, vakansiya filtrlari.
+async function setScreening(el) {
+  let R;
+  try { R = await api("/api/screening"); } catch (e) { if (e.status !== 401) el.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (!el.isConnected) return;
+  const sw = (id, on, label, hint = "") => `<label class="row"><span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></span>${label}</label>${hint ? `<div class="hint small">${hint}</div>` : ""}`;
+  const ta = (id, v, rows = 3) => `<textarea class="input" id="${id}" rows="${rows}">${esc(v)}</textarea>`;
+  const TEST_F = [{k: "id", type: "hidden"}, {k: "title", ph: t("scr.test_title")}, {k: "url", ph: "https://…", w: "minmax(0,2fr)"}];
+  const calls = ["all", "after_screening", "never"];
+  const form = R.form
+    ? `<div class="row"><span class="small">${icon("check").replace("<svg", '<svg width="14" height="14"')} <b>${esc(R.form.name)}</b> · ${Math.max(1, Math.round(R.form.size / 1024))} KB</span>
+        <a class="btn sm" href="/api/screening/form">${t("scr.form_download")}</a><button class="btn sm" type="button" id="scr-fdel">${t("common.delete")}</button></div>`
+    : `<div class="notice warn small">${t("scr.form_none")}</div>`;
+  const vac = R.vacancies.length
+    ? R.vacancies.map((v) => `<div class="col scr-vac" data-slug="${esc(v.slug)}" style="border-top:1px solid var(--line);padding-top:10px">
+        <b>${esc(v.title || v.slug)}</b>
+        <div class="grid2"><label class="f">${t("scr.min_iq")}<input class="input" data-k="min_iq" type="number" min="50" max="200" value="${v.min_iq ?? ""}" placeholder="${esc(t("scr.any"))}"></label>
+          <label class="f">${t("scr.types")}<span class="hint">${t("scr.types_hint")}</span><input class="input" data-k="personality" value="${esc((v.personality || []).join(", "))}" placeholder="ENTJ, xNTx, E"></label></div>
+        <label class="f">${t("scr.note")}<span class="hint">${t("scr.note_hint")}</span><input class="input" data-k="note" value="${esc(v.note || "")}"></label></div>`).join("")
+    : `<div class="hint small">${t("scr.no_vac")}</div>`;
+  el.innerHTML =
+    cardSec(t("scr.title"), t("scr.sub"), `
+      ${sw("scr-tf", R.text_first, t("scr.text_first"), t("scr.text_first_hint"))}
+      <label class="f">${t("scr.incoming")}<select class="input" id="scr-in">${calls.map((x) => opt(x, t("scr.in_" + x), x === R.incoming_calls)).join("")}</select></label>
+      <label class="f">${t("scr.call_text")}<span class="hint">${t("scr.call_text_hint")}</span>${ta("scr-ct", R.call_text, 2)}</label>
+      ${sw("scr-ig", R.ignore_unsuitable, t("scr.ignore"), t("scr.ignore_hint"))}
+      <label class="f">${t("scr.offtopic")}<span class="hint">${t("scr.offtopic_hint")}</span><input class="input" id="scr-ot" type="number" min="1" max="10" value="${R.offtopic_limit}"></label>`) +
+    cardSec(t("scr.form_title"), t("scr.form_sub"), `
+      ${sw("scr-fe", R.form_enabled, t("scr.form_enabled"))}
+      ${form}
+      <div class="row"><input type="file" id="scr-file" accept=".doc,.docx,.pdf,.rtf,.odt,.txt,.xls,.xlsx,.jpg,.jpeg,.png" class="hidden"><button class="btn sm" type="button" id="scr-fup">${R.form ? t("scr.form_replace") : t("scr.form_upload")}</button></div>
+      <label class="f">${t("scr.form_message")}<span class="hint">${t("scr.form_message_hint")}</span>${ta("scr-fm", R.form_message)}</label>
+      <div class="notice small">${t("scr.form_privacy")}</div>`) +
+    cardSec(t("scr.tests_title"), t("scr.tests_sub"), `
+      ${sw("scr-te", R.tests_enabled, t("scr.tests_enabled"))}
+      ${rowsHtml("scr-tests", TEST_F, R.tests, t("scr.test_add"))}
+      <label class="f">${t("scr.tests_message")}<span class="hint">${t("scr.tests_message_hint")}</span>${ta("scr-tm", R.tests_message)}</label>`) +
+    cardSec(t("scr.filters_title"), t("scr.filters_sub"), vac) +
+    cardSec(t("scr.rem_title"), t("scr.rem_sub"), `
+      ${sw("scr-re", R.reminder_call, t("scr.rem_enabled"))}
+      ${R.live_calls ? "" : `<div class="notice warn small">${t("scr.rem_no_live")}</div>`}
+      <label class="f">${t("scr.rem_hours")}<input class="input" id="scr-rh" type="number" min="1" max="720" step="1" value="${R.reminder_after_hours}"></label>
+      <div class="col"><b>${t("scr.rem_stages")}</b>${R.stage_choices.map((s) => `<label class="row small"><input type="checkbox" data-rs="${s}" ${R.reminder_stages.includes(s) ? "checked" : ""}>${esc(t("st." + s))}</label>`).join("")}</div>`) +
+    `<div class="actions"><button class="btn primary" id="scr-save">${t("common.save")}</button></div>`;
+  bindRows(el);
+  $("#scr-fup", el).onclick = () => $("#scr-file", el).click();
+  $("#scr-file", el).onchange = (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = async () => {
+      const r = await act($("#scr-fup", el), () => api("/api/screening/form", {body: {name: f.name, data: String(rd.result)}}), t("scr.form_saved"));
+      if (r) setScreening(el);
+    };
+    rd.readAsDataURL(f);
+  };
+  const fdel = $("#scr-fdel", el);
+  if (fdel) fdel.onclick = async (e) => {
+    if (!(await confirmBox(esc(t("scr.form_del_confirm")), t("common.delete"), true))) return;
+    if (await act(e.currentTarget, () => api("/api/screening/form", {method: "DELETE"}), t("common.saved"))) setScreening(el);
+  };
+  $("#scr-save", el).onclick = async (e) => {
+    const v = (id) => $("#" + id, el).value;
+    const num = (s) => { s = String(s).trim(); return s === "" ? null : +s; };
+    const filters = $$(".scr-vac", el).map((b) => ({slug: b.dataset.slug, min_iq: num($("[data-k=min_iq]", b).value),
+      personality: $("[data-k=personality]", b).value.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean),
+      note: $("[data-k=note]", b).value}));
+    const body = {text_first: $("#scr-tf", el).checked, incoming_calls: v("scr-in"), call_text: v("scr-ct"),
+      ignore_unsuitable: $("#scr-ig", el).checked, offtopic_limit: num(v("scr-ot")),
+      form_enabled: $("#scr-fe", el).checked, form_message: v("scr-fm"),
+      tests_enabled: $("#scr-te", el).checked, tests: readRows("scr-tests", el), tests_message: v("scr-tm"),
+      reminder_call: $("#scr-re", el).checked, reminder_after_hours: num(v("scr-rh")),
+      reminder_stages: $$("[data-rs]", el).filter((c) => c.checked).map((c) => c.dataset.rs), filters};
+    if (await act(e.currentTarget, () => api("/api/screening", {body}), t("common.saved"))) setScreening(el);
+  };
 }
 
 function setInterface(el) {

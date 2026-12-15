@@ -169,10 +169,14 @@ def tg_user(uid: int = CHAT) -> User:
     return User(id=uid, first_name="Ali", last_name="Valiyev", username=f"nomzod{uid}", bot=False, is_self=False)
 
 
-def make_rec(owner_ids=()) -> Recruiter:
+def make_rec(owner_ids=(), incoming_calls="all") -> Recruiter:
     create_workspace(SLUG, template="gift-master")
-    return Recruiter.create(replace(load_settings(SLUG), data_dir=Path(tempfile.mkdtemp()),
-                                    tg_owner_ids=list(owner_ids)))
+    rec = Recruiter.create(replace(load_settings(SLUG), data_dir=Path(tempfile.mkdtemp()),
+                                   tg_owner_ids=list(owner_ids)))
+    # Bu testlar qo'ng'iroq mexanikasi uchun: nomzod qo'ng'irog'i har qanday bosqichda ko'tariladi
+    # (2.4.0 standarti "after_screening" — alohida test_screening.py da)
+    rec.cfg.company.screening.incoming_calls = incoming_calls
+    return rec
 
 
 class Harness:

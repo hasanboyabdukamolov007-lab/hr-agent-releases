@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import configio, reports
+from . import configio, reports, screening
 from .address import render as render_address
 from .config import AppConfig, load_config
 from .db import DB
@@ -41,6 +41,8 @@ class Recruiter:
         self.llm = llm
         self.senders: dict[str, Sender] = {}
         self.chat_cleaners: dict[str, Callable[[dict], Awaitable[None]]] = {}  # kanal -> chatni o'chirish (cleanup)
+        # kanal -> fayl yuborish: file_sender(nomzod, yo'l, izoh) → tashqi xabar ID si (anketa)
+        self.file_senders: dict[str, Callable[..., Awaitable]] = {}
         self.voice_channels: set[str] = {"simulator"}   # Telegram ulanganda qo'shiladi
         self.notifiers: list[Notifier] = []
         self.pending: dict[str, Proposal] = {}       # tasdiq kutayotgan sozlama takliflari
@@ -56,6 +58,7 @@ class Recruiter:
         # Modelga boradigan nusxa: {address} -> joriy manzil, bo'sh joylar -> manzil (har reload_config'da yangilanadi)
         self.view = render_address(self.cfg)
         self.interviewer = Interviewer(self.view, self.db, self.llm, self.skills)
+        self.interviewer.form_file = screening.form_path(self.cfg, self.settings.config_dir)
         self.evaluator = Evaluator(self.view, self.db, self.llm, self.skills, lang=self.settings.report_lang)
         self.sourcer = Sourcer(self.view, self.db, self.llm)
         self.intake = Intake(self.llm, self.skills)
@@ -121,7 +124,24 @@ class Recruiter:
         return self.db.get_candidate(cand["id"])  # type: ignore[return-value]
 
     def should_reply(self, cand: dict) -> bool:
-        return self.has_config() and not self.paused and not cand["ai_paused"] and cand["stage"] not in ("not_candidate", "hired")
+        return (self.has_config() and not self.paused and not cand["ai_paused"]
+                and cand["stage"] not in ("not_candidate", "hired") and not screening.ignored(self.cfg, cand))
+
+    def ignored(self, cand: dict | None) -> bool:
+        """Mos bo'lmagan nomzod (Sozlamalar → Saralash): xabari o'qilmaydi, fayllari ochilmaydi, javob yo'q."""
+        return cand is not None and screening.ignored(self.cfg, cand)
+
+    def file_mode(self, cand: dict | None) -> str:
+        """Nomzod fayli bilan nima qilinadi: "skip" — ochilmaydi; "store" — faqat saqlanadi (anketa: AI'ga
+        yuborilmaydi); "digest" — AI o'qiydi (rezyume, test natijasi skrinshoti)."""
+        if cand is None:
+            return "digest"
+        if self.ignored(cand):
+            return "skip"
+        prog = cand.get("progress") or {}
+        if prog.get("form") == "sent" and self.interviewer.plan(cand).phase == "form":
+            return "store"
+        return "digest"
 
     def has_unanswered(self, cid: int) -> bool:
         last = self.db.last_message(cid)
@@ -132,6 +152,8 @@ class Recruiter:
         mode = self.cfg.company.voice.replies
         if mode == "never" or cand["channel"] not in self.voice_channels:
             return False
+        if not screening.voice_allowed(self.cfg, cand):
+            return False        # API tejash: dastlabki saralash faqat matnda
         if mode == "always":
             return True
         last = self.db.last_message(cand["id"])
@@ -163,6 +185,12 @@ class Recruiter:
                 self.db.update_candidate(cid, progress=prog)
             if result.reply:
                 await self.deliver(cand, result.reply, voice=voice)
+            if result.attach is not None:
+                await self.send_file(cand, result.attach)
+            if result.alert == "offtopic":
+                await self.notify(f"⚠️ {reports.display_name(cand)} (#{cid}) suhbatda qayta-qayta vakansiyaga aloqasiz "
+                                  "mavzularga o'tmoqda (jiddiy ogohlantirilgan). Rad etish kerak bo'lsa: panel → "
+                                  "nomzod kartochkasi → Rad etish.")
             if result.status == "not_candidate":
                 last = self.db.last_message(cid)
                 await self.notify(f"📨 Nomzod bo'lmagan xabar ({reports.display_name(cand)}, #{cid}) — AI javob bermadi:\n"
@@ -211,6 +239,23 @@ class Recruiter:
             else:
                 ext_id = await sender(cand, text)
         self.db.add_message(cand["id"], role, text, kind="voice" if voice and kind == "text" else kind, ext_id=ext_id)
+
+    async def send_file(self, cand: dict, path: Path, caption: str = "") -> bool:
+        """Nomzodga fayl (anketa). Kanal fayl yubora olmasa — faqat bazaga yoziladi (simulyator)."""
+        sender = self.file_senders.get(cand["channel"])
+        ext_id = None
+        try:
+            if sender is not None:
+                ext_id = await sender(cand, path, caption)
+        except Exception:  # noqa: BLE001
+            log.exception("Fayl yuborilmadi #%s: %s", cand["id"], path)
+            prog = dict((self.db.get_candidate(cand["id"]) or {}).get("progress") or {})
+            prog.pop("form", None)            # keyingi navbatda qayta urinamiz
+            self.db.update_candidate(cand["id"], progress=prog)
+            return False
+        self.db.add_message(cand["id"], "agent", f"[Fayl yuborildi: {path.name}]", kind="file", ext_id=ext_id)
+        self.db.log(cand["id"], "form_sent", path.name)
+        return True
 
     # ------------------------------------------------------------ baholash
     def _set_eval_pending(self, cid: int, pending: bool) -> None:

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import prompts
 from .config import AppConfig, Vacancy
 from .db import DB, now_iso
 from .llm import LLM
 from .schemas import InterviewTurn
+from .screening import PHASE_TURN_LIMIT
 from .stages import EVALUATED, label
 from .textutil import human_now, match_vacancy, normalize_phone, short
 
@@ -26,12 +28,13 @@ VOICE_STYLE = ("BU JAVOB OVOZLI XABAR BO'LIB O'QILADI. Og'zaki nutqqa mos yoz: r
 @dataclass
 class Plan:
     vacancy: Vacancy | None
-    phase: str                      # identify | screening | testing | closing | after
+    phase: str                      # identify | form | ext_tests | screening | testing | closing | after
     remaining_musts: list = field(default_factory=list)
     remaining_topics: list = field(default_factory=list)
     awaiting_test: object = None    # berilgan, lekin javob olinmagan test savoli
     next_test: object = None        # hali berilmagan keyingi test savoli
     tests_done: int = 0
+    ext_pending: list = field(default_factory=list)   # natijasi hali kelmagan onlayn testlar
 
 
 @dataclass
@@ -41,6 +44,8 @@ class TurnResult:
     stage: str
     finished: bool                  # baholashga tayyor
     turn: InterviewTurn | None = None
+    attach: Path | None = None      # javobdan keyin nomzodga yuboriladigan fayl (anketa)
+    alert: str = ""                 # rahbarga xabarnoma (masalan, mavzudan qayta-qayta chetga chiqish)
 
 
 class Interviewer:
@@ -51,8 +56,29 @@ class Interviewer:
         self.system = prompts.interviewer_system(cfg, skills or {})
         self.greeting = prompts.default_greeting(cfg)
         self.aliases = {v.slug: [v.title, *v.aliases] for v in cfg.open_vacancies()}
+        self.form_file: Path | None = None   # yuklangan anketa (Recruiter._build o'rnatadi)
 
     # ------------------------------------------------------------------ reja
+    @staticmethod
+    def new_flow(prog: dict) -> bool:
+        """Anketa va onlayn testlar — faqat 2.4.0 dan keyin boshlangan suhbatlarda (eskilari buzilmasin)."""
+        return bool(prog.get("flow2") or not prog.get("agent_turns"))
+
+    def form_due(self, prog: dict) -> bool:
+        s = self.cfg.company.screening
+        return (self.new_flow(prog) and s.form_enabled and self.form_file is not None
+                and prog.get("form") not in ("received", "refused", "skipped")
+                and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT)
+
+    def ext_pending(self, prog: dict) -> list:
+        s = self.cfg.company.screening
+        if not (self.new_flow(prog) and s.tests_enabled and s.tests):
+            return []
+        if int(prog.get("ext_turns", 0)) >= PHASE_TURN_LIMIT + 1:
+            return []
+        done = set((prog.get("ext_results") or {}).keys())
+        return [t for t in s.tests if t.id not in done]
+
     def plan(self, cand: dict) -> Plan:
         v = self.cfg.vacancy(cand.get("vacancy"))
         if cand["stage"] in EVALUATED or cand["stage"] in ("interview", "hired"):
@@ -60,6 +86,11 @@ class Interviewer:
         if v is None:
             return Plan(vacancy=None, phase="identify")
         prog = cand.get("progress") or {}
+        if self.form_due(prog):
+            return Plan(vacancy=v, phase="form")
+        pend = self.ext_pending(prog)
+        if pend:
+            return Plan(vacancy=v, phase="ext_tests", ext_pending=pend)
         known = set(prog.get("covered") or []) | set((cand.get("profile") or {}).keys())
         musts = [m for m in self.cfg.must_haves(v) if m.id not in known]
         topics = [t for t in self.cfg.topics(v) if t.id not in known]
@@ -81,21 +112,76 @@ class Interviewer:
             return False
         return any(m["role"] in ("agent", "hr") for m in self.db.get_messages(cand["id"]))
 
-    def _instruction(self, cand: dict, plan: Plan) -> str:
+    def _next_after(self, cand: dict, **prog_override) -> str:
+        """Joriy bosqich shu xabarda tugasa — keyingi bosqich ko'rsatmasi (bir xabarda davom etish uchun)."""
+        prog = {**(cand.get("progress") or {}), **prog_override, "agent_turns": 1, "flow2": True}
+        nxt = {**cand, "progress": prog}
+        return self._instruction(nxt, self.plan(nxt), first=False)
+
+    def _form_send_text(self) -> str:
+        s = self.cfg.company.screening
+        return ("Ishga qabul anketasi fayli SHU xabaringdan keyin avtomatik ilova qilinadi (o'zing fayl yubora olmaysan, "
+                "havola berma). Nomzoddan anketani to'ldirib, fayl yoki aniq rasm ko'rinishida yuborishini so'ra va "
+                f"nima uchun kerakligini samimiy, chiroyli tushuntir. Ma'no shu: \"{s.form_message.strip()}\". "
+                "Bu xabarda boshqa savol berma.")
+
+    def _instruction(self, cand: dict, plan: Plan, *, first: bool | None = None) -> str:
         c = self.cfg.company
-        turns = (cand.get("progress") or {}).get("agent_turns", 0)
-        first = turns == 0 and not self.contacted_before(cand)
+        s = c.screening
+        prog = cand.get("progress") or {}
+        turns = prog.get("agent_turns", 0)
+        if first is None:
+            first = turns == 0 and not self.contacted_before(cand)
         if plan.phase == "identify":
             opener = (f"Bu suhbatdagi birinchi javobing: salomlash va o'zingni tanishtir: \"{self.greeting}\". "
                       if first else "")
-            return (opener + "Nomzodni qaysi vakansiya qiziqtirishini aniqla: ochiq vakansiyalarni (nomi va maoshi) "
-                    "qisqa sanab, qaysi biri qiziqtirishini so'ra. Agar nomzod xabaridan vakansiya allaqachon aniq "
-                    "bo'lsa — vacancy ni belgila va darhol skriningni boshla (vakansiyani 1–2 gapda tanishtirib, "
-                    "birinchi savollarni ber).")
+            ask = (opener + "Nomzodni qaysi vakansiya qiziqtirishini aniqla: ochiq vakansiyalarni (nomi va maoshi) "
+                   "qisqa sanab, qaysi biri qiziqtirishini so'ra. ")
+            if self.form_due(prog):
+                return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, vakansiyani "
+                              "1–2 gapda tanishtir va anketa bosqichini boshla: " + self._form_send_text())
+            if self.ext_pending(prog):
+                return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, "
+                              "vakansiyani 1–2 gapda tanishtir va keyingi qadamni bajar: "
+                              + self._instruction(cand, Plan(vacancy=None, phase="ext_tests",
+                                                             ext_pending=self.ext_pending(prog)), first=False))
+            return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila va darhol "
+                          "skriningni boshla (vakansiyani 1–2 gapda tanishtirib, birinchi savollarni ber).")
+        if plan.phase == "form":
+            if prog.get("form") != "sent":
+                head = (f"Birinchi javobing — avval qisqa salomlash va tanishtirish: \"{self.greeting}\". "
+                        if first else "")
+                return head + "Vakansiya aniqlandi. Endi anketa bosqichi. " + self._form_send_text()
+            nxt = self._next_after(cand, form="received")
+            return ("Nomzoddan to'ldirilgan anketani kutyapmiz (anketa fayli unga avval yuborilgan). Oxirgi xabar(lar)da "
+                    "to'ldirilgan anketa bo'lsa (fayl yoki rasm, yoki barcha bandlarga matnli javob) — form_status="
+                    "received, qisqa minnatdorchilik bildir va SHU xabarning o'zida keyingi qadamni bajar: " + nxt +
+                    " Nomzod savol bersa — qisqa javob ber va anketani muloyim eslat. Anketani to'ldirishdan aniq bosh "
+                    "tortsa — majburlama: form_status=refused, hr_note ga yoz va keyingi qadamga o't. Anketadagi shaxsiy "
+                    "ma'lumotlarni (millati, sog'lig'i, sudlanganlik, oila a'zolari) muhokama qilma va facts ga yozma.")
+        if plan.phase == "ext_tests":
+            pend = plan.ext_pending
+            links = "\n".join(f"  {i}. {t.title} — {t.url}  (test_id: {t.id})" for i, t in enumerate(pend, 1))
+            if not prog.get("ext_asked"):
+                return ("Endi onlayn testlar bosqichi. Nomzoddan quyidagi testlardan o'tib, natija sahifasining skrinshotini "
+                        "yoki havolasini yuborishini so'ra. Nima uchun kerakligini chiroyli, samimiy tushuntir (ma'no "
+                        f"shu: \"{s.tests_message.strip()}\"). Havolalarni aynan shunday, raqamlangan ro'yxat qilib ber:\n"
+                        + links + "\nBu xabarda boshqa savol berma.")
+            nxt = self._next_after(cand, ext_results={**(prog.get("ext_results") or {}),
+                                                      **{t.id: "-" for t in pend}})
+            return ("Onlayn test natijalarini kutyapmiz. Hali kelmaganlari:\n" + links + "\n"
+                    "Oxirgi xabar(lar)da natija bo'lsa (skrinshot tavsifi yoki havola) — ext_results ga yoz: test_id va "
+                    "qisqa natija (IQ uchun ball, 16Personalities uchun tur, masalan ENTJ-A). Natijani baholama va "
+                    "izohlama. Rasm tavsifida natija ko'rinmasa — aniqroq skrinshot so'ra. Kelmagan testni havolasi bilan "
+                    "muloyim eslat. Nomzod testni topshirishdan aniq bosh tortsa — majburlama, ext_results ga \"bermadi\" "
+                    "deb yoz. Hamma natija kelgan bo'lsa — rahmat ayt va SHU xabarda keyingi qadamni bajar: " + nxt)
         if plan.phase == "screening":
             items = [f"[{m.id}] (MAJBURIY) {m.ask or m.text}" for m in plan.remaining_musts]
             items += [f"[{t.id}] {t.ask}" for t in plan.remaining_topics]
-            asked_before = sum(1 for m in self.db.get_messages(cand["id"]) if m["role"] == "agent")
+            asked_before = (sum(1 for m in self.db.get_messages(cand["id"]) if m["role"] == "agent")
+                            if cand.get("id") is not None else 0)
+            if prog.get("flow2") and (prog.get("form") or prog.get("ext_asked")) and not prog.get("screen_started"):
+                asked_before = 0      # anketa/testlardan keyingi birinchi skrining xabari
             head = ""
             if first:
                 head = f"Birinchi javobing — avval qisqa salomlash va tanishtirish: \"{self.greeting}\". "
@@ -169,6 +255,23 @@ class Interviewer:
             answered = list((prog.get("test_answers") or {}).keys())
             lines.append(f"Test: javob olingan — {', '.join(answered) or 'yo`q'}; jami {len(v.test)} ta")
         lines.append(f"Agent xabarlari: {prog.get('agent_turns', 0)} / {c.max_agent_turns}")
+        if prog.get("form"):
+            lines.append("Anketa: " + {"sent": "yuborilgan, to'ldirilganini kutyapmiz", "received": "olindi (HR'da)",
+                                       "refused": "nomzod to'ldirmadi", "skipped": "—"}.get(prog["form"], prog["form"]))
+        ext = prog.get("ext_results") or {}
+        if ext:
+            lines.append("Onlayn testlar: " + "; ".join(f"{k}: {v}" for k, v in ext.items()))
+        lim = c.screening.offtopic_limit
+        n = int(prog.get("offtopic", 0))
+        if n:
+            lines.append(f"Mavzudan chetga chiqish: {n} marta (muloyim qaytarish chegarasi: {lim})")
+        if n > lim:
+            lines.append("DIQQAT: nomzod mavzudan chetga chiqmaslik haqida jiddiy ogohlantirilgan. Yana chetga chiqsa — "
+                         "qisqa, xotirjam javob ber va vakansiyaga qaytar (off_topic=true); HR xabardor qilinadi.")
+        elif n >= lim:
+            lines.append(f"DIQQAT: nomzod {n} marta vakansiyaga aloqasiz mavzuga o'tdi. Oxirgi xabari ham aloqasiz bo'lsa — "
+                         "hurmat bilan, lekin jiddiy ogohlantir: bu suhbat faqat vakansiya bo'yicha; mavzuga qaytmasa "
+                         "arizasi rad etilishi mumkin (off_topic=true).")
         lines.append(f"KEYINGI QADAM: {next_step or self._instruction(cand, plan)}")
         return "\n".join(lines)
 
@@ -222,9 +325,10 @@ class Interviewer:
         turn = await self.llm.parse(system=self.system, messages=messages, schema=InterviewTurn,
                                     purpose="interview", effort="medium", max_tokens=6000,
                                     fast=True, hedge=15.0)
-        return self.apply(cand, plan, turn)
+        return self.apply(cand, plan, turn, custom=bool(next_step))
 
-    def apply(self, cand: dict, plan: Plan, turn: InterviewTurn) -> TurnResult:
+    def apply(self, cand: dict, plan: Plan, turn: InterviewTurn, *, custom: bool = False) -> TurnResult:
+        """custom — maxsus qadam (rad javobi, taklif, rahbar topshirig'i): anketa fayli ilova qilinmaydi."""
         cid = cand["id"]
         prof = dict(cand.get("profile") or {})
         prog = dict(cand.get("progress") or {})
@@ -266,8 +370,57 @@ class Interviewer:
                 newly = [plan.next_test.id]  # ko'rsatma bo'yicha savol berildi deb hisoblaymiz
         prog["test_asked"] = asked + newly
 
-        if turn.reply.strip():
+        # 2.4.0 tartibi: anketa, onlayn testlar, mavzudan chetga chiqish
+        attach, alert = None, ""
+        s = self.cfg.company.screening
+        replied = bool(turn.reply.strip())
+        if self.new_flow(prog):
+            prog["flow2"] = True
+        if turn.form_status in ("received", "refused") and prog.get("form") != "received":
+            prog["form"] = turn.form_status
+            self.db.log(cid, "form_" + turn.form_status, "")
+        if plan.phase == "form" and prog.get("form") == "sent" and replied and turn.form_status == "none":
+            prog["form_turns"] = int(prog.get("form_turns", 0)) + 1
+            if prog["form_turns"] >= PHASE_TURN_LIMIT:
+                self.db.add_message(cid, "note", "[Anketa] Nomzod anketani hali yubormadi — keyingi bosqichga o'tildi.",
+                                    kind="note")
+        send_form = (not custom and replied and turn.status == "continue" and self.form_file is not None and prog.get("form") is None
+                     and (plan.phase == "form" or (plan.phase == "identify" and vac is not None))
+                     and self.form_due(prog))
+        if send_form:
+            prog["form"] = "sent"
+            prog["form_sent_at"] = now_iso()
+            attach = self.form_file
+        valid_ext = {t.id for t in s.tests}
+        ext = dict(prog.get("ext_results") or {})
+        for r in turn.ext_results:
+            tid, val = r.test_id.strip(), r.result.strip()
+            if tid in valid_ext and val:
+                ext[tid] = val
+                prof[tid] = {"value": val, "evidence": "onlayn test natijasi", "at": ts}
+        if ext:
+            prog["ext_results"] = ext
+        if replied and s.tests_enabled and s.tests and prog.get("flow2"):
+            if plan.phase == "ext_tests":
+                if prog.get("ext_asked"):
+                    prog["ext_turns"] = int(prog.get("ext_turns", 0)) + 1
+                prog["ext_asked"] = True
+            elif plan.phase == "form" and prog.get("form") in ("received", "refused"):
+                prog["ext_asked"] = True          # anketadan keyin shu xabarda testlar so'raldi
+            elif plan.phase == "identify" and vac is not None and not send_form and not self.form_due(prog):
+                prog["ext_asked"] = True
+        if plan.phase in ("screening", "testing") and replied:
+            prog["screen_started"] = True
+        if turn.off_topic:
+            prog["offtopic"] = int(prog.get("offtopic", 0)) + 1
+            if prog["offtopic"] > s.offtopic_limit + 1 and not prog.get("offtopic_alerted"):
+                prog["offtopic_alerted"] = True
+                alert = "offtopic"
+                self.db.log(cid, "offtopic", f"{prog['offtopic']} marta mavzudan chetga chiqdi")
+
+        if replied:
             prog["agent_turns"] = int(prog.get("agent_turns", 0)) + 1
+        updates["profile"] = prof
         updates["progress"] = prog
 
         new_keys = {f.key.strip() for f in turn.facts}
@@ -312,7 +465,8 @@ class Interviewer:
         if status == "continue" and not finished and stage in ("screening", "testing") \
                 and self.plan(updated).phase == "closing":
             finished = True
-        return TurnResult(reply=turn.reply.strip(), status=status, stage=stage, finished=finished, turn=turn)
+        return TurnResult(reply=turn.reply.strip(), status=status, stage=stage, finished=finished, turn=turn,
+                          attach=attach, alert=alert)
 
     # ----------------------------------------------------------- maxsus holat
     async def opening(self, cand: dict) -> TurnResult:

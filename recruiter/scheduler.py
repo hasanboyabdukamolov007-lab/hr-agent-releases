@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from . import cleanup, hiring, planner, reports
+from . import cleanup, hiring, planner, reports, screening
 from .db import parse_iso
 from .stages import IN_PROGRESS
 from .textutil import local_now, within_hours
@@ -61,6 +61,11 @@ class Scheduler:
             if within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end):
                 await self._followups()
                 await self._rejections()
+                if getattr(self.telegram, "calls", None) is not None:   # jonli qo'ng'iroqlar yoqilgan bo'lsa
+                    try:
+                        await screening.reminder_calls(self.rec)  # mos nomzod uzoq javob bermasa — eslatma qo'ng'iroq
+                    except Exception:  # noqa: BLE001
+                        log.exception("Eslatma qo'ng'iroqlari xatosi")
                 await self.telegram.outreach_step()
                 try:
                     await cleanup.propose(self.rec)      # yoqilgan bo'lsa: kuniga bir marta ro'yxat, rahbar tasdiqlaydi

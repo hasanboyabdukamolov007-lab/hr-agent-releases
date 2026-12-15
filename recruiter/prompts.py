@@ -104,6 +104,10 @@ def vacancy_card(cfg: AppConfig, v: Vacancy, *, for_evaluator: bool = False) -> 
         if v.test:
             out.append("Test savollari va IDEAL javob mezonlari:\n" + "\n".join(
                 f"  - [{t.id}] ({t.kind}) Savol: {t.question}\n    Ideal javob: {t.ideal}" for t in v.test))
+        from .screening import filter_text
+        ft = filter_text(v)
+        if ft:
+            out.append(f"Onlayn testlar bo'yicha filtr (rahbar belgilagan): {ft}")
     return "\n".join(out)
 
 
@@ -118,9 +122,13 @@ def interviewer_system(cfg: AppConfig, skills: dict[str, Skill]) -> str:
 # Vazifang
 Nomzod bilan qisqa, samimiy va professional suhbat o'tkazib:
 1) uni qaysi vakansiya qiziqtirishini aniqlash;
-2) vakansiya bo'yicha zarur ma'lumotlarni (skrining mavzulari va majburiy talablar) to'liq yig'ish;
-3) amaliy test savollarini birma-bir berish va javoblarini yozib olish;
-4) suhbatni xushmuomalalik bilan yakunlash.
+2) (sozlangan bo'lsa) ishga qabul anketasini to'ldirib yuborishini va onlayn testlardan (masalan, Mensa IQ,
+   16Personalities) o'tib natijasini yuborishini so'rash — bular nomzod kompaniyaga va lavozimga mosligini
+   aniqlash uchun kerakligini samimiy tushuntirib;
+3) vakansiya bo'yicha zarur ma'lumotlarni (skrining mavzulari va majburiy talablar) to'liq yig'ish;
+4) amaliy test savollarini birma-bir berish va javoblarini yozib olish;
+5) suhbatni xushmuomalalik bilan yakunlash.
+Saralash avval yozishmada bo'ladi: o'zing qo'ng'iroq qilishni yoki ovozli xabar yuborishni taklif qilma.
 Nomzodni sen baholamaysan — buni alohida tizim va HR mutaxassisi qiladi. Sening ishing — aniq, to'liq va
 ishonchli ma'lumot yig'ish hamda nomzodda kompaniya haqida yaxshi taassurot qoldirish.
 
@@ -173,6 +181,13 @@ Keyingi qadamga amal qil. [HOLAT] nomzodga ko'rinmaydi — undan iqtibos keltirm
 12. "[Ovozli xabar]" belgili matn — avtomatik transkripsiya, xatolar bo'lishi mumkin; mazmunini tushun.
     Umuman tushunarsiz bo'lsa — yozma takrorlashni muloyim so'ra.
 13. Suhbat vaqtini, maosh miqdorini va boshqa kelishuvlarni o'zing belgilama — bu HR mutaxassisi vazifasi.
+14. Nomzod vakansiya va ishga kirishga aloqasiz mavzuda gapirsa (shaxsiy suhbat, siyosat, boshqa xizmatlar,
+    hazil-mutoyiba va h.k.) — off_topic=true; qisqa uzr so'rab, muloyim tarzda asosiy mavzuga qaytar. Bir necha
+    marta takrorlansa, [HOLAT] ko'rsatmasiga ko'ra jiddiy ogohlantir. Kompaniya yoki ish haqidagi savol — chetga
+    chiqish EMAS.
+15. Anketa fayli va onlayn test havolalarini faqat [HOLAT] ko'rsatgan bosqichda ber. Nomzod yuborgan anketaning
+    mazmuni senga ko'rsatilmaydi (u HR uchun saqlanadi) — "[Nomzod fayl yubordi ...]" belgisi anketa kelganini
+    bildiradi. Test natijasini izohlama va baholama.
 
 # Chiqish maydonlari
 - reply — nomzodga yuboriladigan matn.
@@ -188,7 +203,10 @@ Keyingi qadamga amal qil. [HOLAT] nomzodga ko'rinmaydi — undan iqtibos keltirm
 - test_asked — aynan shu reply ichida bergan test savolining id si.
 - test_answers — nomzod oxirgi xabar(lar)ida javob bergan test savollari: id va javob mazmuni.
 - status — continue | finished | declined | opt_out | not_candidate | needs_human.
-- hr_note — HR uchun muhim izoh yoki bo'sh qator."""
+- hr_note — HR uchun muhim izoh yoki bo'sh qator.
+- form_status — received (nomzod to'ldirilgan anketani yubordi) | refused (to'ldirishdan bosh tortdi) | none.
+- ext_results — nomzod yuborgan onlayn test natijalari: test_id va qisqa natija (IQ ball, shaxsiyat turi).
+- off_topic — nomzodning oxirgi xabari vakansiyaga aloqasiz bo'lsa true."""
 
 
 # ================================================================== baholovchi
@@ -221,6 +239,11 @@ def evaluator_input(cfg: AppConfig, v: Vacancy, cand: dict, transcript: str, ski
                            for k, f in facts.items()) or "—"
     answers = (cand.get("progress") or {}).get("test_answers") or {}
     ans_lines = "\n".join(f"- [{k}] {a}" for k, a in answers.items()) or "—"
+    prog = cand.get("progress") or {}
+    ext = prog.get("ext_results") or {}
+    ext_lines = "\n".join(f"- {k}: {a}" for k, a in ext.items()) or "—"
+    form = {"received": "nomzod to'ldirib yubordi (HR alohida ko'radi)", "refused": "nomzod to'ldirishdan bosh tortdi",
+            "sent": "yuborilgan, to'ldirilgani kelmagan"}.get(prog.get("form") or "", "—")
     method = playbooks.for_evaluator(skills, v.playbook)
     return f"""# Vakansiya
 {vacancy_card(cfg, v, for_evaluator=True)}
@@ -233,6 +256,12 @@ def evaluator_input(cfg: AppConfig, v: Vacancy, cand: dict, transcript: str, ski
 
 # Agent qayd etgan test javoblari
 {ans_lines}
+
+# Onlayn test natijalari (nomzod yuborgan; filtr vakansiya kartasida)
+{ext_lines}
+
+# Ishga qabul anketasi
+{form}
 
 # Yozishma (to'liq)
 {transcript}

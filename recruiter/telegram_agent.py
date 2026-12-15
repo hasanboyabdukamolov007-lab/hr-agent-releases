@@ -124,6 +124,7 @@ class TelegramAgent:
         self.client.add_event_handler(self.on_outgoing, events.NewMessage(outgoing=True))
         self.rec.senders["telegram"] = self.send_to_candidate
         self.rec.chat_cleaners["telegram"] = self.clear_chat
+        self.rec.file_senders["telegram"] = self.send_file_to_candidate
         self.rec.voice_channels.add("telegram")
         self.rec.notifiers.append(self.notify)
         self.rec.reload_hooks.append(self._resolve_chats)
@@ -213,7 +214,7 @@ class TelegramAgent:
             return
         if cand is None and rec.settings.tg_handle_existing:
             await self._import_history(sender)
-        text, kind, saved = await self._extract(event, sender)
+        text, kind, saved = await self._extract(event, sender, rec.file_mode(cand))
         if not text:
             return
         source = vacancy = None
@@ -249,12 +250,20 @@ class TelegramAgent:
             if m.message:
                 self.rec.db.add_message(cand["id"], "hr" if m.out else "candidate", m.message, ext_id=m.id)
 
-    async def _extract(self, event, sender: User) -> tuple[str, str, list[tuple[Path, str, str]]]:
-        """Xabar → (AI uchun matn, turi, saqlanadigan fayllar[(yo'l, tur, nom)])."""
+    async def _extract(self, event, sender: User, mode: str = "digest") -> tuple[str, str, list[tuple[Path, str, str]]]:
+        """Xabar → (AI uchun matn, turi, saqlanadigan fayllar[(yo'l, tur, nom)]).
+        mode: "digest" — fayl/ovoz AI'da o'qiladi; "store" — fayl faqat saqlanadi (anketa: AI'ga yuborilmaydi);
+        "skip" — mos bo'lmagan nomzod: hech narsa yuklab olinmaydi va o'qilmaydi (API tejash)."""
         msg = event.message
         text = (msg.message or "").strip()
         s = self.rec.settings
         base = s.media_dir / f"tg_{sender.id}_{msg.id}"
+        if mode == "skip":
+            if msg.voice or msg.video_note or msg.audio:
+                return "[Ovozli xabar — o'qilmadi]", "voice", []
+            if msg.photo or msg.document:
+                return "[Fayl — ochilmadi]" + (f"\n{text}" if text else ""), "file", []
+            return text, "text", []
         if msg.voice or msg.video_note or msg.audio:
             path = await msg.download_media(file=str(base))
             saved = [(Path(path), "voice", f"ovoz_{msg.id}{Path(path).suffix or '.ogg'}")] if path else []
@@ -271,6 +280,10 @@ class TelegramAgent:
             if msg.file and (msg.file.size or 0) > media.MAX_FILE_BYTES:
                 return f"[Nomzod katta fayl yubordi: {name}]" + (f"\n{text}" if text else ""), "file", []
             path = await msg.download_media(file=str(base))
+            if mode == "store":         # anketa: shaxsiy ma'lumot — AI'ga yuborilmaydi, HR panelda ko'radi
+                return (f"[Nomzod fayl yubordi: {name} — to'ldirilgan anketa bo'lishi mumkin; mazmuni AI'ga "
+                        "ko'rsatilmaydi, HR uchun saqlandi]" + (f"\nIzoh: {text}" if text else ""), "file",
+                        ([(Path(path), "form", name)] if path else []))
             digest = await media.digest_file(self.rec.llm, Path(path), name) if path else f"[Fayl: {name}]"
             kind = "photo" if msg.photo else ("resume" if Path(name).suffix.lower() in
                                                (".pdf", ".doc", ".docx", ".rtf", ".odt") else "document")
@@ -349,6 +362,19 @@ class TelegramAgent:
             return                       # chat hech qachon ochilmagan — kontakt import qilinmaydi
         ent = await self._entity(cand)
         await self.client.delete_dialog(ent, revoke=False)
+
+    async def send_file_to_candidate(self, cand: dict, path: Path, caption: str = "") -> str:
+        """Nomzodga hujjat (anketa) yuboradi → xabar ID."""
+        ent = await self._entity(cand)
+        self._sending_until[ent.id] = time.time() + 15
+        try:
+            async with self.client.action(ent, "document"):
+                msg = await self.client.send_file(ent, str(path), caption=caption or None, force_document=True)
+        except errors.FloodWaitError as e:
+            await asyncio.sleep(min(e.seconds + 1, 300))
+            msg = await self.client.send_file(ent, str(path), caption=caption or None, force_document=True)
+        self._sent.add((msg.chat_id, msg.id))
+        return str(msg.id)
 
     async def send_to_candidate(self, cand: dict, text: str, *, voice: bool = False):
         """Matn yuboradi → xabar ID. voice=True: ovozli xabar (matn — ostidagi yozuv) → (ID, ovoz bilan yuborildimi);

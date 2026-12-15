@@ -71,6 +71,13 @@ class Thresholds(BaseModel):
     reserve: float = 55
 
 
+class ExtFilter(BaseModel):
+    """Onlayn test natijalari bo'yicha vakansiya filtri (Sozlamalar → Vakansiya)."""
+    min_iq: int | None = Field(default=None, ge=50, le=200)   # Mensa IQ shundan past bo'lsa — rad
+    personality: list[str] = []      # mos 16Personalities turlari: "ENTJ", "E", "xSTJ" (x — istalgan harf)
+    note: str = ""                   # qo'shimcha qoida baholovchi uchun (erkin matn)
+
+
 class Vacancy(BaseModel):
     slug: str
     title: str
@@ -89,6 +96,7 @@ class Vacancy(BaseModel):
     test: list[TestQuestion] = []
     test_weight: float = Field(default=0.3, ge=0, le=1)
     thresholds: Thresholds = Thresholds()
+    ext_filter: ExtFilter = ExtFilter()
 
     @model_validator(mode="after")
     def _check(self) -> "Vacancy":
@@ -140,6 +148,54 @@ class Link(BaseModel):
     url: str
 
 
+class ExtTest(BaseModel):
+    """Nomzod o'zi topshiradigan onlayn test (natija — skrinshot yoki havola)."""
+    id: str
+    title: str
+    url: str
+
+
+DEFAULT_EXT_TESTS = [
+    ExtTest(id="mensa_iq", title="Mensa IQ Challenge", url="https://www.mensa.org/mensa-iq-challenge/#test"),
+    ExtTest(id="personality_16p", title="16Personalities", url="https://www.16personalities.com/uz"),
+]
+DEFAULT_FORM_MESSAGE = (
+    "Kompaniyamizda ishga qabul anketa to'ldirishdan boshlanadi. Iltimos, ilova qilingan anketani to'ldirib, "
+    "fayl yoki aniq rasm ko'rinishida yuboring. Anketa tajribangiz va sharoitlaringiz kompaniyamizga va siz "
+    "tanlagan lavozimga mos kelishini aniqlash uchun kerak.")
+DEFAULT_TESTS_MESSAGE = (
+    "Keyingi qadam — ikkita qisqa onlayn test. Ularda to'g'ri yoki noto'g'ri javob yo'q: fikrlash uslubingiz va "
+    "shaxsiyat turingiz jamoamizga va siz tanlagan lavozimga qanchalik mos kelishini tushunishga yordam beradi. "
+    "Testdan o'tgach, natija sahifasining skrinshotini yoki havolasini yuboring.")
+DEFAULT_CALL_TEXT = ("Hozircha savollarni shu yerda, yozishmada davom ettiramiz. Kerak bo'lsa, o'zimiz qo'ng'iroq "
+                     "qilamiz.")
+
+
+class Screening(BaseModel):
+    """Nomzod bilan ishlash tartibi: API tejash, anketa, onlayn testlar, eslatma qo'ng'iroq (Sozlamalar)."""
+    text_first: bool = True           # dastlabki saralash faqat matnda: ovozli javob yo'q (API tejash)
+    incoming_calls: Literal["all", "after_screening", "never"] = "after_screening"
+    call_text: str = DEFAULT_CALL_TEXT  # ko'tarilmagan qo'ng'iroqdan keyin bir marta yoziladigan xabar
+    form_enabled: bool = True
+    form_file: str = ""               # config/forms/ ichidagi fayl (Sozlamalarda yuklanadi)
+    form_message: str = DEFAULT_FORM_MESSAGE
+    tests_enabled: bool = True
+    tests: list[ExtTest] = DEFAULT_EXT_TESTS
+    tests_message: str = DEFAULT_TESTS_MESSAGE
+    reminder_call: bool = True
+    reminder_after_hours: float = Field(default=48, ge=1, le=720)
+    reminder_stages: list[str] = ["testing", "shortlisted", "reserve", "interview"]
+    offtopic_limit: int = Field(default=2, ge=1, le=10)
+    ignore_unsuitable: bool = True    # rad etilganlar xabari o'qilmaydi va javob berilmaydi
+
+    @model_validator(mode="after")
+    def _check(self) -> "Screening":
+        ids = [t.id for t in self.tests]
+        if len(ids) != len(set(ids)):
+            raise ValueError("screening.tests ichida takrorlangan id bor")
+        return self
+
+
 class Company(BaseModel):
     name: str
     industry: str = ""                # soha
@@ -166,6 +222,7 @@ class Company(BaseModel):
     reply_timing: ReplyTiming = ReplyTiming()
     voice: Voice = Voice()
     max_agent_turns: int = 30
+    screening: Screening = Screening()
 
 
 class Sources(BaseModel):

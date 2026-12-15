@@ -120,7 +120,9 @@ def _turn(**kw) -> InterviewTurn:
 
 def test_plan_progression():
     db = _db()
-    iv = Interviewer(CFG, db, llm=None)  # type: ignore[arg-type]
+    cfg = CFG.model_copy(deep=True)
+    cfg.company.screening.tests_enabled = False      # onlayn testlar bosqichi alohida testda (test_screening)
+    iv = Interviewer(cfg, db, llm=None)  # type: ignore[arg-type]
     c = db.create_candidate("simulator", "x1", stage="new")
     assert iv.plan(c).phase == "identify"
     v = CFG.vacancies["haydovchi"]

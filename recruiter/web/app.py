@@ -20,7 +20,8 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__, always_on, address, cleanup, configio, gemini, hiring, media, planner, reports, updater
+from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, planner, reports,
+               screening, updater)
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
@@ -192,6 +193,42 @@ class CleanupSettingsIn(BaseModel):
 
 class CleanupRunIn(BaseModel):
     ids: list[int]
+
+
+class ExtTestIn(BaseModel):
+    id: str = ""
+    title: str = ""
+    url: str = ""
+
+
+class VacFilterIn(BaseModel):
+    slug: str
+    min_iq: int | None = None
+    personality: list[str] = []
+    note: str = ""
+
+
+class ScreeningIn(BaseModel):
+    """Saralash tartibi (qisman: berilgan maydonlargina o'zgaradi)."""
+    text_first: bool | None = None
+    incoming_calls: str | None = None
+    call_text: str | None = None
+    form_enabled: bool | None = None
+    form_message: str | None = None
+    tests_enabled: bool | None = None
+    tests: list[ExtTestIn] | None = None
+    tests_message: str | None = None
+    reminder_call: bool | None = None
+    reminder_after_hours: float | None = None
+    reminder_stages: list[str] | None = None
+    offtopic_limit: int | None = None
+    ignore_unsuitable: bool | None = None
+    filters: list[VacFilterIn] | None = None
+
+
+class FormUploadIn(BaseModel):
+    name: str
+    data: str                     # base64
 
 
 class TgCodeIn(BaseModel):
@@ -1356,6 +1393,116 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if not body.ids:
             raise HTTPException(400, "no_ids")
         return await cleanup.clear(agent.rec, body.ids)
+
+    # ------------------------------------------------------------------ saralash tartibi (2.4.0)
+    def _screening_json(agent: Agent) -> dict:
+        rec = agent.rec
+        s = rec.cfg.company.screening
+        fp = screening.form_path(rec.cfg, rec.settings.config_dir)
+        return {**s.model_dump(mode="json"),
+                "form": {"name": fp.name, "size": fp.stat().st_size} if fp else None,
+                "stage_choices": list(screening.REMINDER_STAGE_CHOICES),
+                "live_calls": bool(live_settings(agent.workspace).get("live_calls")),
+                "vacancies": [{"slug": v.slug, "title": v.title, "status": v.status,
+                               **v.ext_filter.model_dump(mode="json")} for v in rec.cfg.vacancies.values()]}
+
+    @app.get("/api/screening")
+    def screening_get(agent: Agent = Depends(agent_of)) -> dict:
+        return _screening_json(agent)
+
+    @app.post("/api/screening")
+    def screening_save(body: ScreeningIn, agent: Agent = Depends(agent_of)) -> dict:
+        from ..config import ExtFilter, ExtTest
+        if body.incoming_calls is not None and body.incoming_calls not in ("all", "after_screening", "never"):
+            raise HTTPException(400, "bad_request")
+        if body.reminder_after_hours is not None and not 1 <= body.reminder_after_hours <= 720:
+            raise HTTPException(400, "bad_hours")
+        if body.offtopic_limit is not None and not 1 <= body.offtopic_limit <= 10:
+            raise HTTPException(400, "bad_offtopic")
+        tests = None
+        if body.tests is not None:
+            tests, seen = [], set()
+            for t in body.tests:
+                url, title = t.url.strip(), t.title.strip()
+                if not url and not title:
+                    continue
+                if not re.match(r"https?://\S+$", url):
+                    raise HTTPException(400, "bad_url")
+                tid = configio.clean_id(t.id.strip() or title or url)
+                if tid in seen:
+                    raise HTTPException(400, "dup_test")
+                seen.add(tid)
+                tests.append(ExtTest(id=tid, title=title or url, url=url))
+        filters = {}
+        for x in body.filters or []:
+            if x.slug not in agent.rec.cfg.vacancies:
+                raise HTTPException(400, "bad_vacancy")
+            if x.min_iq is not None and not 50 <= x.min_iq <= 200:
+                raise HTTPException(400, "bad_iq")
+            pats = _lines([p.upper() for p in x.personality])
+            if any(not re.fullmatch(r"[IESNTFJPX*]{1,4}", p) for p in pats):
+                raise HTTPException(400, "bad_type")
+            filters[x.slug] = ExtFilter(min_iq=x.min_iq, personality=pats, note=x.note.strip())
+
+        def mutate(cfg):
+            s = cfg.company.screening
+            for k in ("text_first", "form_enabled", "tests_enabled", "reminder_call", "ignore_unsuitable",
+                      "incoming_calls", "reminder_after_hours", "offtopic_limit"):
+                val = getattr(body, k)
+                if val is not None:
+                    setattr(s, k, val)
+            for k in ("call_text", "form_message", "tests_message"):
+                val = getattr(body, k)
+                if val is not None:
+                    setattr(s, k, val.strip())
+            if tests is not None:
+                s.tests = tests
+            if body.reminder_stages is not None:
+                s.reminder_stages = [x for x in screening.REMINDER_STAGE_CHOICES if x in body.reminder_stages]
+            for slug, flt in filters.items():
+                cfg.vacancies[slug].ext_filter = flt
+            return cfg
+        _save_cfg(agent, mutate, "saralash")
+        return _screening_json(agent)
+
+    @app.post("/api/screening/form")
+    def screening_form_upload(body: FormUploadIn, agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        try:
+            data = base64.b64decode(body.data.split(",", 1)[-1], validate=False)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(400, "form_empty") from None
+        try:
+            name = screening.save_form(rec.settings.config_dir, body.name, data)
+        except ValueError as e:
+            code = str(e)
+            raise HTTPException(400, {"form_type": "form_type", "form_too_big": "form_too_big"}.get(code, "form_empty")) \
+                from None
+
+        def mutate(cfg):
+            cfg.company.screening.form_file = name
+            cfg.company.screening.form_enabled = True
+            return cfg
+        _save_cfg(agent, mutate, "anketa")
+        return _screening_json(agent)
+
+    @app.delete("/api/screening/form")
+    def screening_form_delete(agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+
+        def mutate(cfg):
+            cfg.company.screening.form_file = ""
+            return cfg
+        _save_cfg(agent, mutate, "anketa")
+        screening.delete_form(rec.settings.config_dir)
+        return _screening_json(agent)
+
+    @app.get("/api/screening/form")
+    def screening_form_get(agent: Agent = Depends(agent_of)) -> FileResponse:
+        fp = screening.form_path(agent.rec.cfg, agent.rec.settings.config_dir)
+        if fp is None:
+            raise HTTPException(404, "no_form")
+        return FileResponse(fp, filename=fp.name)
 
     # ------------------------------------------------------------------ 24/7 rejim (Windows)
     @app.get("/api/always-on")
