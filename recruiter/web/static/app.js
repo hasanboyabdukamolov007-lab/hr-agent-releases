@@ -415,6 +415,10 @@ function setTheme(v, save = true) {
 const EVENT_KINDS = ["created", "stage", "evaluated", "eval_error", "ai_error", "ai_paused", "human_takeover", "max_turns", "vacancy",
   "lead", "lead_skipped", "lead_no_contact", "outreach", "outreach_error", "outreach_approved", "rejection_sent", "post_draft", "post_drafted", "post_sent", "post_failed", "task", "handoff", "config_applied", "ai_setup"];
 function evLabel(kind) { const k = "ev." + kind; const s = t(k); return s === k ? kind : s; }
+function evDetail(e) {   // "plan" yozuvi: "#3 waiting_owner" → "#3 Sizning qadamingiz kutilmoqda"
+  const m = e.kind === "plan" && /^(#\d+) (\w+)$/.exec(e.detail || "");
+  return m ? `${m[1]} ${t("plan.st_" + m[2])}` : e.detail;
+}
 async function pageHome() {
   const c = $("#content");
   c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
@@ -447,7 +451,7 @@ async function pageHome() {
       </div>
       <div class="col gap-lg">
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.activity")}</h2></div>
-          <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(e.detail.slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
+          <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(evDetail(e).slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
         ${costCard(ov.cost)}
       </div>
     </div>`;
