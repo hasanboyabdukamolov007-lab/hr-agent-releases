@@ -57,7 +57,8 @@ Name: "{userstartup}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Parameters: "-
 [Run]
 Filename: "{app}\HR-Agent.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 ; Ilova ichidan jim yangilash: jim rejimda ham ishlaydi (skipifsilent yo'q), faqat /AUTORELAUNCH bilan.
-; Oynasiz (--background) qaytadi: agent ishlashda davom etadi, belgi soat yonida — yangilanish ekranga oyna chiqarmaydi.
+; Oynasiz (--background) qaytadi: agent ishlashda davom etadi, belgi soat yonida. Yangilanish panelda «Hozir o'rnatish»
+; bilan boshlangan bo'lsa, ilova updates\reopen_panel belgisini ko'rib panel oynasini o'zi ochadi.
 Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; WorkingDir: "{app}"; Flags: nowait; Check: AutoRelaunch
 
 [Registry]
@@ -77,11 +78,13 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  I: Integer;
+  I, ResultCode: Integer;
 begin
   Result := True;
-  { Ilova o'zini to'g'ri yopishi (Telegram, qo'ng'iroqlar uzilishi) uchun 30 soniyagacha kutamiz;
-    keyin ham ochiq bo'lsa /CLOSEAPPLICATIONS uni yopadi. }
+  { Ilova o'zini to'g'ri yopishi (Telegram, qo'ng'iroqlar uzilishi) uchun 30 soniyagacha kutamiz.
+    Keyin ham ochiq bo'lsa (yopilish osilib qolgan) HR-Agent.exe majburan yopiladi: aks holda band fayllar
+    almashtirilmaydi va jim yangilanish ko'rinmasdan o'tmay qoladi. /T ishlatilmaydi — o'rnatuvchining o'zi
+    HR-Agent.exe ning bolasi, daraxt bilan yopsak o'zini ham o'ldiradi. }
   if AutoRelaunch() then
   begin
     I := 0;
@@ -89,6 +92,17 @@ begin
     begin
       Sleep(500);
       I := I + 1;
+    end;
+    if CheckForMutexes('{#AppRunningMutex}') then
+    begin
+      Log('HR-Agent 30 soniyada yopilmadi - majburan yopilmoqda');
+      Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM HR-Agent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      I := 0;
+      while CheckForMutexes('{#AppRunningMutex}') and (I < 20) do
+      begin
+        Sleep(500);
+        I := I + 1;
+      end;
     end;
   end;
 end;
