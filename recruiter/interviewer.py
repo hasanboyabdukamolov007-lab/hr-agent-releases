@@ -66,6 +66,8 @@ class Interviewer:
 
     def form_due(self, prog: dict) -> bool:
         s = self.cfg.company.screening
+        if prog.get("form_manual") and prog.get("form") == "sent":   # rahbar o'zi yubordi — javobini kutamiz
+            return self.form_file is not None and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT
         return (self.new_flow(prog) and s.form_enabled and self.form_file is not None
                 and prog.get("form") not in ("received", "refused", "skipped")
                 and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT)

@@ -10,7 +10,7 @@ from typing import Awaitable, Callable
 from . import configio, reports, screening
 from .address import render as render_address
 from .config import AppConfig, load_config
-from .db import DB
+from .db import DB, now_iso
 from .evaluator import Evaluator
 from .intake import Intake, Proposal
 from .interviewer import Interviewer
@@ -139,7 +139,7 @@ class Recruiter:
         if self.ignored(cand):
             return "skip"
         prog = cand.get("progress") or {}
-        if prog.get("form") == "sent" and self.interviewer.plan(cand).phase == "form":
+        if prog.get("form") == "sent" and (prog.get("form_manual") or self.interviewer.plan(cand).phase == "form"):
             return "store"
         return "digest"
 
@@ -229,8 +229,9 @@ class Recruiter:
                               f"xato berdi va to'xtatildi: {err}")
 
     async def deliver(self, cand: dict, text: str, *, role: str = "agent", kind: str = "text",
-                      voice: bool = False) -> None:
-        """voice=True — kanal ovozli xabar yuboradi (ovoz yaratilmasa — matn). Bazaga matn yoziladi."""
+                      voice: bool = False) -> bool:
+        """voice=True — kanal ovozli xabar yuboradi (ovoz yaratilmasa — matn). Bazaga matn yoziladi.
+        → ovoz bilan ketdimi (voice=False bo'lsa doim False)."""
         sender = self.senders.get(cand["channel"])
         ext_id = None
         if sender is not None:
@@ -239,6 +240,24 @@ class Recruiter:
             else:
                 ext_id = await sender(cand, text)
         self.db.add_message(cand["id"], role, text, kind="voice" if voice and kind == "text" else kind, ext_id=ext_id)
+        return bool(voice)
+
+    async def send_form(self, cid: int) -> str:
+        """Rahbar buyrug'i bilan anketani nomzodga yuborish (avtomatik bosqichni kutmasdan).
+        → "sent" | "no_file" | "no_candidate" | "failed"."""
+        path = self.interviewer.form_file
+        if path is None:
+            return "no_file"
+        cand = self.db.get_candidate(cid)
+        if not cand:
+            return "no_candidate"
+        prog = dict(cand.get("progress") or {})
+        prog.update(form="sent", form_sent_at=now_iso(), form_turns=0, form_manual=True)
+        self.db.update_candidate(cid, progress=prog)
+        msg = self.cfg.company.screening.form_message.strip()
+        if msg:
+            await self.deliver(cand, msg)
+        return "sent" if await self.send_file(cand, path) else "failed"
 
     async def send_file(self, cand: dict, path: Path, caption: str = "") -> bool:
         """Nomzodga fayl (anketa). Kanal fayl yubora olmasa — faqat bazaga yoziladi (simulyator)."""
@@ -329,10 +348,12 @@ class Recruiter:
         self.db.log(cid, "rejection_sent", "")
         return res.reply
 
-    async def send_from_hr(self, cid: int, text: str) -> None:
+    async def send_from_hr(self, cid: int, text: str, *, voice: bool = False) -> bool:
+        """HR nomidan xabar. voice=True — ovozli xabar (matni ostida). → ovoz bilan ketdimi."""
         cand = self.db.get_candidate(cid)
-        if cand:
-            await self.deliver(cand, text, role="hr")
+        if not cand:
+            return False
+        return await self.deliver(cand, text, role="hr", voice=voice)
 
     async def generate_vacancy_post(self, slug: str) -> str:
         from . import prompts

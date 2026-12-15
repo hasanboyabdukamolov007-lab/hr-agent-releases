@@ -48,7 +48,8 @@ READ_TOOLS = {"pipeline_overview", "list_candidates", "candidate_details", "cand
 INTERNAL_TOOLS = {"create_hiring_task", "set_stage", "set_ai_paused", "reevaluate", "vacancy_post",
                   "draft_vacancy_post", "cancel_scheduled_call", "propose_config_change", "notify_lead"}
 # Odamlarga yetib boradigan amallar — reja rahbar tasdig'idan keyingina bajaradi
-REACH_TOOLS = {"message_candidate", "invite_to_interview", "reject_candidate", "approve_outreach", "schedule_call"}
+REACH_TOOLS = {"message_candidate", "invite_to_interview", "reject_candidate", "approve_outreach", "schedule_call",
+               "send_form"}
 PLAN_TOOLS = READ_TOOLS | INTERNAL_TOOLS | REACH_TOOLS
 WAIT_TOOLS = ["list_hiring_tasks", "list_candidates", "pipeline_overview"]   # vositasiz kutish qadamiga beriladi
 TOOL_HELP = {
@@ -69,6 +70,7 @@ TOOL_HELP = {
     "propose_config_change": "vakansiya/sozlama o'zgarishi taklifini tayyorlash (saqlamaydi, rahbar tasdiqlaydi)",
     "notify_lead": "rahbarga Telegramda oraliq xabar yoki xulosa yuborish",
     "message_candidate": "tizimdagi nomzodga HR nomidan xabar yuborish",
+    "send_form": "sozlamadagi ishga qabul anketasi faylini nomzod(lar)ga yuborish",
     "invite_to_interview": "nomzodni yuzma-yuz suhbatga taklif qilish (xabar yuboriladi)",
     "reject_candidate": "nomzodni rad etish (muloyim javob yuboriladi)",
     "approve_outreach": "kanallardan topilgan nomzodlarga yozishni tasdiqlash",
@@ -341,7 +343,7 @@ def deadline_check(rec: "Recruiter", out: PlanOut, now: datetime, *, ask: bool =
 # ================================================================ reja tuzish
 async def build(rec: "Recruiter", instruction: str, context: str = "") -> PlanOut:
     from . import prompts
-    system = prompts.admin_system(rec.cfg, rec.settings.report_lang) + "\n" + PLANNER_RULES.format(tools=_tools_text())
+    system = prompts.admin_system(rec.cfg, rec.settings.report_lang, form_ready=rec.interviewer.form_file is not None) + "\n" + PLANNER_RULES.format(tools=_tools_text())
     local = _now().astimezone(_tz(rec)).strftime("%Y-%m-%d %H:%M")
     text = f"Hozir (mahalliy vaqt): {local}\nRahbar topshirig'i:\n{instruction.strip()}"
     if context:
@@ -537,7 +539,7 @@ async def ai_goal(rec: "Recruiter", plan: dict) -> tuple[bool | None, str]:
     lines = [f"{s['n']}. {s['title']} — {s['status']}: {s.get('result') or ''}" for s in plan["steps"]]
     user = (f"Rahbar topshirig'i: {plan['instruction']}\nTushunilgan maqsad: {plan.get('understood')}\n"
             f"NATIJA MEZONI: {plan.get('success')}\n\nQadamlar natijasi:\n" + "\n".join(lines))
-    system = prompts.admin_system(rec.cfg, rec.settings.report_lang) + "\n" + VERIFY_RULES
+    system = prompts.admin_system(rec.cfg, rec.settings.report_lang, form_ready=rec.interviewer.form_file is not None) + "\n" + VERIFY_RULES
     try:
         await rec.llm.run_tools(system=system, messages=[{"role": "user", "content": user}], tools=tools,
                                 handler=handler, purpose="plan_verify", effort="low", max_iterations=6)
@@ -630,7 +632,7 @@ async def execute_step(rec: "Recruiter", plan: dict, step: dict, *, apply_link: 
             f"Ruxsat etilgan vositalar: {', '.join(step['tools'])}")
     if step["kind"] == "wait":
         user += f"\nBu kutish qadami (oldin {step.get('waits', 0)} marta tekshirilgan). Shartni tekshir."
-    system = prompts.admin_system(rec.cfg, rec.settings.report_lang) + "\n" + EXECUTOR_RULES
+    system = prompts.admin_system(rec.cfg, rec.settings.report_lang, form_ready=rec.interviewer.form_file is not None) + "\n" + EXECUTOR_RULES
     text = await rec.llm.run_tools(system=system, messages=[{"role": "user", "content": user}], tools=tools,
                                    handler=handler, purpose="plan_step", effort="medium", max_iterations=12)
     if not out.kind:   # AI boshqaruv vositasini chaqirmadi — matnini natija deb olamiz

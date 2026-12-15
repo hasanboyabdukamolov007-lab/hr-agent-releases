@@ -237,7 +237,7 @@ def schedule(rec: "Recruiter", *, target: str, when: str, purpose: str, tg_user_
     elif target == "owner":
         owners = [int(x) for x in (rec.settings.tg_owner_ids or [])]
         if not tg_user_id:
-            raise ValueError("Rahbarning Telegram ID si noma'lum.")
+            raise ValueError("Rahbarning Telegram ID si noma'lum: Sozlamalar → Telegram → rahbar ID ni kiriting.")
         if int(tg_user_id) not in owners:
             raise ValueError("Bu Telegram ID rahbarlar ro'yxatida yo'q (Sozlamalar → Telegram → rahbar ID).")
     else:
