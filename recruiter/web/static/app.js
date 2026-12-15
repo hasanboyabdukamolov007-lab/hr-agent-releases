@@ -190,7 +190,7 @@ function renderAuth() {
     <form id="auth-f">
       ${setup ? `
         <label class="f">${t("auth.company")}<input class="input" name="company" required maxlength="120" placeholder="${t("auth.company_ph")}"></label>
-        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x, x === "alcana")).join("")}</select></label>` : ""}
+        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x)).join("")}</select></label>` : ""}
         <label class="f">${t("auth.name")}<input class="input" name="name" required maxlength="80"></label>` : ""}
       <label class="f">${t("auth.username")}<input class="input" name="username" required autocomplete="username" minlength="2" maxlength="40"></label>
       <label class="f">${t("auth.password")}${setup ? `<span class="hint">${t("auth.password_hint")}</span>` : ""}<input class="input" type="password" name="password" required autocomplete="${setup ? "new-password" : "current-password"}" minlength="${setup ? 6 : 1}"></label>

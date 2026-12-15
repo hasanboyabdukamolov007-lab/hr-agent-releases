@@ -1,4 +1,4 @@
-# HR-Agent 2.0 — ALCANA uchun HR-rekruter yordamchisi
+# HR-Agent 2.0 — istalgan kompaniya uchun HR-rekruter yordamchisi
 
 HR-Agent kerakli kadrlarni topadi, ular bilan Telegramda yozishadi (matn va ovoz), ballar bilan baholaydi, filtrlardan o‘tkazadi va eng saralarini barcha ma’lumotlari va fayllari bilan HR rahbariga tayyor ro‘yxat qilib topshiradi. HR rahbari hammasini panel orqali boshqaradi.
 
@@ -7,7 +7,7 @@ Agent hamma ishni o‘zi hal qilmaydi: kanalga e’lon qo‘yish va notanish oda
 ## O‘rnatish (Windows)
 
 1. `HR-Agent-Setup-2.0.0.exe` ni ishga tushiring. Administrator huquqi kerak emas.
-2. Birinchi ochilishda hisob yarating: ism, login, parol, kompaniya nomi, shablon **alcana**.
+2. Birinchi ochilishda hisob yarating: ism, login, parol, kompaniya nomi. Shablon ixtiyoriy: bo‘sh profil yoki tayyor namuna (masalan, poligrafiya uchun **alcana**).
 3. **Sozlamalar → AI (Gemini)**: Google AI Studio saytidan olingan API kalitni kiriting va «Saqlash va tekshirish»ni bosing. Panel kalitni Google'ning modellar ro'yxati orqali sinaydi va har bir tanlangan model kalitingizda bor-yo'qligini ko'rsatadi. Xato bo'lsa, sababi (noto'g'ri kalit, hudud, limit, proksi/SSL, internet) va Google'ning asl javobi chiqadi.
 4. **Sozlamalar → Telegram akkaunt**: agent uchun alohida Telegram raqam oching, `my.telegram.org → API development tools` dan API ID va API Hash oling, raqamni kiriting, Telegram yuborgan kodni va (bo‘lsa) ikki bosqichli parolni kiriting.
 5. **Sozlamalar → Kanallar**: e’lonlar qo‘yiladigan Telegram kanal/guruhlarni qo‘shing.
@@ -25,7 +25,7 @@ Har bir foydalanuvchining o‘z agenti, o‘z Telegram akkaunti va o‘z bazasi 
 - **Vakansiyalar** — har bir lavozim uchun savollar, baholash mezonlari, testlar va o‘tish ballari. Agent kompaniya ma’lumoti, soha va hududga qarab yangi vakansiya taklif qiladi, siz tasdiqlaysiz.
 - **Sozlamalar** — Gemini, ovoz, Telegram, kanallar, kompaniya, interfeys tili va tugmalar, foydalanuvchilar.
 
-ALCANA shablonida 8 ta vakansiya tayyor: harf yasovchi, harf o‘rnatuvchi, pechatnik, grafik dizayner, sotuv menejeri, nazoratchi, buxgalter, rekruter.
+Namuna sifatida poligrafiya kompaniyasi shabloni (**alcana**) bor, unda 8 ta vakansiya tayyor: harf yasovchi, harf o‘rnatuvchi, pechatnik, grafik dizayner, sotuv menejeri, nazoratchi, buxgalter, rekruter.
 
 ## Rahbar topshiriqlari (reja bilan)
 
@@ -141,7 +141,7 @@ Dasturchilar uchun: `python -m recruiter` — ish stoli oynasi (`--background` �
 
 ## Tekshirilishi kerak
 
-- ALCANA shablonidagi manzil, ish vaqti va maosh matnlari namunaviy. Sozlamalar → Kompaniya va Vakansiyalar bo‘limida to‘g‘rilang.
+- Namunaviy shablondagi manzil, ish vaqti va maosh matnlari namunaviy. Sozlamalar → Kompaniya va Vakansiyalar bo‘limida to‘g‘rilang.
 - Setup.exe Windows kompyuterda yig‘iladi va hali haqiqiy Windows’da sinalmagan (Linux’da xuddi shu sozlama bilan yig‘ilgan ilova ishladi).
 - Haqiqiy Telegram akkaunt va Gemini kalit bilan jonli sinov o‘tkazilmagan.
 
