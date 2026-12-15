@@ -1,5 +1,6 @@
 /* HR-Agent tarjimalari: uz (lotin), uz_cyrl (kirill, avtomatik), ru, en. */
 const UZ = {
+"cost.title": "AI xarajati", "cost.month": "Shu oy", "cost.forecast": "Oy oxirigacha", "cost.text": "Yozishma va tahlil", "cost.voice": "Ovozli xabarlar", "cost.calls": "Qoʻngʻiroqlar", "cost.minutes": "{n} daq.", "cost.note": "Gemini pullik tarif narxlari bilan hisoblangan ({date} holatiga). Bepul tarifda toʻlov yoʻq.", "cost.estimated": "Taxminiy narx (Google sahifasida hali yoʻq): {models}",
 "lang.uz": "Oʻzbekcha", "lang.uz_cyrl": "Ўзбекча", "lang.ru": "Русский", "lang.en": "English",
 "nav.home": "Bosh sahifa", "nav.tasks": "Topshiriqlar", "nav.candidates": "Nomzodlar", "nav.approvals": "Tasdiqlash", "nav.vacancies": "Vakansiyalar", "nav.settings": "Sozlamalar",
 "common.loading": "Yuklanmoqda…", "common.save": "Saqlash", "common.saved": "Saqlandi", "common.cancel": "Bekor qilish", "common.close": "Yopish", "common.confirm": "Tasdiqlang",
@@ -93,7 +94,7 @@ const UZ = {
 "ai.note": "Kalit faqat shu kompyuterda shifrlangan holda saqlanadi. Model nomi boʻsh qoldirilsa — standart model ishlatiladi.",
 "voice.title": "Agent ovozi", "voice.sub": "Nomzod ovozli xabar yuborsa, agent ham ovoz bilan javob berishi mumkin.", "voice.mode": "Ovozli javob",
 "voice.m_mirror": "Nomzod ovoz yuborsa", "voice.m_always": "Har doim", "voice.m_never": "Hech qachon", "voice.mode_hint": "«Nomzod ovoz yuborsa» — eng tabiiy variant.",
-"voice.choose": "Ovozni tanlang", "voice.f": "ayol", "voice.m": "erkak", "voice.listen": "Eshitish", "voice.sample": "Sinov matni", "voice.sample_ph": "Boʻsh qoldirsangiz — salomlashuv matni",
+"voice.owner": "Rahbarga ovozli xabar", "voice.o_mirror": "Ovoz yuborsam yoki soʻrasam", "voice.o_always": "Har doim", "voice.o_never": "Hech qachon", "voice.owner_hint": "Hisobot va xabarnomalar ovozli keladi, toʻliq matni ostida.", "voice.choose": "Ovozni tanlang", "voice.f": "ayol", "voice.m": "erkak", "voice.listen": "Eshitish", "voice.sample": "Sinov matni", "voice.sample_ph": "Boʻsh qoldirsangiz — salomlashuv matni",
 "live.title": "Jonli qoʻngʻiroqlar", "live.sub": "Agent Telegram qoʻngʻiroqlariga ovozda javob beradi.",
 "live.note": "Nomzod agentning Telegram raqamiga qoʻngʻiroq qilsa, agent Gemini Live orqali jonli gaplashadi. Taxminiy narx ≈ $0.02/daqiqa. Hozircha sinov rejimida.",
 "live.enable": "Jonli qoʻngʻiroqlarni yoqish", "live.model": "Model", "live.model_hint": "Boʻsh qoldirsangiz — standart model", "live.max": "Eng uzun qoʻngʻiroq (daqiqa)", "live.max_hint": "1 dan 60 gacha",
@@ -205,6 +206,7 @@ const UZ = {
 "set.g_you": "Siz",
 };
 const RU = {
+"cost.title": "Расход на ИИ", "cost.month": "Этот месяц", "cost.forecast": "К концу месяца", "cost.text": "Переписка и анализ", "cost.voice": "Голосовые сообщения", "cost.calls": "Звонки", "cost.minutes": "{n} мин", "cost.note": "Посчитано по платным ценам Gemini (на {date}). На бесплатном тарифе оплаты нет.", "cost.estimated": "Цена примерная (на странице Google её ещё нет): {models}",
 "lang.uz": "Oʻzbekcha", "lang.uz_cyrl": "Ўзбекча", "lang.ru": "Русский", "lang.en": "English",
 "nav.home": "Главная", "nav.tasks": "Задачи", "nav.candidates": "Кандидаты", "nav.approvals": "Согласование", "nav.vacancies": "Вакансии", "nav.settings": "Настройки",
 "common.loading": "Загрузка…", "common.save": "Сохранить", "common.saved": "Сохранено", "common.cancel": "Отмена", "common.close": "Закрыть", "common.confirm": "Подтвердите",
@@ -298,7 +300,7 @@ const RU = {
 "ai.note": "Ключ хранится только на этом компьютере. Если поле модели пустое — используется модель по умолчанию.",
 "voice.title": "Голос агента", "voice.sub": "Если кандидат пришлёт голосовое, агент может ответить голосом.", "voice.mode": "Голосовые ответы",
 "voice.m_mirror": "Когда кандидат пишет голосом", "voice.m_always": "Всегда", "voice.m_never": "Никогда", "voice.mode_hint": "«Когда кандидат пишет голосом» — самый естественный вариант.",
-"voice.choose": "Выберите голос", "voice.f": "женский", "voice.m": "мужской", "voice.listen": "Прослушать", "voice.sample": "Пробный текст", "voice.sample_ph": "Пусто — приветствие",
+"voice.owner": "Голосовые руководителю", "voice.o_mirror": "Если пишу голосом или прошу", "voice.o_always": "Всегда", "voice.o_never": "Никогда", "voice.owner_hint": "Отчёты и уведомления приходят голосом, полный текст — ниже.", "voice.choose": "Выберите голос", "voice.f": "женский", "voice.m": "мужской", "voice.listen": "Прослушать", "voice.sample": "Пробный текст", "voice.sample_ph": "Пусто — приветствие",
 "live.title": "Живые звонки", "live.sub": "Агент отвечает голосом на звонки в Telegram.",
 "live.note": "Если кандидат позвонит на Telegram-номер агента, агент поговорит с ним вживую через Gemini Live. Примерная цена ≈ $0.02/мин. Пока в тестовом режиме.",
 "live.enable": "Включить живые звонки", "live.model": "Модель", "live.model_hint": "Пусто — модель по умолчанию", "live.max": "Максимальная длина звонка (мин)", "live.max_hint": "От 1 до 60",
@@ -410,6 +412,7 @@ const RU = {
 "set.g_you": "Вы",
 };
 const EN = {
+"cost.title": "AI cost", "cost.month": "This month", "cost.forecast": "By month end", "cost.text": "Chats and analysis", "cost.voice": "Voice messages", "cost.calls": "Calls", "cost.minutes": "{n} min", "cost.note": "Based on Gemini paid-tier prices (as of {date}). The free tier costs nothing.", "cost.estimated": "Estimated price (not yet on Google's page): {models}",
 "lang.uz": "Oʻzbekcha", "lang.uz_cyrl": "Ўзбекча", "lang.ru": "Русский", "lang.en": "English",
 "nav.home": "Home", "nav.tasks": "Tasks", "nav.candidates": "Candidates", "nav.approvals": "Approvals", "nav.vacancies": "Vacancies", "nav.settings": "Settings",
 "common.loading": "Loading…", "common.save": "Save", "common.saved": "Saved", "common.cancel": "Cancel", "common.close": "Close", "common.confirm": "Please confirm",
@@ -503,7 +506,7 @@ const EN = {
 "ai.note": "The key is stored only on this computer. Leave a model empty to use the default.",
 "voice.title": "Agent voice", "voice.sub": "When a candidate sends a voice message, the agent can reply by voice too.", "voice.mode": "Voice replies",
 "voice.m_mirror": "When the candidate sends voice", "voice.m_always": "Always", "voice.m_never": "Never", "voice.mode_hint": "“When the candidate sends voice” feels most natural.",
-"voice.choose": "Choose a voice", "voice.f": "female", "voice.m": "male", "voice.listen": "Listen", "voice.sample": "Sample text", "voice.sample_ph": "Leave empty for a greeting",
+"voice.owner": "Voice messages to the manager", "voice.o_mirror": "When I send voice or ask", "voice.o_always": "Always", "voice.o_never": "Never", "voice.owner_hint": "Reports and alerts arrive as voice, with the full text below.", "voice.choose": "Choose a voice", "voice.f": "female", "voice.m": "male", "voice.listen": "Listen", "voice.sample": "Sample text", "voice.sample_ph": "Leave empty for a greeting",
 "live.title": "Live calls", "live.sub": "The agent answers Telegram calls by voice.",
 "live.note": "When a candidate calls the agent's Telegram number, the agent talks live via Gemini Live. Approximate cost ≈ $0.02/min. Experimental for now.",
 "live.enable": "Enable live calls", "live.model": "Model", "live.model_hint": "Leave empty for the default model", "live.max": "Maximum call length (min)", "live.max_hint": "1 to 60",

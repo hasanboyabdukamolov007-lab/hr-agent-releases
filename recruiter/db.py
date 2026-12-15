@@ -197,6 +197,21 @@ class DB:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA foreign_keys=ON")
             self.conn.executescript(SCHEMA)
+            self._add_columns()
+
+    # 2.4.1: eski bazalarga yangi ustunlar (CREATE TABLE IF NOT EXISTS mavjud jadvalni o'zgartirmaydi)
+    NEW_COLUMNS = {
+        "usage": {"audio_in_tokens": "INTEGER NOT NULL DEFAULT 0", "audio_out_tokens": "INTEGER NOT NULL DEFAULT 0",
+                  "seconds": "INTEGER NOT NULL DEFAULT 0"},
+        "plans": {"meta": "TEXT NOT NULL DEFAULT '{}'"},
+    }
+
+    def _add_columns(self) -> None:
+        for table, cols in self.NEW_COLUMNS.items():
+            have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for name, decl in cols.items():
+                if name not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     # ------------------------------------------------------------------ helpers
     def _q(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
@@ -416,15 +431,21 @@ class DB:
 
     # -------------------------------------------------------------------- usage
     def add_usage(self, model: str, purpose: str, input_tokens: int, output_tokens: int,
-                  cache_read: int, cache_write: int) -> None:
+                  cache_read: int, cache_write: int, *, audio_in: int = 0, audio_out: int = 0,
+                  seconds: int = 0) -> None:
+        """audio_in/audio_out — shu tokenlarning audio qismi (narxi matndan qimmat); seconds — qo'ng'iroq/ovoz davomiyligi."""
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         self._x("INSERT INTO usage (day, model, purpose, calls, input_tokens, output_tokens, cache_read_tokens, "
-                "cache_write_tokens) VALUES (?,?,?,1,?,?,?,?) ON CONFLICT(day, model, purpose) DO UPDATE SET "
+                "cache_write_tokens, audio_in_tokens, audio_out_tokens, seconds) VALUES (?,?,?,1,?,?,?,?,?,?,?) "
+                "ON CONFLICT(day, model, purpose) DO UPDATE SET "
                 "calls=calls+1, input_tokens=input_tokens+excluded.input_tokens, "
                 "output_tokens=output_tokens+excluded.output_tokens, "
                 "cache_read_tokens=cache_read_tokens+excluded.cache_read_tokens, "
-                "cache_write_tokens=cache_write_tokens+excluded.cache_write_tokens",
-                (day, model, purpose, input_tokens, output_tokens, cache_read, cache_write))
+                "cache_write_tokens=cache_write_tokens+excluded.cache_write_tokens, "
+                "audio_in_tokens=audio_in_tokens+excluded.audio_in_tokens, "
+                "audio_out_tokens=audio_out_tokens+excluded.audio_out_tokens, seconds=seconds+excluded.seconds",
+                (day, model, purpose, input_tokens, output_tokens, cache_read, cache_write,
+                 int(audio_in), int(audio_out), int(seconds)))
 
     def usage_since(self, days: int = 30) -> list[dict]:
         since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -518,7 +539,7 @@ class DB:
 
     # -------------------------------------------------------------------- rejalar (rahbar topshiriqlari)
     PLAN_FIELDS = {"instruction", "understood", "success", "questions", "steps", "status", "needs_approval",
-                   "approved_at", "result"}
+                   "approved_at", "result", "meta"}
 
     @staticmethod
     def _plan(row: sqlite3.Row | None) -> dict | None:
@@ -528,17 +549,21 @@ class DB:
         d["questions"] = json.loads(d.get("questions") or "[]")
         d["steps"] = json.loads(d.get("steps") or "[]")
         d["needs_approval"] = bool(d.get("needs_approval"))
+        try:
+            d["meta"] = json.loads(d.get("meta") or "{}")
+        except json.JSONDecodeError:
+            d["meta"] = {}
         return d
 
     def add_plan(self, instruction: str, *, understood: str = "", success: str = "", questions: list | None = None,
                  steps: list | None = None, status: str = "awaiting_approval", needs_approval: bool = False,
-                 source: str = "telegram", created_by: str | None = None) -> dict:
+                 source: str = "telegram", created_by: str | None = None, meta: dict | None = None) -> dict:
         ts = now_iso()
         pid = self._x("INSERT INTO plans (instruction, understood, success, questions, steps, status, needs_approval, "
-                      "source, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      "source, created_by, created_at, updated_at, meta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                       (instruction, understood, success, json.dumps(questions or [], ensure_ascii=False),
                        json.dumps(steps or [], ensure_ascii=False), status, int(needs_approval), source,
-                       created_by, ts, ts))
+                       created_by, ts, ts, json.dumps(meta or {}, ensure_ascii=False)))
         self.log(None, "plan", f"#{pid} {status}")
         return self.get_plan(pid)  # type: ignore[return-value]
 
@@ -557,7 +582,7 @@ class DB:
 
     def update_plan(self, pid: int, **fields: Any) -> dict | None:
         fields = {k: v for k, v in fields.items() if k in self.PLAN_FIELDS}
-        for k in ("questions", "steps"):
+        for k in ("questions", "steps", "meta"):
             if k in fields:
                 fields[k] = json.dumps(fields[k], ensure_ascii=False)
         if "needs_approval" in fields:

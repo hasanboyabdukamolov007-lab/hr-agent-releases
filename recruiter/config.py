@@ -140,6 +140,9 @@ class Voice(BaseModel):
     # mirror — nomzod ovozli xabar yuborsa, ovoz bilan javob; always — har doim; never — faqat matn
     replies: Literal["mirror", "always", "never"] = "mirror"
     voice: str = "Kore"               # Gemini TTS ovozi (Kore, Sulafat, Aoede — ayol; Charon, Achird, Puck — erkak)
+    # Rahbarga: mirror — rahbar ovoz yuborsa yoki "ovozli yubor" desa ovoz bilan; always — barcha javob va
+    # xabarnomalar ovozli (matni ostida); never — faqat matn
+    owner: Literal["mirror", "always", "never"] = "mirror"
 
 
 class Link(BaseModel):

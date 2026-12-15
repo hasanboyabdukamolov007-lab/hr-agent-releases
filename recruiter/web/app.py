@@ -168,6 +168,7 @@ class AiTestIn(BaseModel):
 class VoiceIn(BaseModel):
     replies: str
     voice: str
+    owner: str | None = None   # rahbarga ovozli xabar: mirror | always | never (yo'q bo'lsa — o'zgarmaydi)
 
 
 class PreviewIn(BaseModel):
@@ -1152,9 +1153,12 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.post("/api/settings/voice")
     def settings_voice(body: VoiceIn, agent: Agent = Depends(agent_of)) -> dict:
         from ..config import Voice
-        if body.replies not in ("mirror", "always", "never") or body.voice not in media.VOICES:
+        modes = ("mirror", "always", "never")
+        if body.replies not in modes or body.voice not in media.VOICES or (body.owner and body.owner not in modes):
             raise HTTPException(400, "bad_request")
-        _save_cfg(agent, lambda c: setattr(c.company, "voice", Voice(replies=body.replies, voice=body.voice)), "ovoz")
+        owner = body.owner or agent.rec.cfg.company.voice.owner
+        _save_cfg(agent, lambda c: setattr(c.company, "voice", Voice(replies=body.replies, voice=body.voice,
+                                                                      owner=owner)), "ovoz")
         return {"ok": True}
 
     def _live_json(ws: str) -> dict:
@@ -1200,7 +1204,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         rec = agent.rec
         text = body.text.strip()[:300] or (f"Assalomu alaykum! Men {rec.cfg.company.name} kompaniyasining HR "
                                            "yordamchisiman. Vakansiya bo'yicha bir nechta savol bersam maylimi?")
-        res = await media.synthesize(rec.settings, text, body.voice if body.voice in media.VOICES else "Kore")
+        res = await media.synthesize(rec.settings, text, body.voice if body.voice in media.VOICES else "Kore", rec.db)
         if not res:
             raise HTTPException(503, rec.llm.status()["reason"] or "tts_failed")
         return {"audio": "data:audio/wav;base64," + base64.b64encode(media.pcm_to_wav(*res)).decode()}
@@ -1585,7 +1589,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 raise HTTPException(502, err.get("detail") or "ai_error")
         out = {"reply": reply, "audio": None, **candidate_payload(rec, cid)}
         if body.voice and reply:
-            res = await media.synthesize(rec.settings, reply, rec.cfg.company.voice.voice)
+            res = await media.synthesize(rec.settings, reply, rec.cfg.company.voice.voice, rec.db)
             if res:
                 out["audio"] = "data:audio/wav;base64," + base64.b64encode(media.pcm_to_wav(*res)).decode()
         return out

@@ -13,21 +13,20 @@ from pydantic import BaseModel
 from .db import DB
 from .gemini import GeminiBackend
 from .llm_errors import LLMError, LLMQuotaError, LLMSetupError  # noqa: F401 — boshqa modullar shu yerdan import qiladi
+from .pricing import PRICES, cost  # noqa: F401 — narxlar recruiter/pricing.py da
 
 log = logging.getLogger("recruiter.llm")
 T = TypeVar("T", bound=BaseModel)
-
-# $ / 1M token (input, output) — pullik tarifga o'tilsa taxminiy xarajat uchun. Bepul tarifda xarajat 0.
-PRICES: dict[str, tuple[float, float]] = {}
 
 
 def is_gemini(model: str) -> bool:
     return model.startswith("gemini")
 
 
-def estimate_cost(model: str, inp: int, out: int, cache_read: int = 0, cache_write: int = 0) -> float:
-    p = PRICES.get(model)
-    return (inp * p[0] + out * p[1]) / 1_000_000 if p else 0.0
+def estimate_cost(model: str, inp: int, out: int, cache_read: int = 0, cache_write: int = 0, *,
+                  audio_in: int = 0, audio_out: int = 0, purpose: str = "", day: str | None = None) -> float:
+    """Taxminiy narx (USD) — pullik tarif narxlari bilan (recruiter/pricing.py). Noma'lum model — 0."""
+    return cost(model, inp, out, cache_read, audio_in=audio_in, audio_out=audio_out, purpose=purpose, day=day)
 
 
 class LLM:
@@ -60,10 +59,11 @@ class LLM:
             return {"ok": False, "kind": "setup", "reason": missing_key_message()}
         return {"ok": True, "kind": "", "reason": ""}
 
-    def _record(self, model: str, purpose: str, inp: int, out: int, cache_read: int) -> None:
+    def _record(self, model: str, purpose: str, inp: int, out: int, cache_read: int, *,
+                audio_in: int = 0, audio_out: int = 0) -> None:
         if self.db:
             try:
-                self.db.add_usage(model, purpose, inp, out, cache_read, 0)
+                self.db.add_usage(model, purpose, inp, out, cache_read, 0, audio_in=audio_in, audio_out=audio_out)
             except Exception:  # noqa: BLE001 — hisob yozilmasa ham ish to'xtamasin
                 log.exception("usage yozilmadi")
 

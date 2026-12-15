@@ -59,12 +59,26 @@ def to_wav16k(path: Path) -> bytes:
     return _ffmpeg(["-i", str(path), "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"])
 
 
-async def transcribe(settings: Settings, path: Path) -> str | None:
-    """Ovozni matnga o'giradi. Imkon bo'lmasa None qaytaradi (agent nomzoddan yozib yuborishni so'raydi)."""
+def _record(db, model: str, purpose: str, data: dict, seconds: float = 0) -> None:
+    """Xarajat hisobiga yozadi (panelda: AI xarajati → ovoz). Yozilmasa ham ish to'xtamaydi."""
+    if db is None:
+        return
+    try:
+        from .pricing import usage_parts
+        u = usage_parts(data.get("usageMetadata"))
+        db.add_usage(model, purpose, u["inp"], u["out"], u["cached"], 0, audio_in=u["audio_in"],
+                     audio_out=u["audio_out"], seconds=round(seconds))
+    except Exception:  # noqa: BLE001
+        log.warning("%s xarajati yozilmadi", purpose, exc_info=True)
+
+
+async def transcribe(settings: Settings, path: Path, db=None) -> str | None:
+    """Ovozni matnga o'giradi. Imkon bo'lmasa None qaytaradi (agent nomzoddan yozib yuborishni so'raydi).
+    db — berilsa, Gemini xarajati hisobga yoziladi."""
     mode = transcriber_mode(settings)
     try:
         if mode == "gemini":
-            return await _gemini(settings, path)
+            return await _gemini(settings, path, db)
         if mode == "whisper":
             return await asyncio.to_thread(_whisper, settings.whisper_model, path)
     except Exception:  # noqa: BLE001
@@ -72,7 +86,7 @@ async def transcribe(settings: Settings, path: Path) -> str | None:
     return None
 
 
-async def _gemini(settings: Settings, path: Path) -> str | None:
+async def _gemini(settings: Settings, path: Path, db=None) -> str | None:
     import httpx
 
     if path.suffix.lower() in GEMINI_AUDIO:
@@ -100,7 +114,9 @@ async def _gemini(settings: Settings, path: Path) -> str | None:
                 return None
         else:
             return None
-    parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+    data = r.json()
+    _record(db, model, "stt", data)
+    parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
     text = " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
     if not text or "[nutq yo'q]" in text.lower():
         return None
@@ -138,8 +154,9 @@ def speech_text(text: str) -> str:
     return t[:MAX_TTS_CHARS]
 
 
-async def synthesize(settings: Settings, text: str, voice: str = "Kore") -> tuple[bytes, int] | None:
-    """Gemini TTS: matn → (PCM 16-bit mono, chastota). Bo'lmasa None (agent matn bilan javob beradi)."""
+async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None) -> tuple[bytes, int] | None:
+    """Gemini TTS: matn → (PCM 16-bit mono, chastota). Bo'lmasa None (agent matn bilan javob beradi).
+    db — berilsa, Gemini xarajati hisobga yoziladi."""
     import httpx
 
     text = speech_text(text)
@@ -177,6 +194,7 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore") -> tupl
                 except Exception as e:  # noqa: BLE001
                     log.warning("TTS %s: audio o'qilmadi (%s)", model, e)
                     continue
+                _record(db, model, "tts", r.json(), len(pcm) / 2 / rate)
                 log.info("TTS %s: %.1f s audio, %.1f s (%s)", model, len(pcm) / 2 / rate, time.monotonic() - t0,
                          parts[0].get("mimeType", "") if parts else "")
                 return pcm, rate

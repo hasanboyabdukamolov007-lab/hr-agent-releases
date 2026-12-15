@@ -267,7 +267,7 @@ class TelegramAgent:
         if msg.voice or msg.video_note or msg.audio:
             path = await msg.download_media(file=str(base))
             saved = [(Path(path), "voice", f"ovoz_{msg.id}{Path(path).suffix or '.ogg'}")] if path else []
-            tr = await media.transcribe(s, Path(path)) if path else None
+            tr = await media.transcribe(s, Path(path), self.rec.db) if path else None
             if tr:
                 return f"[Ovozli xabar] {tr}" + (f"\n{text}" if text else ""), "voice", saved
             return ("[Ovozli xabar — matnga o'girib bo'lmadi. Nomzoddan javobini yozib yuborishini muloyim so'ra.]",
@@ -399,7 +399,7 @@ class TelegramAgent:
         v = self.rec.cfg.company.voice
         try:
             async with self.client.action(ent, "record-audio"):
-                res = await media.synthesize(self.rec.settings, text, v.voice)
+                res = await media.synthesize(self.rec.settings, text, v.voice, self.rec.db)
                 if res is None:
                     return None
                 pcm, rate = res
@@ -464,10 +464,11 @@ class TelegramAgent:
     async def _on_owner(self, event, sender: User) -> None:
         text = (event.raw_text or "").strip()
         msg = event.message
-        if msg.voice or msg.video_note or msg.audio:
+        spoke = bool(msg.voice or msg.video_note or msg.audio)
+        if spoke:
             # Rahbarning ovozli buyrug'i: fayl sifatida emas, matnga o'girib buyruq sifatida bajaramiz
             path = await msg.download_media(file=str(self.rec.settings.media_dir / f"owner_{msg.id}"))
-            tr = await media.transcribe(self.rec.settings, Path(path)) if path else None
+            tr = await media.transcribe(self.rec.settings, Path(path), self.rec.db) if path else None
             if not tr:
                 await event.respond("Ovozli xabarni matnga o'gira olmadim. Iltimos, qayta yuboring yoki yozib yuboring.")
                 return
@@ -488,22 +489,49 @@ class TelegramAgent:
             return
         async with self.client.action(sender, "typing"):
             reply = await self.rec.admin.handle(str(sender.id), text)
-        for part in reports.split_message(reply.text):
-            try:
-                await event.respond(part, link_preview=False, parse_mode="md")  # **qalin** matn uchun
-            except errors.RPCError:
-                await event.respond(part, link_preview=False)
-        for f in reply.files:
-            await self.client.send_file(sender, str(f))
+        mode = self.rec.cfg.company.voice.owner
+        voice = mode != "never" and (getattr(reply, "voice", False) or mode == "always" or spoke)
+        await self._send_owner(sender, reply.text, reply.files, voice=voice, markdown=True, respond=event.respond)
+
+    async def _send_owner(self, target, text: str, files: list[Path], *, voice: bool = False,
+                          markdown: bool = False, respond=None) -> bool:
+        """Rahbarga javob/xabarnoma. voice=True: avval ovozli xabar (matn emoji va belgilarsiz o'qiladi),
+        keyin to'liq matn — hisobotdagi raqam va ro'yxatlar yo'qolmaydi. Ovoz yaratilmasa — faqat matn.
+        → ovozli xabar ketdimi."""
+        sent_voice = False
+        if voice:
+            spoken = reports.speakable(text)
+            note = await self._voice_note(target, spoken) if spoken else None
+            if note is not None:
+                ogg, secs = note
+                f = io.BytesIO(ogg)
+                f.name = "ovozli_xabar.ogg"
+                await self.client.send_file(target, f, voice_note=True, attributes=[
+                    types.DocumentAttributeAudio(duration=max(1, round(secs)), voice=True)])
+                sent_voice = True
+        async def say(part: str, **kw):
+            if respond is not None:     # rahbar chatiga javob (event.respond)
+                return await respond(part, link_preview=False, **kw)
+            return await self.client.send_message(target, part, link_preview=False, **kw)
+
+        for part in reports.split_message(text):
+            if markdown:
+                try:
+                    await say(part, parse_mode="md")  # **qalin** matn uchun
+                    continue
+                except errors.RPCError:
+                    pass
+            await say(part)
+        for f in files:
+            await self.client.send_file(target, str(f))
+        return sent_voice
 
     async def notify(self, text: str, files: list[Path]) -> None:
         targets = [self.report_entity] if self.report_entity else list(self.rec.settings.tg_owner_ids)
+        voice = self.rec.cfg.company.voice.owner == "always"
         for target in targets:
             try:
-                for part in reports.split_message(text):
-                    await self.client.send_message(target, part, link_preview=False)
-                for f in files:
-                    await self.client.send_file(target, str(f))
+                await self._send_owner(target, text, files, voice=voice)
             except Exception as e:  # noqa: BLE001
                 log.error("Xabarnoma %s ga yuborilmadi: %s (rahbar avval HR akkauntga bir marta yozishi kerak)",
                           target, e)

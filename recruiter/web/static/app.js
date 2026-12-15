@@ -65,6 +65,20 @@ async function act(btn, fn, okMsg) {
 // ------------------------------------------------------------------ formatlash
 function parseDate(s) { if (!s) return null; const d = new Date(s); return isNaN(d) ? null : d; }
 const pad = (n) => String(n).padStart(2, "0");
+function usd(v) {
+  v = +v || 0;
+  return v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+}
+function costCard(c) {
+  const k = c.by_kind || {};
+  const row = (label, v, extra = "") => `<div class="cost-row"><span class="grow">${label}${extra ? ` <span class="faint">${extra}</span>` : ""}</span><b>${usd(v)}</b></div>`;
+  const est = (c.estimated || []).length ? `<div class="small faint" style="margin-top:4px">${esc(t("cost.estimated", {models: c.estimated.join(", ")}))}</div>` : "";
+  return `<div class="card cost-card"><div class="card-h"><h2 class="grow">${t("cost.title")}</h2><span class="faint small">${t("home.today")}: ${usd(c.today)}</span></div>
+    <div class="cost-main"><div><div class="faint small">${t("cost.month")}</div><b>${usd(c.month)}</b></div>
+      <div class="cost-fc"><div class="faint small">${t("cost.forecast")}</div><span>≈ ${usd(c.forecast)}</span></div></div>
+    <div class="cost-rows">${row(t("cost.text"), k.text)}${row(t("cost.voice"), k.voice)}${row(t("cost.calls"), k.calls, c.call_minutes ? t("cost.minutes", {n: c.call_minutes}) : "")}</div>
+    <div class="cost-note small faint">${esc(t("cost.note", {date: c.checked || ""}))}${est}</div></div>`;
+}
 function fmtTime(s) {
   const d = parseDate(s); if (!d) return "";
   const now = new Date(), diff = (now - d) / 1000;
@@ -434,7 +448,7 @@ async function pageHome() {
       <div class="col gap-lg">
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.activity")}</h2></div>
           <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(e.detail.slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
-        <div class="card cost"><span class="grow">${t("home.cost", {days: ov.cost.days})}</span><b>$${ov.cost.usd}</b><span>${t("home.today")}: $${ov.cost.today_usd}</span></div>
+        ${costCard(ov.cost)}
       </div>
     </div>`;
   $("#h-new").onclick = taskModal;
@@ -1116,21 +1130,23 @@ function setVoice(el, st) {
   };
   el.innerHTML = cardSec(t("voice.title"), t("voice.sub"), `
     <label class="f">${t("voice.mode")}<div class="seg" id="vm">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.replies ? "on" : ""}">${t("voice.m_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.mode_hint")}</span></label>
+    <label class="f">${t("voice.owner")}<div class="seg" id="vo">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.owner ? "on" : ""}">${t("voice.o_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.owner_hint")}</span></label>
     <div class="row between"><b>${t("voice.choose")}</b><div class="seg" id="vgf"><button data-g="" class="on">${t("common.all")}</button><button data-g="f">${t("voice.f")}</button><button data-g="m">${t("voice.m")}</button></div></div>
     <div class="voice-grid" id="vg"></div>
     <label class="f">${t("voice.sample")}<div class="row"><input class="input" id="v-text" placeholder="${t("voice.sample_ph")}"><button class="btn" id="v-play">▶ ${t("voice.listen")}</button></div></label>
     <audio id="v-audio" class="hidden"></audio>
     <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="live-box"></div>`;
   setLive($("#live-box", el));
-  let mode = v.replies;
+  let mode = v.replies, owner = v.owner || "mirror";
   $$("#vm button").forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#vm button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $$("#vo button").forEach((b) => b.onclick = () => { owner = b.dataset.m; $$("#vo button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#vgf button").forEach((b) => b.onclick = () => { gender = b.dataset.g; $$("#vgf button").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
   const preview = async (name, btn) => {
     const r = await act(btn, () => api("/api/voice/preview", {body: {voice: name, text: $("#v-text").value}}));
     if (r) { const a = $("#v-audio"); a.src = r.audio; a.play(); }
   };
   $("#v-play").onclick = (e) => preview(sel, e.currentTarget);
-  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel}}), t("common.saved"));
+  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel, owner}}), t("common.saved"));
   draw();
 }
 

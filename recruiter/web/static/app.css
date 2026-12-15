@@ -178,8 +178,14 @@ table.t tr:last-child td{border-bottom:0}
 .att{display:flex;gap:10px;align-items:center;padding:11px 18px;border-bottom:1px solid var(--line-2);cursor:pointer}
 .att:hover{background:var(--panel-2)}
 .att:last-child{border-bottom:0}
-.cost{display:flex;align-items:baseline;gap:10px;padding:12px 18px;font-size:13px;color:var(--text-2)}
-.cost b{color:var(--text);font-size:15px}
+.cost-main{display:flex;align-items:flex-end;gap:18px;padding:14px 18px 10px}
+.cost-main b{display:block;font-size:26px;font-weight:650;color:var(--text);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.cost-fc{margin-left:auto;text-align:right}
+.cost-fc span{font-size:15px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.cost-rows{padding:0 18px}
+.cost-row{display:flex;gap:10px;padding:7px 0;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--text-2)}
+.cost-row b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.cost-note{padding:10px 18px 14px;line-height:1.45}
 
 /* ---------- nomzodlar */
 .split{display:grid;grid-template-columns:400px 1fr;height:100%}

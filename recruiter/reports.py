@@ -1,18 +1,38 @@
 """Hisobotlar: Telegram matni, Excel (XLSX) va Word (DOCX)."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import address
+from . import address, pricing
 from .config import AppConfig, Vacancy
 from .db import DB
-from .llm import estimate_cost
 from .stages import IN_PROGRESS, ORDER, label
 from .textutil import fmt_local, local_now, sheet_title, short
 
 KO_MARK = {"pass": "✔", "fail": "✘", "unknown": "?"}
 VERDICT_UZ = {"shortlisted": "Saralangan", "reserve": "Zaxira", "rejected": "Rad etilgan"}
+
+
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
+_URL = re.compile(r"https?://\S+|t\.me/\S+")
+VOICE_LIMIT = 1500   # rahbarga ovozli xabar: ~1,5–2 daqiqa; uzunroq matn — ovozda qisqa, to'liq matni ostida
+
+
+def speakable(text: str, limit: int = VOICE_LIMIT) -> str:
+    """Rahbarga ovozli xabar uchun matn: emoji, markdown, havolalarsiz; uzun bo'lsa — gap chegarasida qisqartiriladi."""
+    t = _URL.sub("havola", text or "")
+    t = _EMOJI.sub("", t).replace("**", "").replace("__", "").replace("`", "")
+    t = re.sub(r"^[ \t]*[-•·✓✔✘👤]+[ \t]*", "", t, flags=re.M)
+    t = re.sub(r"[ \t]+", " ", t)
+    t = "\n".join(ln.strip() for ln in t.split("\n") if ln.strip())
+    if len(t) <= limit:
+        return t
+    cut = t[:limit]
+    end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("\n"), cut.rfind("! "), cut.rfind("? "))
+    cut = cut[:end + 1] if end > limit // 2 else cut[:cut.rfind(" ")]
+    return cut.rstrip() + "\nQolgani matnda yozilgan."
 
 
 def split_message(text: str, limit: int = 3900) -> list[str]:
@@ -154,16 +174,17 @@ def pipeline_text(cfg: AppConfig, db: DB) -> str:
 
 def today_cost(db: DB) -> float:
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return sum(estimate_cost(u["model"], u["input_tokens"], u["output_tokens"], u["cache_read_tokens"],
-                             u["cache_write_tokens"]) for u in db.usage_since(1) if u["day"] == day)
+    return sum(pricing.row_cost(u) for u in db.usage_since(1) if u["day"] == day)
 
 
 def cost_summary(db: DB, days: int = 30) -> dict:
-    rows = db.usage_since(days)
-    return {"days": days, "calls": sum(r["calls"] for r in rows),
-            "usd": round(sum(estimate_cost(r["model"], r["input_tokens"], r["output_tokens"],
-                                           r["cache_read_tokens"], r["cache_write_tokens"]) for r in rows), 2),
-            "today_usd": round(today_cost(db), 2)}
+    """Panel: bugun, shu oy, oy oxirigacha prognoz, turlari (yozishma / ovoz / qo'ng'iroq), qo'ng'iroq daqiqalari."""
+    today = datetime.now(timezone.utc).date()
+    rows = db.usage_since(max(days, 31))
+    s = pricing.summary(rows, today=today, month_start=today.replace(day=1))
+    s.update(days=days, usd=s["last30"], today_usd=s["today"],
+             calls=sum(r["calls"] for r in rows if r["day"] >= (today - timedelta(days=days - 1)).isoformat()))
+    return s
 
 
 # ====================================================================== Excel

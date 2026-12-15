@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from . import pricing
 from .settings import DEFAULT_LIVE_SILENCE_MS, live_settings
 
 log = logging.getLogger("recruiter.voicecall")
@@ -605,7 +606,7 @@ class CallSession:
         self._out_rest = b""
         self.inq: asyncio.Queue[bytes] = asyncio.Queue(maxsize=500)
         self.turns: list[list[str]] = []     # [[role, text], ...]
-        self.usage = {"in": 0, "out": 0, "cached": 0}
+        self.usage = {"in": 0, "out": 0, "cached": 0, "audio_in": 0, "audio_out": 0}
         self.ended = asyncio.Event()
         self.reason = ""
         self.started = time.monotonic()
@@ -692,6 +693,8 @@ class CallSession:
             self.usage["in"] += getattr(um, "prompt_token_count", 0) or 0
             self.usage["out"] += getattr(um, "response_token_count", 0) or 0
             self.usage["cached"] += getattr(um, "cached_content_token_count", 0) or 0
+            self.usage["audio_in"] += pricing.live_audio(getattr(um, "prompt_tokens_details", None))
+            self.usage["audio_out"] += pricing.live_audio(getattr(um, "response_tokens_details", None))
         tc = getattr(m, "tool_call", None)
         for f in (getattr(tc, "function_calls", None) or []) if tc is not None else []:
             name = getattr(f, "name", "")
@@ -963,12 +966,18 @@ class CallSession:
             if self.connected and (spoken or secs > 0):
                 rec.db.add_message(cid, "agent", f"[Telefon qo'ng'irog'i yakunlandi — {dur}]", kind="call")
             rec.db.log(cid, "call", f"{secs}s, {self.model}, {self.reason}")
-            if any(self.usage.values()):
-                rec.db.add_usage(self.model, "call", self.usage["in"], self.usage["out"], self.usage["cached"], 0)
+            self._save_usage(secs)
         except Exception:  # noqa: BLE001
             log.exception("Qo'ng'iroq matni saqlanmadi (nomzod #%s)", cid)
         log.info("Qo'ng'iroq tugadi: nomzod #%s, davomiyligi %s, model %s, sabab %s", cid, dur, self.model,
                  self.reason)
+
+    def _save_usage(self, secs: int) -> None:
+        """Xarajat: tokenlar (audio qismi alohida — narxi qimmatroq) va daqiqalar (panelda ko'rinadi)."""
+        u = self.usage
+        if any(u.values()) or secs:
+            self.mgr.rec.db.add_usage(self.model, "call", u["in"], u["out"], u["cached"], 0,
+                                      audio_in=u["audio_in"], audio_out=u["audio_out"], seconds=secs)
 
     def _save_owner(self, secs: int, dur: str) -> None:
         """Rahbar qo'ng'irog'i: nomzod yozishmasiga hech narsa yozilmaydi — hodisa, xarajat va qisqa matn
@@ -982,8 +991,7 @@ class CallSession:
             sent = sum(1 for x in self.outbox if x["status"] == "sent")
             if sent:
                 rec.db.log(None, "owner_call_message", f"{sent} ta xabar yuborildi")
-            if any(self.usage.values()):
-                rec.db.add_usage(self.model, "call", self.usage["in"], self.usage["out"], self.usage["cached"], 0)
+            self._save_usage(secs)
         except Exception:  # noqa: BLE001
             log.exception("Rahbar qo'ng'irog'i qaydi saqlanmadi")
         log.info("Rahbar qo'ng'irog'i tugadi: davomiyligi %s, model %s, sabab %s", dur, self.model, self.reason)

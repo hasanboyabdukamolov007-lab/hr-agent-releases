@@ -368,5 +368,15 @@ class Recruiter:
         self.db.log(None, "config_applied", "; ".join(prop.changes)[:500])
         return f"Saqlandi: {'; '.join(prop.changes) or 'o`zgarishlar'}. Agent yangi sozlama bilan ishlayapti."
 
+    def set_owner_voice(self, mode: str) -> None:
+        """Rahbar "bundan keyin ovozli yubor" desa — sozlama saqlanadi (panel → Ovoz bo'limida ham ko'rinadi)."""
+        if mode not in ("mirror", "always", "never") or self.cfg.company.voice.owner == mode:
+            return
+        cfg = self.cfg.model_copy(deep=True)
+        cfg.company.voice.owner = mode  # type: ignore[assignment]
+        configio.write_config(self.settings.config_dir, self.settings.history_dir, cfg,
+                              configio.knowledge_docs(self.settings.config_dir), label="rahbarga ovoz")
+        self.reload_config()
+
     def discard_config(self, key: str) -> None:
         self.pending.pop(key, None)
