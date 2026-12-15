@@ -107,6 +107,23 @@ class TextIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class ChatIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    voice: bool = False            # "ovozli javob" tugmasi: shu javob ovoz bilan
+
+
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    voice: bool = False            # nomzodga ovozli xabar
+
+
+class ActionIn(BaseModel):
+    tool: str = Field(min_length=1, max_length=40)
+    args: dict = Field(default_factory=dict)
+    label: str = Field(default="", max_length=300)
+    voice: bool = False
+
+
 class InviteIn(BaseModel):
     when: str = Field(min_length=1, max_length=200)
     extra: str = ""
@@ -814,13 +831,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return res
 
     @app.post("/api/candidates/{cid}/message")
-    async def message(cid: int, body: TextIn, agent: Agent = Depends(agent_of)) -> dict:
+    async def message(cid: int, body: MessageIn, agent: Agent = Depends(agent_of)) -> dict:
         can_send(agent.rec, cand_or_404(agent.rec, cid))
         try:
-            await agent.rec.send_from_hr(cid, body.text.strip())
+            spoke = await agent.rec.send_from_hr(cid, body.text.strip(), voice=body.voice)
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, f"send_failed: {e}") from e
-        return {"ok": True}
+        return {"ok": True, "voice": spoke}
 
     @app.post("/api/candidates/{cid}/invite")
     async def invite(cid: int, body: InviteIn, agent: Agent = Depends(agent_of)) -> dict:
@@ -1068,10 +1085,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
 
     # ------------------------------------------------------------------ buyruq qatori (Probel)
     @app.post("/api/command")
-    async def command(body: TextIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+    async def command(body: ChatIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
         """Buyruq oynasidan savol — javob "Suhbat" sahifasidagi tarixga ham yoziladi."""
         try:
-            r = await panelchat.ask(agent.rec, user["id"], body.text)
+            r = await panelchat.ask(agent.rec, user["id"], body.text, voice=body.voice)
         except panelchat.ChatError as e:
             raise HTTPException(400, str(e)) from e
         a = panelchat.public(r["agent"])
@@ -1085,11 +1102,21 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 "voice_mode": rec.cfg.company.voice.owner, "voice": rec.cfg.company.voice.voice}
 
     @app.post("/api/chat")
-    async def chat_send(body: TextIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+    async def chat_send(body: ChatIn, user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
         try:
-            r = await panelchat.ask(agent.rec, user["id"], body.text)
+            r = await panelchat.ask(agent.rec, user["id"], body.text, voice=body.voice)
         except panelchat.ChatError as e:
             raise HTTPException(400, str(e)) from e
+        return {"user": panelchat.public(r["user"]), "agent": panelchat.public(r["agent"])}
+
+    @app.post("/api/chat/action")
+    async def chat_action(body: ActionIn, user: dict = Depends(current_user),
+                          agent: Agent = Depends(agent_of)) -> dict:
+        """Buyruq tugmasi: agent amali AI'siz bajariladi, natija suhbatga yoziladi."""
+        try:
+            r = await panelchat.run_action(agent.rec, user["id"], body.tool, body.args, body.label, voice=body.voice)
+        except panelchat.ChatError as e:
+            raise HTTPException(409 if str(e) == "telegram_off" else 400, str(e)) from e
         return {"user": panelchat.public(r["user"]), "agent": panelchat.public(r["agent"])}
 
     @app.post("/api/chat/voice")

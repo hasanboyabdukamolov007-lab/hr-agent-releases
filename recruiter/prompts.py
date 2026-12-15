@@ -372,7 +372,36 @@ VOICE_RULE = """- Ovozli xabar: rahbarga (Telegramda ham, panel suhbatida ham) o
 """
 
 
-def admin_system(cfg: AppConfig, lang: str = "uz", chat: bool = False) -> str:
+def screening_block(cfg: AppConfig, form_ready: bool | None = None) -> str:
+    """Rahbar agenti uchun: nomzod bilan ishlash tartibi aynan Sozlamalardagidek (anketa, onlayn testlar).
+    form_ready — anketa fayli diskda bormi (None — sozlamadagi fayl nomiga qaraladi)."""
+    s = cfg.company.screening
+    name = (s.form_file or "").strip()
+    ready = bool(name) if form_ready is None else form_ready
+    if ready:
+        form = (f"Ishga qabul anketasi: fayl yuklangan ({name}). "
+                + ("Avtomatik yuborish YOQILGAN: vakansiya aniqlangach agent nomzodga anketa faylini o'zi yuboradi va "
+                   "to'ldirilganini kutadi (2.4.0 dan oldin boshlangan eski suhbatlarga avtomatik yuborilmaydi)."
+                   if s.form_enabled else "Avtomatik yuborish O'CHIRILGAN (Sozlamalarda)."))
+        form += " Rahbar so'rasa — send_form bilan istalgan nomzodga (bir yoki bir nechta) darhol yubor."
+    elif s.form_enabled:
+        form = ("Ishga qabul anketasi YOQILGAN, lekin anketa FAYLI YUKLANMAGAN — shuning uchun nomzodlarga hech narsa "
+                "yuborilmayapti. Rahbarga ayt: Sozlamalar → Nomzod bilan ishlash → Anketa bo'limida faylni yuklasin.")
+    else:
+        form = "Ishga qabul anketasi o'chirilgan va fayli yuklanmagan."
+    if s.tests_enabled and s.tests:
+        tests = ("Onlayn testlar YOQILGAN — anketadan keyin nomzodga havolalari yuboriladi: "
+                 + "; ".join(f"{t.title} ({t.url})" for t in s.tests) + ".")
+    else:
+        tests = "Onlayn testlar o'chirilgan."
+    return f"""Nomzod bilan ishlash tartibi (Sozlamalardagi joriy holat — shunga tayan, o'zingdan qoida to'qima):
+- {form}
+- {tests}
+- Agent nomzodga Telegramda matn, ovozli xabar va fayl (anketa) yubora oladi, qo'ng'iroq qila oladi. "Fayl
+  yubormayman" yoki "faqat matn" dema — yuqoridagi holatni ayt."""
+
+
+def admin_system(cfg: AppConfig, lang: str = "uz", chat: bool = False, form_ready: bool | None = None) -> str:
     """chat=True — rahbar bilan bevosita suhbat (Telegram/panel): ovozli javob qoidasi qo'shiladi."""
     from datetime import datetime, timedelta, timezone
     today = (datetime.now(timezone.utc) + timedelta(hours=cfg.company.utc_offset_hours)).strftime("%Y-%m-%d, %A")
@@ -412,6 +441,8 @@ Qoidalar:
 - Qila olmaydigan ishingni va'da qilma: faqat vositalaring bor amallar. Odam bajaradigan ish (yuzma-yuz suhbat,
   shartnoma) — rahbarga qoladi.
 {VOICE_RULE if chat else ""}
+{screening_block(cfg, form_ready)}
+
 Vakansiyalar:
 {vac}
 

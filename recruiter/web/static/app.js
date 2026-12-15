@@ -139,6 +139,12 @@ const IC = {
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/>',
   speaker: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  phone: '<path d="M5 3.5h3.5l1.8 4.5-2.3 1.4a11 11 0 0 0 6.6 6.6l1.4-2.3 4.5 1.8V19a2 2 0 0 1-2 2A16.5 16.5 0 0 1 3 5.5a2 2 0 0 1 2-2z"/>',
+  back: '<path d="M15 18 9 12l6-6"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
 
@@ -370,6 +376,7 @@ function commandOptions() {
     {label: t("cmd.theme"), run: () => { setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark"); }},
     {label: t("cmd.keys"), run: showKeys},
     {label: t("cmd.logout"), run: logout},
+    ...ACTIONS.map((a) => ({label: t("act." + a.id), run: () => { go("#/chat"); setTimeout(() => actOpen(a.id), 120); }})),
   ];
 }
 function openCommand() {
@@ -420,7 +427,7 @@ function setTheme(v, save = true) {
 }
 
 // ------------------------------------------------------------------ agent bilan suhbat (matn + ovoz)
-const CHAT = {msgs: [], mode: "mirror", busy: false, rec: null};
+const CHAT = {msgs: [], mode: "mirror", busy: false, rec: null, voiceNext: false, cands: null};
 const REC_MAX_SEC = 180;
 function mdLite(s) { return nl2br(String(s ?? "").replace(/^[-*] /gm, "• ")).replace(/\*\*([^*\n]+?)\*\*/g, "<b>$1</b>"); }
 // Ovozli xabar pleyeri (Telegramdagidek: tugma, to'lqin, vaqt) — brauzer pleyeri har oynada har xil ko'rinadi
@@ -456,6 +463,150 @@ function bindPlayers(root) {
   });
 }
 function playIn(el) { const a = el && $(".vplay audio", el); if (a) a.play().catch(() => {}); }
+
+// ------------------------------------------------------------------ buyruq tugmalari (suhbat sahifasi)
+// Har bir agent amali — alohida tugma. Amal AI'siz, to'g'ridan-to'g'ri bajariladi; natija suhbatga yoziladi.
+const ACT_GROUPS = ["rep", "cand", "call", "vac"];
+const ACTIONS = [
+  {id: "status", g: "rep", tool: "pipeline_overview", ic: "home"},
+  {id: "voice_status", g: "rep", tool: "pipeline_overview", ic: "speaker", voice: true},
+  {id: "shortlist", g: "rep", tool: "shortlist_report", ic: "check", f: ["vacancy", "top_n"]},
+  {id: "tasks", g: "rep", tool: "list_hiring_tasks", ic: "tasks"},
+  {id: "plans", g: "rep", tool: "list_plans", ic: "sliders"},
+  {id: "excel", g: "rep", tool: "excel", ic: "dl"},
+  {id: "msg", g: "cand", tool: "message_candidate", ic: "send", f: ["candidate", "text"], fixed: {voice: false}},
+  {id: "voice_msg", g: "cand", tool: "message_candidate", ic: "mic", f: ["candidate", "text"], fixed: {voice: true}},
+  {id: "form", g: "cand", tool: "send_form", ic: "file", f: ["candidate"]},
+  {id: "invite", g: "cand", tool: "invite_to_interview", ic: "calendar", f: ["candidate", "when", "extra"]},
+  {id: "stage", g: "cand", tool: "set_stage", ic: "tasks", f: ["candidate", "stage", "note"]},
+  {id: "reeval", g: "cand", tool: "reevaluate", ic: "refresh", f: ["candidate"]},
+  {id: "pause", g: "cand", tool: "set_ai_paused", ic: "pause", f: ["candidate"], fixed: {paused: true}},
+  {id: "resume", g: "cand", tool: "set_ai_paused", ic: "play", f: ["candidate"], fixed: {paused: false}},
+  {id: "reject", g: "cand", tool: "reject_candidate", ic: "ban", f: ["candidate"], danger: true},
+  {id: "call", g: "call", tool: "schedule_call", ic: "phone", f: ["candidate", "when", "purpose"], fixed: {target: "candidate"}},
+  {id: "call_me", g: "call", tool: "schedule_call", ic: "phone", f: ["when", "purpose"], fixed: {target: "owner"}},
+  {id: "calls", g: "call", tool: "list_scheduled_calls", ic: "tasks"},
+  {id: "call_cancel", g: "call", tool: "cancel_scheduled_call", ic: "x", f: ["call_id"]},
+  {id: "post", g: "vac", tool: "vacancy_post", ic: "file", f: ["vacancy"]},
+  {id: "task", g: "vac", tool: "create_hiring_task", ic: "plus", f: ["vacancy", "headcount", "deadline", "note"]},
+  {id: "outreach", g: "vac", tool: "approve_outreach", ic: "check", f: ["vacancy_any", "limit"]},
+];
+const ACT_QUICK = ["status", "voice_status", "voice_msg", "shortlist", "call_me"];
+const actDef = (id) => ACTIONS.find((a) => a.id === id);
+if (!IC.calendar) IC.calendar = '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>';
+// maydonlar: arg — serverga ketadigan nom; req — majburiy
+const ACT_F = {
+  candidate: {arg: "candidate_id", req: true}, text: {req: true}, when: {req: true}, purpose: {}, extra: {}, note: {},
+  vacancy: {req: true}, vacancy_any: {arg: "vacancy"}, top_n: {num: true, def: 5}, limit: {num: true, def: 10},
+  headcount: {num: true, def: 1, req: true}, deadline: {req: true}, stage: {req: true}, call_id: {num: true, req: true},
+};
+function voSet(on) {
+  CHAT.voiceNext = !!on;
+  const b = $("#pc-vo"); if (!b) return;
+  b.classList.toggle("on", CHAT.voiceNext); b.setAttribute("aria-pressed", String(CHAT.voiceNext));
+}
+function voTake() { const v = CHAT.voiceNext; if (v) voSet(false); return v; }
+function actClose() { const s = $("#pc-act"); if (!s) return; s.classList.add("hidden"); s.innerHTML = ""; $("#pc-cmds")?.setAttribute("aria-expanded", "false"); $("#pc-cmds")?.classList.remove("on"); }
+function actOpen(id) {
+  const s = $("#pc-act"); if (!s) return;
+  if (CHAT.rec) recStop(false);
+  s.classList.remove("hidden"); $("#pc-cmds")?.setAttribute("aria-expanded", "true"); $("#pc-cmds")?.classList.add("on");
+  const a = id && actDef(id);
+  if (!a) return actList(s);
+  if (!a.f) { actClose(); return actRun(a, {}, t("act." + a.id)); }
+  actForm(s, a);
+}
+function actList(s) {
+  s.innerHTML = `<div class="pact-h"><b>${t("act.title")}</b><span class="faint small">${t("act.sub")}</span><span class="grow"></span>
+      <button type="button" class="btn ghost sm" data-x aria-label="${t("common.close")}">${icon("x").replace("<svg", '<svg width="15" height="15"')}</button></div>
+    ${ACT_GROUPS.map((g) => `<div class="pact-g">${t("act.g_" + g)}</div><div class="pact-grid">${ACTIONS.filter((a) => a.g === g).map((a) => `
+      <button type="button" class="pact-t ${a.danger ? "danger" : ""}" data-act="${a.id}"><span class="pact-ic">${icon(a.ic)}</span>
+        <span class="pact-tx"><b>${t("act." + a.id)}</b><span>${t("act." + a.id + "_d")}</span></span></button>`).join("")}</div>`).join("")}`;
+  $("[data-x]", s).onclick = actClose;
+  $$("[data-act]", s).forEach((b) => b.onclick = () => actOpen(b.dataset.act));
+  $("[data-act]", s)?.focus();
+}
+function actControl(k, a) {
+  const id = `pf-${k}`;
+  if (k === "candidate") return `<input class="input" id="${id}" list="pf-cands" placeholder="${t("act.f_candidate_ph")}" autocomplete="off"><datalist id="pf-cands"></datalist>`;
+  if (k === "text") return `<textarea class="input" id="${id}" rows="3" placeholder="${t(a.fixed?.voice ? "act.f_text_voice_ph" : "act.f_text_ph")}"></textarea>`;
+  if (k === "vacancy" || k === "vacancy_any") {
+    const vs = S.me?.vacancies || [];
+    return `<select class="input" id="${id}">${k === "vacancy_any" ? opt("", t("act.f_all"), true) : ""}${vs.map((v, i) => opt(v.slug, v.title, k === "vacancy" && i === 0)).join("")}</select>`;
+  }
+  if (k === "stage") return `<select class="input" id="${id}">${(S.me?.stages || []).map((x) => opt(x, stageName(x), x === "interview")).join("")}</select>`;
+  if (k === "deadline") return `<input class="input" id="${id}" type="date">`;
+  if (ACT_F[k].num) return `<input class="input" id="${id}" type="number" min="1" max="100" ${ACT_F[k].def ? `value="${ACT_F[k].def}"` : ""}>`;
+  return `<input class="input" id="${id}" placeholder="${esc(t("act.f_" + k + "_ph") === "act.f_" + k + "_ph" ? "" : t("act.f_" + k + "_ph"))}">`;
+}
+function actForm(s, a) {
+  const wide = (k) => ["text", "purpose", "extra", "note"].includes(k);
+  const sayVoice = !a.voice;
+  s.innerHTML = `<div class="pact-h"><button type="button" class="btn ghost sm" data-back aria-label="${t("act.back")}">${icon("back").replace("<svg", '<svg width="15" height="15"')}</button>
+      <span class="pact-ic sm ${a.danger ? "danger" : ""}">${icon(a.ic)}</span><b>${t("act." + a.id)}</b><span class="grow"></span>
+      <button type="button" class="btn ghost sm" data-x aria-label="${t("common.close")}">${icon("x").replace("<svg", '<svg width="15" height="15"')}</button></div>
+    <p class="pact-d">${t("act." + a.id + "_d")}</p>
+    <div class="pact-form">${a.f.map((k) => `<label class="f ${wide(k) ? "wide" : ""}" for="pf-${k}">${t("act.f_" + k)}${actControl(k, a)}</label>`).join("")}</div>
+    <div class="pact-foot">${sayVoice ? `<label class="pact-chk"><input type="checkbox" id="pf-say"> ${t("act.say")}</label>` : ""}<span class="grow"></span>
+      <button type="button" class="btn" data-back>${t("common.cancel")}</button>
+      <button type="button" class="btn ${a.danger ? "bad" : "primary"}" data-go>${t("act." + a.id + "_go")}</button></div>`;
+  $$("[data-back]", s).forEach((b) => b.onclick = () => actList(s));
+  $("[data-x]", s).onclick = actClose;
+  if (a.f.includes("deadline")) { const d = new Date(Date.now() + 7 * 864e5); $("#pf-deadline", s).value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+  if (a.f.includes("candidate")) actCands(s);
+  $$("input,select,textarea", s)[0]?.focus();
+  s.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.target.tagName === "INPUT") && e.target.type !== "checkbox") { e.preventDefault(); $("[data-go]", s).click(); } };
+  $("[data-go]", s).onclick = () => {
+    const args = {...(a.fixed || {})}, parts = [];
+    for (const k of a.f) {
+      const el = $("#pf-" + k, s), raw = (el.value || "").trim(), spec = ACT_F[k];
+      if (spec.req && !raw) { toast(t("act.need", {f: t("act.f_" + k)}), "bad"); el.focus(); return; }
+      if (!raw) continue;
+      if (k === "candidate") {
+        const c = actFindCand(raw);
+        if (!c) { toast(t("act.no_cand"), "bad"); el.focus(); return; }
+        args.candidate_id = c.id; parts.push(`#${c.id} ${c.name}`);
+      } else if (spec.num) {
+        const n = parseInt(raw, 10);
+        if (!(n > 0)) { toast(t("act.need", {f: t("act.f_" + k)}), "bad"); el.focus(); return; }
+        args[spec.arg || k] = n; if (k === "call_id") parts.push(`#${n}`);
+      } else {
+        args[spec.arg || k] = raw;
+        if (k === "vacancy" || k === "vacancy_any") parts.push(vacTitle(raw));
+        else if (k === "stage") parts.push(stageName(raw));
+        else if (k === "text") parts.push(`«${raw.length > 140 ? raw.slice(0, 140) + "…" : raw}»`);
+        else if (k === "when" || k === "deadline") parts.push(raw);
+      }
+    }
+    const say = !!$("#pf-say", s)?.checked;
+    actClose();
+    actRun(a, args, [t("act." + a.id), ...parts].join(" · "), say);
+  };
+}
+async function actCands(s) {
+  if (!CHAT.cands) { try { CHAT.cands = await api("/api/candidates"); } catch (e) { CHAT.cands = []; } }
+  const dl = $("#pf-cands", s); if (!dl) return;
+  dl.innerHTML = CHAT.cands.slice(0, 400).map((c) => `<option value="#${c.id} ${esc(c.name)}">${esc([vacTitle(c.vacancy), stageName(c.stage)].filter(Boolean).join(" · "))}</option>`).join("");
+}
+function actFindCand(raw) {
+  const list = CHAT.cands || [];
+  const m = /^#?(\d+)\b/.exec(raw);
+  if (m) return list.find((c) => c.id === +m[1]) || {id: +m[1], name: ""};
+  const q = raw.toLowerCase().replace(/^@/, "");
+  const hits = list.filter((c) => [c.name, c.username, c.phone].some((x) => String(x || "").toLowerCase().replace(/^@/, "") === q));
+  if (hits.length === 1) return hits[0];
+  const part = list.filter((c) => String(c.name || "").toLowerCase().includes(q));
+  return part.length === 1 ? part[0] : null;
+}
+async function actRun(a, args, label, say = false) {
+  if (CHAT.busy) return toast(t("act.wait"));
+  const voice = !!a.voice || say || voTake();
+  try {
+    await chatRun(`<div class="pmsg me sending"><div class="pmsg-b"><div class="pmsg-k">${icon("grid")}${t("act.btn")}</div><div class="pmsg-text">${mdLite(label)}</div></div></div>`,
+      () => api("/api/chat/action", {body: {tool: a.tool, args, label, voice}}), "act.working");
+    if (a.f && a.f.includes("candidate")) CHAT.cands = null;   // bosqich/holat o'zgargan bo'lishi mumkin
+  } catch (e) { /* xato toast bilan ko'rsatildi */ }
+}
 async function pageChat() {
   const c = $("#content");
   c.innerHTML = `<div class="pchat">
@@ -467,10 +618,17 @@ async function pageChat() {
     </div>
     <div class="pchat-log" id="pc-log"><div class="pchat-inner" id="pc-inner"><div class="muted" style="padding:24px"><i class="spin"></i></div></div></div>
     <form class="pchat-bar" id="pc-form" autocomplete="off">
+      <div class="pact hidden" id="pc-act" role="dialog" aria-label="${t("act.title")}"></div>
+      <div class="pact-chips" id="pc-chips">
+        <button type="button" class="pact-chip all" data-open="1">${icon("grid")}<span>${t("act.all")}</span></button>
+        ${ACT_QUICK.map((id) => { const a = actDef(id); return `<button type="button" class="pact-chip" data-act="${id}">${icon(a.ic)}<span>${t("act." + id)}</span></button>`; }).join("")}
+      </div>
       <div class="pchat-box">
+        <button type="button" class="pc-mic" id="pc-cmds" title="${t("act.title")}" aria-label="${t("act.title")}" aria-expanded="false">${icon("grid")}</button>
         <button type="button" class="pc-mic" id="pc-mic" title="${t("chat.mic")}" aria-label="${t("chat.mic")}">${icon("mic")}</button>
         <textarea id="pc-in" rows="1" placeholder="${t("chat.placeholder")}"></textarea>
         <div class="pchat-rec hidden" id="pc-rec"><i class="rec-dot"></i><b id="pc-rec-t">0:00</b><span class="muted">${t("chat.recording")}</span><span class="grow"></span><button type="button" class="btn ghost sm" id="pc-rec-x">${t("common.cancel")}</button></div>
+        <button type="button" class="pc-vo" id="pc-vo" aria-pressed="false" title="${t("act.vo_title")}">${icon("speaker")}<span>${t("act.vo")}</span></button>
         <button type="submit" class="pc-send" id="pc-send" title="${t("chat.send")}" aria-label="${t("chat.send")}">${icon("send")}</button>
       </div>
       <div class="pchat-hint faint">${t("chat.keys")}</div>
@@ -487,6 +645,15 @@ async function pageChat() {
     inp.value = ""; grow(); chatSend(text);
   };
   $("#pc-mic").onclick = () => CHAT.rec ? recStop(true) : recStart();
+  $("#pc-cmds").onclick = () => $("#pc-act").classList.contains("hidden") ? actOpen() : actClose();
+  $("#pc-chips").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.open) return actOpen();
+    actOpen(b.dataset.act);
+  };
+  $("#pc-vo").onclick = () => voSet(!CHAT.voiceNext);
+  voSet(CHAT.voiceNext);
+  c.querySelector(".pchat").onkeydown = (e) => { if (e.key === "Escape" && !$("#pc-act").classList.contains("hidden")) { e.stopPropagation(); actClose(); $("#pc-in").focus(); } };
   $("#pc-rec-x").onclick = () => recStop(false);
   $("#pc-clear").onclick = async () => {
     if (!(await confirmBox(t("chat.clear_q"), t("chat.clear"), true))) return;
@@ -515,6 +682,7 @@ function chatMsg(m) {
     ${!me ? `<div class="pmsg-ava">${icon("bolt")}</div>` : ""}
     <div class="pmsg-b">
       ${me && m.spoke ? `<div class="pmsg-k">${icon("mic")}${t("chat.voice_msg")}</div>` : ""}
+      ${me && m.action ? `<div class="pmsg-k">${icon("grid")}${t("act.btn")}</div>` : ""}
       ${audio}<div class="pmsg-text">${mdLite(m.text)}</div>${files}
       <div class="pmsg-foot"><span title="${esc(fmtFull(m.at))}">${fmtTime(m.at)}</span>${tools}</div>
     </div></div>`;
@@ -577,7 +745,7 @@ async function chatSend(text) {
   if (CHAT.busy || !text.trim()) return;
   try {
     await chatRun(`<div class="pmsg me sending"><div class="pmsg-b"><div class="pmsg-text">${mdLite(text)}</div></div></div>`,
-      () => api("/api/chat", {body: {text}}), "chat.thinking");
+      () => api("/api/chat", {body: {text, voice: voTake()}}), "chat.thinking");
   } catch (e) { const inp = $("#pc-in"); if (inp && !inp.value) inp.value = text; }
 }
 async function chatSendVoice(blob, secs) {
@@ -960,7 +1128,7 @@ function renderDetail() {
     </div>
     <div class="tabs">${tabs.map(([k, l, n]) => `<button data-t="${k}" class="${S.dtab === k ? "on" : ""}">${l}${n ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>
     <div class="d-body" id="d-body"></div>
-    ${S.dtab === "chat" ? `<div class="composer"><textarea class="input" id="hr-msg" rows="1" style="min-height:38px" placeholder="${t("cand.write")}"></textarea><button class="btn primary" id="hr-send">${icon("send").replace("<svg", '<svg width="15" height="15"')}</button></div>` : ""}`;
+    ${S.dtab === "chat" ? `<div class="composer"><textarea class="input" id="hr-msg" rows="1" style="min-height:38px" placeholder="${t("cand.write")}"></textarea><button type="button" class="pc-vo" id="hr-vo" aria-pressed="false" title="${t("cand.voice_send_t")}">${icon("mic")}<span>${t("cand.voice_send")}</span></button><button class="btn primary" id="hr-send">${icon("send").replace("<svg", '<svg width="15" height="15"')}</button></div>` : ""}`;
   $$(".tabs button", $("#cand-detail")).forEach((b) => b.onclick = () => { S.dtab = b.dataset.t; renderDetail(); });
   $$("[data-a]", $("#cand-detail")).forEach((b) => {
     if (b.tagName === "SELECT") { b.onchange = () => setStage(c.id, b.value); return; }
@@ -995,10 +1163,16 @@ function renderDetail() {
   } else if (S.dtab === "chat") {
     body.innerHTML = `<div class="chat">${d.messages.map((m) => `<div class="msg ${esc(m.role)}">${m.role === "hr" ? `<div class="k">HR</div>` : m.kind !== "text" ? `<div class="k">${esc(t("kind." + m.kind) === "kind." + m.kind ? m.kind : t("kind." + m.kind))}</div>` : ""}${esc(m.text)}<div class="t">${fmtFull(m.created_at)}</div></div>`).join("") || `<div class="empty">${t("cand.no_msgs")}</div>`}</div>`;
     body.scrollTop = body.scrollHeight;
-    const ta = $("#hr-msg"), send = $("#hr-send");
+    const ta = $("#hr-msg"), send = $("#hr-send"), vo = $("#hr-vo");
+    let asVoice = false;
+    vo.onclick = () => { asVoice = !asVoice; vo.classList.toggle("on", asVoice); vo.setAttribute("aria-pressed", String(asVoice)); ta.placeholder = t(asVoice ? "cand.write_voice" : "cand.write"); };
     const doSend = async () => {
       const text = ta.value.trim(); if (!text) return;
-      if (await act(send, () => api(`/api/candidates/${c.id}/message`, {body: {text}}))) { ta.value = ""; loadDetail(c.id); }
+      const r = await act(send, () => api(`/api/candidates/${c.id}/message`, {body: {text, voice: asVoice}}));
+      if (r) {
+        if (asVoice) toast(t(r.voice ? "cand.voice_sent" : "cand.voice_fell"), r.voice ? "ok" : "bad");
+        ta.value = ""; loadDetail(c.id);
+      }
     };
     send.onclick = doSend;
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); } };

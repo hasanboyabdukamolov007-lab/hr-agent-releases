@@ -352,3 +352,40 @@ def test_screening_api_roundtrip():
     r = client.delete("/api/screening/form")
     assert r.status_code == 200 and r.json()["form"] is None
     assert agent.rec.interviewer.form_file is None
+
+
+# ================================================================== 2.4.3: rahbar agenti anketani biladi va yuboradi
+def test_admin_prompt_knows_form_settings(rec):
+    from recruiter import prompts
+    s = rec.cfg.company.screening
+    s.form_enabled, s.form_file = True, ""
+    p = prompts.admin_system(rec.cfg, form_ready=False)
+    assert "FAYLI YUKLANMAGAN" in p and "Sozlamalar → Nomzod bilan ishlash" in p
+    with_form(rec)
+    p = prompts.admin_system(rec.cfg, form_ready=True)
+    assert "fayl yuklangan (Ishga olish anketasi.docx)" in p and "YOQILGAN" in p and "send_form" in p
+    rec._build()                                    # sozlama saqlanganda agent qayta quriladi
+    assert "fayl yuklangan" in rec.admin.system
+
+
+def test_owner_sends_form_to_old_conversation(rec):
+    form = with_form(rec)
+    c = rec.db.create_candidate("telegram", "601", stage="screening", vacancy=slug_of(rec))
+    rec.db.update_candidate(c["id"], progress={"agent_turns": 5})   # 2.4.0 dan oldin boshlangan suhbat
+    c = rec.db.get_candidate(c["id"])
+    assert rec.interviewer.plan(c).phase != "form"                   # avtomatik yuborilmaydi
+    out, _ = asyncio.run(rec.admin.call_tool(str(OWNER), "send_form", {"candidate_ids": [c["id"], 99999]}))
+    assert "anketa yuborildi" in out and "#99999: nomzod topilmadi" in out
+    assert rec.files == [form.name] and rec.sent == [rec.cfg.company.screening.form_message.strip()]
+    c = rec.db.get_candidate(c["id"])
+    assert c["progress"]["form"] == "sent" and c["progress"]["form_manual"]
+    assert rec.interviewer.plan(c).phase == "form" and rec.file_mode(c) == "store"   # to'ldirilganini kutadi
+
+
+def test_owner_send_form_without_file_and_rejected(rec):
+    c = rec.db.create_candidate("telegram", "602", stage="rejected", vacancy=slug_of(rec))
+    out, _ = asyncio.run(rec.admin.call_tool(str(OWNER), "send_form", {"candidate_ids": [c["id"]]}))
+    assert "yuklanmagan" in out and rec.files == []
+    with_form(rec)
+    out, _ = asyncio.run(rec.admin.call_tool(str(OWNER), "send_form", {"candidate_ids": [c["id"]]}))
+    assert "rad etilgan" in out and rec.files == []

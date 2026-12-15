@@ -67,8 +67,13 @@ TOOLS = [
           {"candidate_id": {"type": "integer"}, "when": {"type": "string", "description": "sana va vaqt, masalan "
                                                                                           "'11-dekabr, 15:00'"},
            "extra": {"type": "string", "description": "qo'shimcha ma'lumot yoki bo'sh qator"}}),
-    _tool("message_candidate", "Nomzodga HR nomidan aniq matnli xabar yuborish.",
-          {"candidate_id": {"type": "integer"}, "text": {"type": "string"}}),
+    _tool("message_candidate", "Nomzodga HR nomidan aniq xabar yuborish. voice=true — Telegramda ovozli xabar qilib "
+          "yuboriladi (matni ostida yoziladi); rahbar 'ovozli yubor' desa true.",
+          {"candidate_id": {"type": "integer"}, "text": {"type": "string"},
+           "voice": {"type": "boolean", "description": "true — ovozli xabar, false — oddiy matn"}}),
+    _tool("send_form", "Sozlamalarda yuklangan ishga qabul anketasi faylini nomzod(lar)ga hozir yuborish (anketa xabari "
+          "bilan). Agent keyin to'ldirilgan anketani kutadi. Rahbar 'anketa yubor' desa ishlat.",
+          {"candidate_ids": {"type": "array", "items": {"type": "integer"}, "description": "nomzodlar id si (1–50)"}}),
     _tool("set_ai_paused", "Shu nomzod bilan AI suhbatini to'xtatish (paused=true) yoki qayta yoqish (false).",
           {"candidate_id": {"type": "integer"}, "paused": {"type": "boolean"}}),
     _tool("reevaluate", "Nomzodni qayta baholash (yozishma o'zgargan bo'lsa).", {"candidate_id": {"type": "integer"}}),
@@ -232,7 +237,8 @@ class AdminReply:
 class AdminAgent:
     def __init__(self, rec: "Recruiter"):
         self.rec = rec
-        self.system = prompts.admin_system(rec.cfg, rec.settings.report_lang, chat=True)
+        self.system = prompts.admin_system(rec.cfg, rec.settings.report_lang, chat=True,
+                                           form_ready=rec.interviewer.form_file is not None)
         self.files: dict[str, list[tuple[str, Path]]] = {}   # rahbar yuborgan fayllar (sozlash uchun)
         self._owner = ""
 
@@ -415,6 +421,32 @@ class AdminAgent:
             return f"Reja tuzib bo'lmadi: {e}", ""
         return f"Noma'lum vosita: {name}", ""
 
+    async def _send_form(self, ids: list) -> str:
+        rec = self.rec
+        if rec.interviewer.form_file is None:
+            return ("Anketa fayli yuklanmagan — yuborib bo'lmaydi. Sozlamalar → Nomzod bilan ishlash → Anketa bo'limida "
+                    "faylni yuklang.")
+        ids = list(dict.fromkeys(int(i) for i in ids))[:50]
+        if not ids:
+            return "Qaysi nomzodga yuborish kerak? candidate_ids bering (list_candidates bilan toping)."
+        out = []
+        for cid in ids:
+            cand = rec.db.get_candidate(cid)
+            if not cand:
+                out.append(f"#{cid}: nomzod topilmadi")
+                continue
+            blocked = contact_blocked(rec.db, cid)
+            if blocked:
+                out.append(f"#{cid}: rad etilgan — yuborilmadi")
+                continue
+            if cand["channel"] not in rec.file_senders and cand["channel"] != "simulator":
+                out.append(f"#{cid}: Telegram ulanmagan — yuborilmadi")
+                continue
+            res = await rec.send_form(cid)
+            out.append(f"#{cid} {reports.display_name(cand)}: " + {"sent": "anketa yuborildi",
+                                                                   "failed": "yuborishda xato (Telegram)"}.get(res, res))
+        return "\n".join(out)
+
     def _owner_tg_id(self) -> int | None:
         """Telegramdagi rahbar (owner_key = Telegram ID). Paneldan yozilsa — birinchi rahbar ID si."""
         owners = list(self.rec.settings.tg_owner_ids or [])
@@ -556,8 +588,14 @@ class AdminAgent:
             cid = int(a["candidate_id"])
             if not db.get_candidate(cid):
                 return "Nomzod topilmadi", []
-            await rec.send_from_hr(cid, a["text"])
-            return "Yuborildi.", []
+            want = bool(a.get("voice"))
+            spoke = await rec.send_from_hr(cid, a["text"], voice=want)
+            if not want:
+                return "Yuborildi.", []
+            return ("Ovozli xabar yuborildi." if spoke else
+                    f"#{cid}: ovoz yaratilmadi (Gemini ovozi ishlamadi) — xabar matn bo'lib yuborildi."), []
+        if name == "send_form":
+            return await self._send_form(a.get("candidate_ids") or ([a["candidate_id"]] if a.get("candidate_id") else [])), []
         if name == "set_ai_paused":
             cid = int(a["candidate_id"])
             db.update_candidate(cid, ai_paused=bool(a["paused"]), **({} if a["paused"] else {"needs_human": None}))
