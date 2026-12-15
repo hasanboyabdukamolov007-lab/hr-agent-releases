@@ -56,13 +56,22 @@ def hold_instance_mutex() -> None:
         pass
 
 
+GRACEFUL_SHUTDOWN = 5   # soniya: ochiq panel so'rovlari yopilishni cheksiz ushlab turmasin
+
+
+def server_config(app, host: str, port: int):
+    import uvicorn
+    return uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None,
+                          timeout_graceful_shutdown=GRACEFUL_SHUTDOWN)
+
+
 async def serve(host: str = "127.0.0.1", port: int = 8765, started=None, on_app=None) -> None:
     import uvicorn
 
     from .web.app import create_app
 
     app = create_app()
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None))
+    server = uvicorn.Server(server_config(app, host, port))
     if started is not None:
         app.state.on_started = started
     # Yangilanish o'rnatilayotganda: uvicorn to'xtaydi → lifespan agentlarni (Telegram, qo'ng'iroqlar) yopadi

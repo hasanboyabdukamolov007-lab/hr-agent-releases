@@ -2137,9 +2137,36 @@ async function setUpdate(box) {
   if (inst) inst.onclick = async (e) => {
     if (!await confirmBox(esc(t("upd.confirm", {v: U.latest})), t("upd.install"))) return;
     const r = await act(e.currentTarget, () => api("/api/update/install", {body: {}}));
-    if (r) toast(t("upd.installing"), "ok");
-    setUpdate(box);
+    if (!r) { setUpdate(box); return; }
+    toast(t("upd.installing"), "ok");
+    waitForRestart(box, U.latest, U.version);
   };
+}
+
+// «Hozir oʻrnatish»dan keyin server ataylab toʻxtaydi: «aloqa yoʻq» xatosi oʻrniga kutish holati koʻrsatiladi,
+// yangi versiya ko'tarilgach sahifa qayta yuklanadi (oyna yopilib qayta ochilmagan holatlar uchun ham).
+function waitForRestart(box, latest, current) {
+  const started = Date.now();
+  const paint = (key) => {
+    if (!box.isConnected) return;
+    box.innerHTML = cardSec(t("upd.title"), t("upd.sub"),
+      `<div class="notice">${esc(t(key, {v: latest || ""}))}</div>`);
+  };
+  paint("upd.wait");
+  let down = false;
+  const tick = async () => {
+    let ver = null;
+    try {
+      const r = await fetch("/api/update", {credentials: "same-origin", cache: "no-store"});
+      if (r.ok) ver = (await r.json()).version;
+      else if (r.status === 401) ver = "?";
+    } catch (_) { down = true; }
+    if (ver && ver !== current) { location.reload(); return; }
+    if (!down && ver === current && Date.now() - started > 90 * 1000) { paint("upd.wait_long"); return; }
+    if (Date.now() - started > 4 * 60 * 1000) { paint("upd.wait_long"); return; }
+    setTimeout(tick, 3000);
+  };
+  setTimeout(tick, 3000);
 }
 
 boot();

@@ -12,6 +12,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -31,7 +33,10 @@ MAX_BYTES = 300 * 1024 * 1024
 FIRST_DELAY = 60                 # ilova ochilgandan keyin birinchi tekshiruv (soniya)
 INTERVAL = 15 * 60               # keyingi tekshiruvlar oralig'i (GitHub: IP boshiga soatiga 60 so'rov)
 CALL_RETRY = 10 * 60             # jonli qo'ng'iroq tugashini kutish
-SILENT_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/AUTORELAUNCH"]
+SILENT_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS",
+               "/AUTORELAUNCH"]
+EXIT_GRACE = 20                  # o'rnatuvchi ilova yopilishini 30 s kutadi: shundan oldin jarayon albatta tugaydi
+REOPEN_MARKER = "reopen_panel"   # paneldan bosilgan yangilanish: yangi versiya oynasi bilan ochiladi
 SETTING = "auto_update"          # AppStore, "_global" doirasi (butun ilova uchun)
 GLOBAL = "_global"
 NOT_FROZEN = ("not_frozen: yangilanish faqat o'rnatilgan Windows ilovasida (HR-Agent.exe) o'rnatiladi; "
@@ -172,18 +177,66 @@ def can_apply() -> bool:
     return os.name == "nt" and bool(getattr(sys, "frozen", False))
 
 
-def apply(path: Path, shutdown: Callable[[], None] | None = None) -> None:
+def install_log(path: Path) -> Path:
+    """O'rnatuvchi jurnali (Inno Setup /LOG=): yangilanish o'tmasa sababi shu yerda."""
+    return Path(path).with_suffix(".log")
+
+
+def reopen_marker() -> Path:
+    return updates_dir() / REOPEN_MARKER
+
+
+def consume_reopen_marker(max_age: float = 3600.0) -> bool:
+    """Yangilanishdan keyingi birinchi ishga tushish paneldan bosilgan yangilanishdanmi? Belgi bir marta o'qiladi."""
+    p = reopen_marker()
+    try:
+        fresh = (time.time() - p.stat().st_mtime) <= max_age
+    except OSError:
+        return False
+    p.unlink(missing_ok=True)
+    return fresh
+
+
+def _hard_exit() -> None:
+    log.warning("Ilova %s soniyada muloyim yopilmadi — yangilanish uchun majburan yopilmoqda", EXIT_GRACE)
+    logging.shutdown()
+    os._exit(0)
+
+
+def apply(path: Path, shutdown: Callable[[], None] | None = None, *, reopen_panel: bool = False,
+          popen: Callable = subprocess.Popen, exit_after: float | None = EXIT_GRACE) -> None:
     """O'rnatuvchini jim rejimda alohida jarayon sifatida ishga tushiradi va ilovani yopadi.
-    O'rnatuvchi ilova jarayoni tugashini kutadi, yangilaydi va HR-Agent.exe ni qayta ochadi (/AUTORELAUNCH)."""
+    O'rnatuvchi ilova jarayoni tugashini kutadi, yangilaydi va HR-Agent.exe ni qayta ochadi (/AUTORELAUNCH).
+
+    Muloyim yopilish (Telegram, qo'ng'iroqlar, panel ulanishlari) osilib qolsa ham jarayon EXIT_GRACE soniyada
+    majburan tugaydi: aks holda o'rnatuvchi band fayllarni almashtira olmaydi va yangilanish jimgina o'tmaydi."""
     if not can_apply():
         raise UpdateError(NOT_FROZEN)
     path = Path(path)
     if not path.is_file():
         raise UpdateError("no_installer")
+    marker = reopen_marker()
+    if reopen_panel:
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(path.name, encoding="utf-8")
+        except OSError:
+            log.warning("Qayta ochish belgisi yozilmadi", exc_info=True)
+    else:
+        marker.unlink(missing_ok=True)
     flags = getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
-    subprocess.Popen([str(path), *SILENT_ARGS], creationflags=flags, close_fds=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    args = [str(path), *SILENT_ARGS, f"/LOG={install_log(path)}"]
+    try:
+        popen(args, creationflags=flags, close_fds=True,
+              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        marker.unlink(missing_ok=True)
+        raise UpdateError(f"installer_start: {e.__class__.__name__}") from e
     log.info("Yangilanish o'rnatuvchisi ishga tushdi: %s — ilova yopilmoqda", path.name)
+    if exit_after is not None:
+        t = threading.Timer(exit_after, _hard_exit)
+        t.daemon = True
+        t.start()
     if shutdown is not None:
         shutdown()
 
@@ -242,8 +295,9 @@ class Updater:
             self.last_check = now_iso()
         return self.state()
 
-    async def install_now(self) -> dict:
-        """Yuklab olish + o'rnatish. Jonli qo'ng'iroq bo'lsa — CallActive."""
+    async def install_now(self, reopen_panel: bool = False) -> dict:
+        """Yuklab olish + o'rnatish. Jonli qo'ng'iroq bo'lsa — CallActive.
+        reopen_panel: paneldan bosilgan — yangi versiya oynasi bilan ochiladi (avtomatik yangilanish — fonda)."""
         if self.calls_active():
             raise CallActive("call_active")
         if not can_apply():
@@ -261,7 +315,7 @@ class Updater:
                     self.status = "available"
                     raise CallActive("call_active")
                 self.status = "installing"
-                apply(path, self.shutdown)
+                apply(path, self.shutdown, reopen_panel=reopen_panel)
             except CallActive:
                 raise
             except UpdateError as e:

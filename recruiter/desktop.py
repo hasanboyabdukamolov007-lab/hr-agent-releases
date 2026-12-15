@@ -241,10 +241,27 @@ def _notify(icon, text: str) -> None:
         pass
 
 
+def _announce_version(store, tray) -> bool:
+    """Yangilanishdan keyingi birinchi ishga tushishda soat yonida xabar: fonda yangilangani ko'rinadi."""
+    from . import __version__
+    last = store.get("_global", "last_version", None)
+    if last != __version__:
+        store.set("_global", "last_version", __version__)
+    if last and last != __version__:
+        if tray is not None:
+            _notify(tray, f"HR-Agent {__version__} versiyasiga yangilandi")
+        log.info("Yangilandi: %s → %s", last, __version__)
+        return True
+    return False
+
+
 # ------------------------------------------------------------------ kirish nuqtasi
 def main(background: bool = False, attach: int | None = None) -> int:
     if attach:
         return _window_only(attach)
+    from .updater import consume_reopen_marker
+    if background and consume_reopen_marker():
+        background = False      # paneldan bosilgan yangilanishdan keyin yangi versiya oynasi bilan ochiladi
     store = get_store()
     port = int(store.get("_global", "port", DEFAULT_PORT) or DEFAULT_PORT)
     if not _port_free(port):
@@ -269,6 +286,7 @@ def main(background: bool = False, attach: int | None = None) -> int:
 
     tray = _start_tray(open_panel, exit_all)
     always_on.state_flags["tray"] = tray is not None
+    _announce_version(store, tray)
 
     def finish() -> int:
         try:

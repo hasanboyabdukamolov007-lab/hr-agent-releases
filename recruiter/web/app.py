@@ -452,6 +452,9 @@ def _vac_list(rec) -> list[dict]:
 
 
 # ============================================================================ ilova
+STOP_TIMEOUT = 12   # soniya: agentlarni (Telegram, qo'ng'iroqlar) muloyim to'xtatish chegarasi
+
+
 def create_app(runtime: Runtime | None = None) -> FastAPI:
     rt = runtime or Runtime(autostart=os.environ.get("HR_AGENT_AUTOSTART", "1") != "0")
     store = get_store()
@@ -476,7 +479,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         yield
         if upd_task is not None:
             upd_task.cancel()
-        await rt.stop_all()
+        try:   # yopilish osilib qolsa yangilanish o'rnatuvchisi band fayllarni almashtira olmaydi
+            await asyncio.wait_for(rt.stop_all(), STOP_TIMEOUT)
+        except asyncio.TimeoutError:
+            log.warning("Agentlar %s soniyada to'xtamadi — yopilish davom etadi", STOP_TIMEOUT)
 
     app = FastAPI(title="HR-Agent", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.runtime = rt
@@ -1456,7 +1462,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.post("/api/update/install")
     async def update_install(_: dict = Depends(admin_only)) -> dict:
         try:
-            return await app.state.updater.install_now()
+            return await app.state.updater.install_now(reopen_panel=True)
         except updater.CallActive as e:
             raise HTTPException(409, "call_active") from e
         except updater.UpdateError as e:
