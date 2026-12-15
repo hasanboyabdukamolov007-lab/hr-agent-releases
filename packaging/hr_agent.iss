@@ -88,4 +88,4 @@ begin
   end;
 end;
 
-; Foydalanuvchi ma'lumotlari (%LOCALAPPDATA%\HR-Agent) o'chirishda saqlanib qoladi — nomzodlar va sozlamalar yo'qolmaydi.
+// Foydalanuvchi ma'lumotlari (%LOCALAPPDATA%\HR-Agent) o'chirishda saqlanib qoladi — nomzodlar va sozlamalar yo'qolmaydi.
