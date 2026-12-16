@@ -90,7 +90,7 @@ Har bosqich — alohida tarmoq (`claude/v3-…`) va alohida PR. Ketma-ketlik muh
 ### Faza 0 — Reja (shu PR)
 - `docs/PLAN-3.0.md` (shu fayl). Kod o'zgarmaydi.
 
-### Faza 1 — AI provayderlar va kalitlar xavfsizligi → v3.0.0-alpha.1
+### Faza 1 — AI provayderlar va kalitlar xavfsizligi → v2.7.0
 **Nima:** istalgan provayder kaliti bilan ishlash, eng arzon rasmiy modelni avtomatik tanlash, vazifa bo'yicha xarajat chegarasi.
 
 Fayllar:
@@ -121,7 +121,7 @@ Kalitlar xavfsizligi:
 
 Testlar: har provayder uchun soxta HTTP javoblar (`httpx.MockTransport`), avto-tanlash jadvali, narx chegarasi, pauza → `AIPausedError` hamma provayderda, eski `b64:` → AES migratsiyasi.
 
-### Faza 2 — Rollar va universal agent → v3.0.0-alpha.2
+### Faza 2 — Rollar va universal agent → v2.8.0
 **Nima:** cheksiz rollar; har rol o'z kanallari va o'z bilim bazasi bilan.
 
 Fayllar:
@@ -153,7 +153,7 @@ pul o'tkazish, shartnoma imzolash, narxni tasdiqlash kabi qadamlar faqat rahbar 
 
 Testlar: router, har rol uchun «oltin» suhbatlar (kutilgan xulq), rahbarga uzatish, pauza.
 
-### Faza 3 — Skillar, shablonlar, konnektorlar, plaginlar, prompt topshirish → v3.0.0-alpha.3
+### Faza 3 — Skillar, shablonlar, konnektorlar, plaginlar, prompt topshirish → v2.9.0
 **3.1. Skill yuklash.** Claude skill formati: papka yoki `.zip` ichida `SKILL.md` (frontmatter: `name`, `description`) + qo'shimcha fayllar.
 - Panel: «Skill yuklash» → tekshiruv (o'lcham ≤ 20 MB, zip-slip himoyasi, faqat matn/rasm/hujjat fayllari) → qaysi rollarga ulanishini tanlash.
 - **Skill ichidagi skriptlar hech qachon ishga tushirilmaydi** (xavfsizlik). Ular faqat matn sifatida o'qiladi. Buni foydalanuvchiga ochiq aytamiz.
@@ -185,7 +185,7 @@ Bu qadam API kalit talab qiladi; tayyor bo'lgan shablon keyin API'siz ishlaydi.
 - Yuborish tugmasini **foydalanuvchi o'zi** bosadi, javobni o'zi qaytarib qo'yadi («Javobni joylash» maydoni).
 - Kursor/brauzerni avtomatlashtirib iste'molchi AI ilovalarini boshqarish **qilinmaydi** (8-bo'lim).
 
-### Faza 4 — Kanallar → v3.0.0-beta.1
+### Faza 4 — Kanallar → v2.10.0
 Har kanal — `recruiter/channels/<nom>.py`, bitta interfeys: `start()`, `stop()`, `send_text()`, `send_file()`, `send_voice()`, `health()`.
 Hammasi pauzaga bo'ysunadi va har kanal uchun «faqat birinchi yozganga javob» rejimi bor.
 
@@ -215,7 +215,7 @@ Ma'lumot modeli: `contacts` (bitta odam, bir necha kanalda), `threads` (kontakt 
 
 Testlar: har adapter uchun soxta API, webhook imzo tekshiruvi, 24 soat oynasi qoidasi, pauza, takroriy xabar (idempotentlik).
 
-### Faza 5 — Oddiy telefon qo'ng'iroqlari → v3.0.0-beta.2
+### Faza 5 — Oddiy telefon qo'ng'iroqlari → v2.11.0
 **Yo'l:** ElevenLabs Agents (ovozli agent platformasi) + telefon raqami (Twilio yoki SIP trunk).
 Dastur ElevenLabs API orqali agentni o'zi yaratadi va yangilab turadi: rol ko'rsatmasi, kompaniya bilimi, tanlangan ovoz, til.
 Qo'ng'iroq tugagach, yozuv va xulosani olib, kontakt tarixiga yozadi, kerak bo'lsa rahbarga xabar beradi.
@@ -240,7 +240,7 @@ Chiquvchi qo'ng'iroqlar — faqat oldin aloqa qilgan yoki rozilik bergan odamlar
 ElevenLabs ovozlari: Sozlamalar → «Ovoz» bo'limida ElevenLabs kaliti, ovozni tanlash va eshitib ko'rish;
 ovozli xabarlar, qo'ng'iroqlar va qo'llanma audiolari shu ovozda. Kalit bo'lmasa — hozirgi Gemini TTS.
 
-### Faza 6 — Qo'llanmalar: matn + audio + video → v3.0.0-rc.1
+### Faza 6 — Qo'llanmalar: matn + audio + video → v2.12.0
 Maqsad: «5 yoshli bola ham tushunsin».
 
 - **Qo'llanmalar markazi** (panelda yangi sahifa) + har sozlama yonida «?» tugmasi → shu sozlamaning qo'llanmasi.
@@ -409,13 +409,15 @@ Bosqichlar va PR'lar:
 | Faza | PR | Versiya |
 |---|---|---|
 | 0 | Reja | — |
-| 1 | AI provayderlar + kalitlar xavfsizligi | 3.0.0-alpha.1 |
-| 2 | Rollar + universal agent | 3.0.0-alpha.2 |
-| 3 | Skillar, shablonlar, video, konnektorlar, plaginlar, prompt topshirish | 3.0.0-alpha.3 |
-| 4 | Kanallar | 3.0.0-beta.1 |
-| 5 | Telefon + ElevenLabs ovozlari | 3.0.0-beta.2 |
-| 6 | Qo'llanmalar | 3.0.0-rc.1 |
+| 1 | AI provayderlar + kalitlar xavfsizligi | 2.7.0 |
+| 2 | Rollar + universal agent | 2.8.0 |
+| 3 | Skillar, shablonlar, video, konnektorlar, plaginlar, prompt topshirish | 2.9.0 |
+| 4 | Kanallar | 2.10.0 |
+| 5 | Telefon + ElevenLabs ovozlari | 2.11.0 |
+| 6 | Qo'llanmalar | 2.12.0 |
 | 7 | Tariflar, to'lov, panel, yakuniy tekshiruv | 3.0.0 |
+
+Versiyalar raqamli: yangilagich (`updater.py`, `^v?(\d+)\.(\d+)\.(\d+)$`) va Inno o'rnatuvchisi faqat `X.Y.Z` ni tushunadi, `-alpha` kabi qo'shimchalar bilan yangilanish ishlamaydi. Shuning uchun har faza 2.7.0 dan boshlab raqamli versiya oladi, oxirgisi 3.0.0.
 
 Katta faza ichida PR juda kattalashsa, u ikkiga bo'linadi (masalan, 4a: WhatsApp + Instagram + Messenger, 4b: YouTube + e-pochta + sayt chati).
 
