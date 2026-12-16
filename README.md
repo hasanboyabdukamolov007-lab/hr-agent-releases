@@ -84,6 +84,13 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
 - **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
 
+### Eslatmalar faqat bazadagi holatdan (2.6.4)
+
+- Javob bermagan nomzodga yuboriladigan eslatma faqat bazada qayd etilgan holatdan quriladi. Anketa yuborilmagan boʻlsa, agent anketa haqida gapirmaydi. Test soʻralmagan boʻlsa testni, qoʻngʻiroq boʻlmagan boʻlsa qoʻngʻiroqni, nomzod hech narsa yubormagan boʻlsa «yuborgan edingiz» degan gapni tilga olmaydi.
+- AI shunday toʻqima gap yozsa, eslatma oʻrniga tayyor shablon ketadi: vakansiya nomi va (boʻlsa) oxirgi yozma savol. API kaliti boʻlmasa ham shu shablon ishlatiladi.
+- Eslatma anketa faylini yubormaydi va testlarni soʻralgan deb belgilamaydi.
+- AI har bir xabarda nomzod bilan nima boʻlganini (anketa, testlar, qoʻngʻiroqlar, fayllar) bazadan koʻradi va boʻlmagan voqeani aytmaslik qoidasiga amal qiladi.
+
 ### Eʼlon havolasidagi kod (2.6.3)
 
 - Eʼlondagi «Ariza» havolasi (`#P7` kabi kod bilan) har doim shu eʼlon vakansiyasini tanlaydi. Avval boshqa vakansiya boʻyicha yozgan odam yangi eʼlon orqali yozsa ham, suhbat yangi vakansiya boʻyicha boshlanadi (suhbat belgilangan yoki ishga olingan nomzod bundan mustasno).

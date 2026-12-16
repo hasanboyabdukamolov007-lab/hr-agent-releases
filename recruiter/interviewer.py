@@ -3,6 +3,7 @@ AI (Gemini) esa har navbatda tabiiy javob yozadi va faktlarni tuzilmali ajratib 
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,11 +14,18 @@ from .llm import LLM
 from .schemas import InterviewTurn
 from .screening import PHASE_TURN_LIMIT
 from .stages import EVALUATED, label
-from .textutil import human_now, match_vacancy, normalize_phone, short
+from .textutil import human_now, match_vacancy, normalize_phone, short, to_latin
 
 log = logging.getLogger("recruiter.interviewer")
 
 ROLE_MAP = {"candidate": "user", "agent": "assistant", "hr": "assistant"}
+CALL_END = "[Telefon qo'ng'irog'i yakunlandi"
+CAND_FILE_KINDS = ("file", "photo", "resume", "document")
+# 2.6.4: eslatmada bazada yo'q voqeani aytmaslik uchun tekshiruv (lotinga o'girilgan matnda)
+CLAIM_FORM = re.compile(r"anket")
+CLAIM_TEST = re.compile(r"\btest")
+CLAIM_CALL = re.compile(r"qo'ng'iroq|qongiroq|telefonda gaplash|zvon")
+CLAIM_SENT = re.compile(r"(yubor|jo'nat)(gan ?(edingiz|ekansiz|siz)|dingiz|ibsiz)|vy (uzhe )?(otpravili|prislali)")
 # 2.5.0: AI'ga yuboriladigan suhbat tarixi — oxirgi shuncha xabar. Undan oldingi faktlar, test javoblari va bosqich
 # [HOLAT] da baribir bor; uzun suhbatda har navbatda butun tarixni qayta yuborish tokenlarni behuda sarflaydi.
 HISTORY_WINDOW = 50
@@ -321,6 +329,7 @@ class Interviewer:
             lines.append(f"Vakansiya tavsifi (holati: {v.status}):\n{prompts.vacancy_card(self.cfg, v)}")
             if v.status == "closed":
                 lines.append("Bu vakansiya yopilgan: nomzodga buni muloyim ayt va ochiq vakansiyalardan mosini taklif qil.")
+        lines.append("Bazada qayd etilgan (o'tgan voqea sifatida faqat shularni ayt): " + self.recorded_events(cand))
         if cand.get("source_text"):
             lines.append(f"Nomzod e'loni (biz uni shu orqali topganmiz): \"{short(cand['source_text'], 600)}\"")
         if v and v.test:
@@ -493,7 +502,8 @@ class Interviewer:
             prog["form"] = turn.form_status
             self.db.log(cid, "form_" + turn.form_status, "")
             discipline.complete(prog, "form", refused=turn.form_status == "refused")
-        if plan.phase == "form" and prog.get("form") == "sent" and replied and turn.form_status == "none":
+        if not custom and plan.phase == "form" and prog.get("form") == "sent" and replied \
+                and turn.form_status == "none":
             prog["form_turns"] = int(prog.get("form_turns", 0)) + 1
             if prog["form_turns"] >= PHASE_TURN_LIMIT:
                 self.db.add_message(cid, "note", "[Anketa] Nomzod anketani hali yubormadi — keyingi bosqichga o'tildi.",
@@ -539,7 +549,7 @@ class Interviewer:
             attach = self.form_file
             if discipline.open_item(prog, "form", self.cfg, agreed=turn.deadline_until, reason=turn.deadline_reason):
                 opened.add("form")
-        if replied and s.tests_enabled and s.tests and prog.get("flow2"):
+        if not custom and replied and s.tests_enabled and s.tests and prog.get("flow2"):
             if plan.phase == "ext_tests":
                 if prog.get("ext_asked"):
                     prog["ext_turns"] = int(prog.get("ext_turns", 0)) + 1
@@ -647,8 +657,89 @@ class Interviewer:
         return await self.respond(cand, extra_instruction=note)
 
     async def followup(self, cand: dict) -> TurnResult:
+        """Javob bermagan nomzodga eslatma. 2.6.4: matn faqat bazadagi holatdan quriladi — anketa, test, qo'ng'iroq
+        kabi voqealar bazada bo'lmasa tilga olinmaydi; AI shunday gap yozsa yoki AI ishlamasa — tayyor shablon."""
         h = self.cfg.company.followup.after_hours
         since = f"{h / 24:g} kundan" if h >= 24 and not h % 24 else f"{h:g} soatdan"
+        q = self.last_question(cand["id"])
+        ask = (f"Oxirgi berilgan savolni qisqa eslat: \"{q}\". " if q else
+               "Oldingi savol yoki voqeani tilga olma (bazada eslatiladigan savol yo'q). ")
         note = (f"Nomzod {since} beri javob bermadi. Bitta qisqa, muloyim eslatma yoz: suhbatni davom ettirishga "
-                "qiziqishini so'ra va oxirgi berilgan savolni qisqa eslat. Bosim o'tkazma. status=continue.")
-        return await self.respond(cand, extra_instruction=note)
+                f"qiziqishini so'ra. {ask}Bazada qayd etilmagan voqeani (anketa, test, qo'ng'iroq, nomzod biror narsa "
+                "yuborgani) aytma. Bosim o'tkazma, 2–3 gapdan oshmasin. status=continue.")
+        if self.llm.blocked():
+            return TurnResult(reply=self.followup_template(cand, q), status="continue", stage=cand["stage"],
+                              finished=False)
+        res = await self.respond(cand, next_step=note)
+        bad = self.unsupported_claims(cand, res.reply)
+        if bad:
+            log.warning("Eslatmada bazada yo'q voqea (%s) — shablon ishlatildi: nomzod #%s", ", ".join(bad), cand["id"])
+            self.db.log(cand["id"], "followup_fixed", ", ".join(bad))
+            res.reply, res.attach = self.followup_template(cand, q), None
+        return res
+
+    # ------------------------------------------------------------------ bazadagi holat (2.6.4)
+    def recorded_events(self, cand: dict) -> str:
+        """Nomzod bilan bo'lgan voqealar — faqat bazadagi yozuvlardan (AI ularni to'qimasligi uchun)."""
+        prog = cand.get("progress") or {}
+        msgs = self.db.get_messages(cand["id"]) if cand.get("id") is not None else []
+        form = prog.get("form")
+        out = [{None: "anketa yuborilmagan", "sent": "anketa nomzodga yuborilgan, hali qaytmagan",
+                "received": "nomzod anketani yubordi", "refused": "nomzod anketani to'ldirmadi",
+                "skipped": "anketa bosqichi o'tkazib yuborilgan"}.get(form, f"anketa: {form}")]
+        ext = prog.get("ext_results") or {}
+        if ext:
+            out.append("onlayn test natijalari keldi: " + ", ".join(ext))
+        else:
+            out.append("onlayn testlar so'ralgan, natija yo'q" if prog.get("ext_asked") else
+                       "onlayn testlar hali so'ralmagan")
+        if prog.get("test_answers"):
+            out.append(f"vakansiya test savollariga {len(prog['test_answers'])} ta javob bor")
+        calls = [m for m in msgs if m["role"] == "agent" and (m["text"] or "").startswith(CALL_END)]
+        out.append(f"telefonda {len(calls)} marta gaplashilgan" if calls else "telefon suhbati bo'lmagan")
+        sent = any(m["role"] == "candidate" and m.get("kind") in CAND_FILE_KINDS for m in msgs)
+        out.append("nomzod fayl yuborgan" if sent else "nomzod fayl yubormagan")
+        return "; ".join(out)
+
+    def last_question(self, cid: int) -> str:
+        """Agentning oxirgi yozma xabaridagi savol (bo'lmasa — bo'sh). Qo'ng'iroq yozuvlari hisobga olinmaydi."""
+        for m in reversed(self.db.get_messages(cid)):
+            if m["role"] == "candidate":
+                return ""
+            if m["role"] == "agent" and m.get("kind") in ("text", "voice") and "?" in (m["text"] or ""):
+                qs = [x for x in re.split(r"(?<=[.!?])\s+", m["text"].strip()) if x.endswith("?")]
+                return short(qs[-1], 200) if qs else ""
+        return ""
+
+    def unsupported_claims(self, cand: dict, text: str) -> list[str]:
+        """Matnda bazada qayd etilmagan voqea tilga olinganmi (anketa, test, qo'ng'iroq, nomzod yuborgani)."""
+        lat = to_latin(text or "")
+        prog = cand.get("progress") or {}
+        msgs = self.db.get_messages(cand["id"])
+        bad = []
+        if CLAIM_FORM.search(lat) and prog.get("form") not in ("sent", "received", "refused"):
+            bad.append("anketa")
+        if CLAIM_TEST.search(lat) and not (prog.get("ext_asked") or prog.get("ext_results")
+                                           or prog.get("test_asked") or prog.get("test_answers")):
+            bad.append("test")
+        if CLAIM_CALL.search(lat) and not any(m.get("kind") == "call" for m in msgs):
+            bad.append("qo'ng'iroq")
+        if CLAIM_SENT.search(lat) and prog.get("form") != "received" and not any(
+                m["role"] == "candidate" and m.get("kind") in CAND_FILE_KINDS for m in msgs):
+            bad.append("nomzod yuborgan")
+        return bad
+
+    def followup_template(self, cand: dict, question: str = "") -> str:
+        """AI'siz eslatma: faqat vakansiya nomi va (bo'lsa) oxirgi savol — bazadagi ma'lumotdan."""
+        v = self.cfg.vacancy(cand.get("vacancy"))
+        lang = cand.get("language") or ""
+        if lang == "ru":
+            head = "Здравствуйте! " + (f"Продолжим разговор по вакансии «{v.title}»?" if v else "Продолжим наш разговор?")
+            return head + (f"\n\nНапомню вопрос: {question}" if question else "")
+        if lang == "en":
+            head = "Hello! " + (f"Shall we continue our conversation about the {v.title} position?" if v
+                                else "Shall we continue our conversation?")
+            return head + (f"\n\nMy last question was: {question}" if question else "")
+        head = "Assalomu alaykum! " + (f"{v.title} vakansiyasi bo'yicha suhbatimizni davom ettiramizmi?" if v
+                                       else "Suhbatimizni davom ettiramizmi?")
+        return head + (f"\n\nOxirgi savolimiz: {question}" if question else "")
