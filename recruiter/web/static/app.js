@@ -85,6 +85,25 @@ function costCard(c) {
     <div class="cost-rows">${row(t("cost.text"), k.text)}${row(t("cost.voice"), k.voice)}${row(t("cost.calls"), k.calls, c.call_minutes ? t("cost.minutes", {n: c.call_minutes}) : "")}</div>${purposes}${over}
     <div class="cost-note small faint">${esc(t("cost.note", {date: c.checked || ""}))}${est}</div></div>`;
 }
+function fmtDur(sec) {
+  if (sec == null) return "—";
+  if (sec < 90) return t("met.sec", {n: Math.round(sec)});
+  if (sec < 5400) return t("met.min", {n: Math.round(sec / 60)});
+  return t("met.hour", {n: (sec / 3600).toFixed(1)});
+}
+function metricsCard(m) {
+  if (!m || !m.funnel || !m.funnel.came) return "";
+  const f = m.funnel;
+  const steps = [["came", f.came], ["talked", f.talked], ["evaluated", f.evaluated], ["short", f.shortlisted], ["hired", f.hired]];
+  const bar = (n) => `<div class="bar"><i style="width:${Math.max(2, Math.round(100 * n / f.came))}%"></i></div>`;
+  const src = (m.sources || []).filter((x) => x.count).slice(0, 3);
+  return `<div class="card"><div class="card-h"><h2 class="grow">${t("met.title")}</h2><span class="faint small">${t("met.days", {n: m.days})}</span></div>
+    <div class="cost-rows">${steps.map(([k, n]) => `<div class="cost-row"><span class="grow">${t("met." + k)}${bar(n)}</span><b>${n}</b></div>`).join("")}</div>
+    <div class="cost-rows" style="margin-top:8px"><div class="cost-row"><span class="grow">${t("met.reply")}</span><b>${fmtDur(m.reply_median_sec)}</b></div>
+      ${m.eval_median_hours != null ? `<div class="cost-row"><span class="grow">${t("met.to_eval")}</span><b>${fmtDur(m.eval_median_hours * 3600)}</b></div>` : ""}
+      ${m.shortlist_rate != null ? `<div class="cost-row"><span class="grow">${t("met.rate")}</span><b>${m.shortlist_rate}%</b></div>` : ""}</div>
+    ${src.length ? `<div class="small faint" style="margin-top:8px">${t("met.sources")}: ${src.map((x) => `${esc(x.source)} ${x.good}/${x.count}`).join(" · ")}</div>` : ""}</div>`;
+}
 function fmtTime(s) {
   const d = parseDate(s); if (!d) return "";
   const now = new Date(), diff = (now - d) / 1000;
@@ -913,7 +932,8 @@ async function pageHome() {
     ${steps.map(([done, k, href, sub, btn], i) => `<div class="stp ${done ? "done" : (k === "s_tg" && ov.status.telegram === "error") ? "bad" : ""}"><span class="num">${done ? "✓" : i + 1}</span>
       <div><b>${t("home." + k)}</b>${done ? "" : `<div class="small muted">${esc(sub)}</div>`}</div>${done ? "" : `<a class="btn sm ${i === steps.findIndex((x) => !x[0]) ? "primary" : ""}" href="${href}">${btn}</a>`}</div>`).join("")}</div>` : "";
   const stage = (v, l, cls = "") => `<a href="#/candidates" class="${cls}"><div class="v">${v}</div><div class="l">${l}</div></a>`;
-  c.innerHTML = `${setup}
+  const stale = ov.status.scheduler_ok === false ? `<div class="notice warn">${esc(t("home.sched_stale", {at: fmtFull(ov.status.scheduler_last)}))}</div>` : "";
+  c.innerHTML = `${stale}${setup}
     <div class="top-row">
       <div class="card pipe">${stage(k.today, t("home.k_today"))}${stage(k.talking, t("home.k_talking"))}${stage(k.shortlisted, t("home.k_short"), "key")}${stage(k.interview, t("home.k_interview"))}${stage(k.hired, t("home.k_hired"))}</div>
       <a class="need ${k.approvals ? "on" : ""}" href="#/approvals"><div class="v">${k.approvals}</div><div class="l">${k.approvals ? t("home.need") : t("home.need_none")}</div></a>
@@ -929,6 +949,7 @@ async function pageHome() {
       <div class="col gap-lg">
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.activity")}</h2></div>
           <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(evDetail(e).slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
+        ${metricsCard(ov.metrics)}
         ${costCard(ov.cost)}
       </div>
     </div>`;
@@ -1140,7 +1161,7 @@ function drawCandList() {
   $$("#cand-tabs button").forEach((b) => b.onclick = () => { f.group = b.dataset.g; drawCandList(); });
   const list = filteredCands();
   $("#cand-items").innerHTML = list.length ? list.map((c) => `<div class="ci ${c.id === S.sel ? "on" : ""}" data-id="${c.id}">${avatar(c)}
-      <div style="min-width:0"><div class="row"><span class="nm ellipsis">${esc(c.name)}</span>${c.ai_paused ? `<span class="badge warn" title="${t("cand.ai_paused")}">HR</span>` : ""}${c.needs_human ? '<span class="badge bad">!</span>' : ""}</div>
+      <div style="min-width:0"><div class="row"><span class="nm ellipsis">${esc(c.name)}</span>${c.ai_paused ? `<span class="badge warn" title="${t("cand.ai_paused")}">HR</span>` : ""}${c.needs_human ? '<span class="badge bad">!</span>' : ""}${c.duplicate_of ? `<span class="badge info" title="${t("cand.duplicate", {id: c.duplicate_of})}">2×</span>` : ""}</div>
         <div class="sub ellipsis">${esc(vacTitle(c.vacancy) || t("cand.no_vac"))} · ${esc(stageName(c.stage))}${c.files ? ` · 📎${c.files}` : ""}</div></div>
       <div class="col" style="align-items:flex-end;gap:3px">${scoreBadge(c.score)}<span class="faint small">${fmtTime(c.updated_at)}</span></div></div>`).join("")
     : `<div class="empty"><b>${t("cand.empty")}</b>${t("cand.empty_sub")}</div>`;
@@ -1186,7 +1207,8 @@ function renderDetail() {
     <div class="d-head">${avatar(c, "lg")}
       <div class="grow"><div class="row wrap"><h2>${esc(c.name)}</h2>${stageBadge(c.stage)}${c.ai_paused ? `<span class="badge warn">${t("cand.ai_paused")}</span>` : ""}</div>
         <div class="facts"><span>${esc(d.vacancy_title || t("cand.no_vac"))}</span>${contact ? `<span>${contact}</span>` : ""}<span>${t("cand.source")}: ${esc(sourceLabel(c))}</span><span>${t("cand.since")} ${fmtFull(c.created_at)}</span></div>
-        ${c.needs_human ? `<div class="notice warn small" style="margin-top:8px">${esc(c.needs_human)}</div>` : ""}</div>
+        ${c.needs_human ? `<div class="notice warn small" style="margin-top:8px">${esc(c.needs_human)}</div>` : ""}
+        ${c.duplicate_of ? `<div class="notice small" style="margin-top:8px">${t("cand.duplicate", {id: c.duplicate_of})} <a href="#/candidates/${+c.duplicate_of}">${t("cand.open")}</a></div>` : ""}</div>
       <div class="ring" style="--p:${score ?? 0};--c:${ringC}" title="${t("cand.score")}"><b>${score ?? "—"}</b></div></div>
     <div class="d-actions">
       <button class="btn sm ok" data-a="shortlist">${t("cand.a_shortlist")} <kbd>${keyLabel(H.shortlist)}</kbd></button>
@@ -1211,7 +1233,7 @@ function renderDetail() {
   if (S.dtab === "summary") {
     const crit = (data.criteria || []).map((x) => {
       const meta = d.criteria[x.id] || {title: x.id};
-      return `<div class="crit"><div><div>${esc(meta.title)}</div><div class="c">${esc(x.comment || "")}${x.evidence ? ` — <i>“${esc(x.evidence)}”</i>` : ""}</div></div>
+      return `<div class="crit"><div><div>${esc(meta.title)}</div><div class="c">${esc(x.comment || "")}${x.evidence ? ` — <i>“${esc(x.evidence)}”</i>` : ""}${x.unproven ? ` <span class="badge warn">${t("cand.unproven")}</span>` : ""}</div></div>
         <div class="dots">${[1, 2, 3, 4, 5].map((i) => `<i class="${x.score != null && i <= x.score ? "f" : ""}"></i>`).join("")}</div><b>${x.score ?? "—"}</b></div>`;
     }).join("");
     const ko = (data.knockouts || []).filter((k) => k.status !== "pass");
@@ -1221,6 +1243,7 @@ function renderDetail() {
           <div class="grid3" style="margin-top:12px"><div><div class="faint small">${t("cand.experience")}</div>${esc(data.experience_summary || pv((c.profile || {}).work_history) || pv((c.profile || {}).experience) || "—")}</div>
             <div><div class="faint small">${t("cand.salary")}</div>${esc(data.salary_expectation || pv((c.profile || {}).salary_expectation) || pv((c.profile || {}).salary) || "—")}</div>
             <div><div class="faint small">${t("cand.scores")}</div>${t("cand.crit_test", {c: ev.criteria_score != null ? Math.round(ev.criteria_score) : "—", t: ev.test_score != null ? Math.round(ev.test_score) : "—"})}</div></div></div>
+        ${(data.reasons || []).length ? `<div class="notice"><b>${t("cand.reasons")}</b><ul class="clean pts">${data.reasons.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
         ${ko.length ? `<div class="notice ${ko.some((k) => k.status === "fail") ? "bad" : "warn"}"><b>${t("cand.knockouts")}</b><ul class="clean pts">${ko.map((k) => `<li>${esc(k.id)}: ${esc(k.status === "fail" ? t("cand.ko_fail") : t("cand.ko_unknown"))} — ${esc(k.evidence)}</li>`).join("")}</ul></div>` : ""}
         <div class="grid2"><div class="card card-b"><h3 style="color:var(--ok)">${t("cand.strengths")}</h3><ul class="clean pts">${(data.strengths || []).map((s) => `<li>${esc(s)}</li>`).join("") || `<li class="muted">${t("cand.none")}</li>`}</ul></div>
           <div class="card card-b"><h3 style="color:var(--bad)">${t("cand.risks")}</h3><ul class="clean pts">${(data.risks || []).map((s) => `<li>${esc(s)}</li>`).join("") || `<li class="muted">${t("cand.none")}</li>`}</ul></div></div>

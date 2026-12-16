@@ -18,6 +18,9 @@ from .textutil import human_now, match_vacancy, normalize_phone, short
 log = logging.getLogger("recruiter.interviewer")
 
 ROLE_MAP = {"candidate": "user", "agent": "assistant", "hr": "assistant"}
+# 2.5.0: AI'ga yuboriladigan suhbat tarixi — oxirgi shuncha xabar. Undan oldingi faktlar, test javoblari va bosqich
+# [HOLAT] da baribir bor; uzun suhbatda har navbatda butun tarixni qayta yuborish tokenlarni behuda sarflaydi.
+HISTORY_WINDOW = 50
 
 VOICE_STYLE = ("BU JAVOB OVOZLI XABAR BO'LIB O'QILADI. Og'zaki nutqqa mos yoz: raqamlangan ro'yxat, punktlar, emoji "
                "va qavs ishlatma; qisqa, sodda jumlalar; bitta xabarda ko'pi bilan 1–2 savol; jami 2–5 gap. "
@@ -318,9 +321,15 @@ class Interviewer:
         return bool(last and str(last.get("created_at") or "") < self.cfg_rev)
 
     # ------------------------------------------------------------- xabarlar
-    def history(self, cid: int) -> list[dict]:
+    def history(self, cid: int, window: int | None = None) -> list[dict]:
+        """window — oxirgi shuncha xabar (None — hammasi). Qisqartirilsa, boshiga izoh qo'yiladi."""
         msgs: list[dict] = []
-        for m in self.db.get_messages(cid):
+        rows = self.db.get_messages(cid, limit=window + 1) if window else self.db.get_messages(cid)
+        if window and len(rows) > window:
+            rows = rows[1:]
+            msgs.append({"role": "user", "content": "(Suhbatning oldingi qismi qisqartirildi: undagi faktlar, test "
+                                                    "javoblari va bosqich [HOLAT] da yozilgan.)"})
+        for m in rows:
             role = ROLE_MAP.get(m["role"])
             if role is None:
                 continue
@@ -354,7 +363,7 @@ class Interviewer:
                 cand = self.db.update_candidate(cid, vacancy=guess, progress=prog)
 
         plan = self.plan(cand)
-        messages = self.history(cid)
+        messages = self.history(cid, HISTORY_WINDOW)
         if not messages or messages[-1]["role"] != "user":
             messages.append({"role": "user", "content": "(Nomzoddan yangi xabar yo'q.)"})
         state = self.state_message(cand, plan, next_step)

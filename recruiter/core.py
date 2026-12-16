@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -218,6 +219,15 @@ class Recruiter:
             if voice is None:
                 voice = self.wants_voice(cand)
             answering = self.db.last_message(cid)
+            pend = (cand.get("progress") or {}).get("pending_reply")
+            if pend and answering and int(pend.get("msg") or 0) == int(answering["id"]) and pend.get("text"):
+                # 2.5.0: javob tayyor bo'lgan, lekin yuborilmay qolgan (tarmoq) — AI'ni qayta chaqirmay, o'shani yuboramiz
+                await self._deliver_pending(cand, pend["text"], bool(pend.get("voice")))
+                if pend.get("attach"):
+                    await self.send_file(cand, Path(pend["attach"]))
+                if pend.get("finished"):
+                    await self.evaluate_and_notify(cid)
+                return pend["text"]
             try:
                 result = await self.interviewer.respond(cand, voice=voice)
             except LLMQuotaError as e:
@@ -232,10 +242,16 @@ class Recruiter:
             if not result.reply and answering:
                 prog["handled_msg"] = int(answering["id"])   # AI javob bermaslikni tanladi — qayta so'ralmaydi
                 changed = True
+            if result.reply and answering:
+                prog["pending_reply"] = {"msg": int(answering["id"]), "text": result.reply, "voice": bool(voice),
+                                         "finished": bool(result.finished),
+                                         "attach": str(result.attach) if result.attach is not None else None}
+                changed = True
             if changed:
                 self.db.update_candidate(cid, progress=prog)
             if result.reply:
-                await self.deliver(cand, result.reply, voice=voice)
+                await self._deliver_pending(cand, result.reply, voice)
+            await self.check_duplicate(cid)
             if result.attach is not None:
                 await self.send_file(cand, result.attach)
             if result.alert == "offtopic":
@@ -254,6 +270,38 @@ class Recruiter:
         if result.finished:
             await self.evaluate_and_notify(cid)
         return result.reply or None
+
+    async def check_duplicate(self, cid: int) -> dict | None:
+        """2.5.0: shu telefon raqamli nomzod bazada avvaldan bormi (boshqa akkaunt yoki kanal). Topilsa — bir marta
+        belgilanadi, kartochkaga izoh yoziladi va rahbarga xabar beriladi. AI chaqirilmaydi."""
+        cand = self.db.get_candidate(cid)
+        if not cand:
+            return None
+        phone = (cand.get("phone") or "").strip()
+        prog = dict(cand.get("progress") or {})
+        if len(re.sub(r"\D", "", phone)) < 9 or prog.get("duplicate_of"):
+            return None
+        others = self.db.find_by_phone(phone, exclude=cid)
+        if not others:
+            return None
+        first = min(others, key=lambda c: c["id"])
+        prog["duplicate_of"] = int(first["id"])
+        self.db.update_candidate(cid, progress=prog)
+        self.db.log(cid, "duplicate", f"telefon {phone} — #{first['id']} bilan bir xil")
+        self.db.add_message(cid, "note", f"[Takror] Shu telefon raqami #{first['id']} "
+                                         f"({reports.display_name(first)}) nomzodida ham bor.", kind="note")
+        await self.notify(f"👥 Takroriy nomzod: {reports.display_name(cand)} (#{cid}) — telefon {phone} "
+                          f"#{first['id']} ({reports.display_name(first)}, bosqich: {first['stage']}) bilan bir xil.")
+        return first
+
+    async def _deliver_pending(self, cand: dict, text: str, voice: bool) -> None:
+        """Javobni yuboradi va «yuborilmagan javob» belgisini olib tashlaydi. Yuborishda xato bo'lsa belgi qoladi:
+        keyingi urinishda (fon vazifasi) AI qayta chaqirilmaydi — tayyor javob yuboriladi."""
+        await self.deliver(cand, text, voice=voice)
+        c = self.db.get_candidate(cand["id"])
+        prog = dict((c or {}).get("progress") or {})
+        if prog.pop("pending_reply", None) is not None:
+            self.db.update_candidate(cand["id"], progress=prog)
 
     async def quota_notice(self, err: LLMQuotaError) -> None:
         """AI to'xtab qolganda (limit yoki kalit muammosi) rahbarga kuniga bir martadan ko'p bo'lmagan xabar."""

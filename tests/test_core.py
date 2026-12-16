@@ -32,7 +32,7 @@ def _db() -> DB:
 def _eval(v, crit: int | None, test: int | None, ko: str = "pass") -> EvaluationOut:
     return EvaluationOut(
         knockouts=[KnockoutCheck(id=m.id, status=ko, evidence="") for m in CFG.must_haves(v)],
-        criteria=[CriterionScore(id=c.id, score=crit, evidence="", comment="") for c in v.criteria],
+        criteria=[CriterionScore(id=c.id, score=crit, evidence="nomzod aytdi", comment="") for c in v.criteria],
         tests=[TestScore(question_id=t.id, score=test, comment="") for t in v.test],
         strengths=[], risks=[], missing_info=[], salary_expectation="", experience_summary="", summary="",
         interview_questions=[], recommendation="shortlist", confidence="high")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import logging
 import re
@@ -26,6 +27,39 @@ IMAGE_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", 
 MAX_FILE_BYTES = 15 * 1024 * 1024
 
 _whisper_model = None
+
+# 2.5.0: bir xil fayl/ovoz qayta kelsa (nomzod rezyumeni ikki marta yuborsa, xabar qayta ishlansa) — AI'ga qayta
+# yubormaymiz, avvalgi natijani olamiz. Kalit — fayl mazmunining sha256 xeshi.
+CACHE_PREFIX = "mcache:"
+
+
+def file_hash(path: Path) -> str | None:
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def _cache_get(db, kind: str, digest: str | None):
+    if db is None or not digest:
+        return None
+    try:
+        return db.kv_get(f"{CACHE_PREFIX}{kind}:{digest}")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cache_set(db, kind: str, digest: str | None, value: str) -> None:
+    if db is None or not digest or not value:
+        return
+    try:
+        db.kv_set(f"{CACHE_PREFIX}{kind}:{digest}", value)
+    except Exception:  # noqa: BLE001
+        log.debug("Kesh yozilmadi", exc_info=True)
 
 
 def transcriber_mode(settings: Settings) -> str:
@@ -88,17 +122,24 @@ async def transcribe(settings: Settings, path: Path, db=None) -> str | None:
     """Ovozni matnga o'giradi. Imkon bo'lmasa None qaytaradi (agent nomzoddan yozib yuborishni so'raydi).
     db — berilsa, Gemini xarajati hisobga yoziladi."""
     mode = transcriber_mode(settings)
+    digest = file_hash(path) if db is not None else None
+    cached = _cache_get(db, "stt", digest)
+    if cached:
+        return cached
     if mode == "gemini" and over_budget(settings, db):
         log.warning("Ovoz matnga o'girilmadi: kunlik AI xarajati chegarasi to'lgan")
         return None
+    text = None
     try:
         if mode == "gemini":
-            return await _gemini(settings, path, db)
-        if mode == "whisper":
-            return await asyncio.to_thread(_whisper, settings.whisper_model, path)
+            text = await _gemini(settings, path, db)
+        elif mode == "whisper":
+            text = await asyncio.to_thread(_whisper, settings.whisper_model, path)
     except Exception:  # noqa: BLE001
         log.exception("Transkripsiya xatosi (%s)", mode)
-    return None
+        return None
+    _cache_set(db, "stt", digest, text or "")
+    return text
 
 
 async def _gemini(settings: Settings, path: Path, db=None) -> str | None:
@@ -366,6 +407,11 @@ async def digest_file(llm: LLM, path: Path, filename: str) -> str:
         content = [{"type": "text", "text": f"Fayl matni:\n{path.read_text(encoding='utf-8', errors='ignore')[:30000]}"}]
     else:
         return f"[Nomzod fayl yubordi: {filename} — bu turdagi faylni o'qib bo'lmaydi]"
+    db = getattr(llm, "db", None)
+    digest = file_hash(path) if db is not None else None
+    cached = _cache_get(db, "file", digest)
+    if cached:
+        return cached.replace("{filename}", filename)
     content.append({"type": "text", "text": f"Fayl nomi: {filename}. Mazmunini HR uchun qisqa yoz."})
     try:
         out = await llm.parse(system=prompts.file_digest_system(), messages=[{"role": "user", "content": content}],
@@ -374,4 +420,6 @@ async def digest_file(llm: LLM, path: Path, filename: str) -> str:
         log.exception("Fayl o'qilmadi")
         return f"[Nomzod fayl yubordi: {filename} — o'qishda xato]"
     kind = "rezyume" if out.is_resume else "fayl"
-    return f"[Nomzod {kind} yubordi: {filename}]\n{out.text.strip()}"
+    body = out.text.strip()
+    _cache_set(db, "file", digest, f"[Nomzod {kind} yubordi: {{filename}}]\n{body}")
+    return f"[Nomzod {kind} yubordi: {filename}]\n{body}"

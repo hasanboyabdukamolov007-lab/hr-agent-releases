@@ -172,6 +172,69 @@ def pipeline_text(cfg: AppConfig, db: DB) -> str:
     return "\n".join(lines)
 
 
+REACHED_SCREENING = ("screening", "testing", "shortlisted", "interview", "reserve", "rejected", "hired",
+                     "declined", "unresponsive")
+GOOD_STAGES = ("shortlisted", "interview", "hired")
+
+
+def _median(xs: list[float]) -> float | None:
+    if not xs:
+        return None
+    xs = sorted(xs)
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+def metrics(db: DB, days: int = 30) -> dict:
+    """2.5.0: samaradorlik — voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agentning
+    o'rtacha (mediana) javob vaqti, baholashgacha vaqt va eng yaxshi manbalar. AI chaqirilmaydi — faqat bazadan."""
+    raw = db.metrics_raw(datetime.now(timezone.utc) - timedelta(days=days))
+    st = raw["stages"]
+    came = sum(n for k, n in st.items() if k not in ("lead", "not_candidate"))
+    talked = sum(st.get(k, 0) for k in REACHED_SCREENING)
+    good = sum(st.get(k, 0) for k in GOOD_STAGES)
+    evaluated = len(raw["eval_hours"])
+    reply = _median(raw["reply_seconds"])
+    to_eval = _median(raw["eval_hours"])
+    return {
+        "days": days,
+        "funnel": {"came": came, "talked": talked, "evaluated": evaluated, "shortlisted": good,
+                   "hired": st.get("hired", 0)},
+        "shortlist_rate": round(100 * good / came, 1) if came else None,
+        "reply_median_sec": None if reply is None else round(reply),
+        "eval_median_hours": None if to_eval is None else round(to_eval, 1),
+        "sources": [{"source": r["source"], "count": int(r["n"]), "good": int(r["good"] or 0)}
+                    for r in raw["sources"][:5]],
+    }
+
+
+def _dur(sec: float | None) -> str:
+    if sec is None:
+        return "—"
+    if sec < 90:
+        return f"{sec:.0f} soniya"
+    if sec < 5400:
+        return f"{sec / 60:.0f} daqiqa"
+    return f"{sec / 3600:.1f} soat"
+
+
+def metrics_text(db: DB, days: int = 7) -> str:
+    m = metrics(db, days)
+    f = m["funnel"]
+    if not f["came"]:
+        return ""
+    lines = [f"📈 Samaradorlik ({days} kun): kelgan {f['came']} → suhbatlashgan {f['talked']} → baholangan "
+             f"{f['evaluated']} → saralangan {f['shortlisted']} → ishga olingan {f['hired']}"]
+    bits = [f"agent javobi (mediana) {_dur(m['reply_median_sec'])}"]
+    if m["eval_median_hours"] is not None:
+        bits.append(f"baholashgacha {_dur(m['eval_median_hours'] * 3600)}")
+    lines.append("⏱ " + " · ".join(bits))
+    best = [s for s in m["sources"] if s["good"]]
+    if best:
+        lines.append("🎯 Yaxshi manbalar: " + ", ".join(f"{s['source']} ({s['good']}/{s['count']})" for s in best[:3]))
+    return "\n".join(lines)
+
+
 def today_cost(db: DB) -> float:
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     return sum(pricing.row_cost(u) for u in db.usage_since(1) if u["day"] == day)

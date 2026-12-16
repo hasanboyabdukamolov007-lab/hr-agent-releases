@@ -375,7 +375,16 @@ def _row(c: dict, files: dict[int, int] | None = None) -> dict:
             "source": c.get("source") or "", "updated_at": c.get("updated_at"), "created_at": c.get("created_at"),
             "experience": pv("work_history"), "age": pv("age"), "location": pv("location") or pv("address"),
             "lead_score": (c.get("progress") or {}).get("lead_score"), "outreach_approved": bool(c["outreach_approved"]),
-            "files": (files or {}).get(c["id"], 0)}
+            "files": (files or {}).get(c["id"], 0),
+            "duplicate_of": (c.get("progress") or {}).get("duplicate_of")}
+
+
+def _metrics(db, days: int) -> dict | None:
+    try:
+        return reports.metrics(db, days)
+    except Exception:  # noqa: BLE001 — ko'rsatkichlar bosh sahifani buzmasin
+        log.warning("Samaradorlik ko'rsatkichlari hisoblanmadi", exc_info=True)
+        return None
 
 
 def _proposal(prop) -> dict:
@@ -643,7 +652,11 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                         "approvals": len(leads) + len(drafts)},
                 "tasks": hiring.tasks_with_progress(rec, ("active", "ready")),
                 "attention": attention, "cost": reports.cost_summary(rec.db, budget=rec.settings.daily_budget_usd), "status": agent.status(),
-                "has_vacancies": rec.has_config()}
+                "metrics": _metrics(rec.db, 30), "has_vacancies": rec.has_config()}
+
+    @app.get("/api/metrics")
+    def metrics(days: int = 30, agent: Agent = Depends(agent_of)) -> dict:
+        return _metrics(agent.rec.db, max(1, min(365, days))) or {}
 
     @app.get("/api/activity")
     def activity(limit: int = 30, agent: Agent = Depends(agent_of)) -> list[dict]:

@@ -15,6 +15,7 @@ from .textutil import fmt_local
 log = logging.getLogger("recruiter.evaluator")
 
 UNKNOWN_FACTOR = 0.4      # ma'lumot yo'q mezon → 5 dan 2 ball sifatida (va "aniqlash kerak" belgisi)
+LOW_CONFIDENCE_REASON = "AI ishonchi past — saralashdan oldin HR suhbatni o'zi ko'rib chiqsin"
 VERDICT_STAGE = {"shortlisted": "shortlisted", "reserve": "reserve", "rejected": "rejected"}
 
 
@@ -38,14 +39,22 @@ def compute_score(cfg: AppConfig, v: Vacancy, out: EvaluationOut) -> Score:
     """Deterministik formula: (1 − test_ulushi) × mezonlar% + test_ulushi × test%."""
     crit_by_id = {c.id: c for c in out.criteria}
     criteria, num, den = [], 0.0, 0.0
+    unproven_titles: list[str] = []
     for c in v.criteria:
         got = crit_by_id.get(c.id)
         s = _clamp(got.score) if got else None
         frac = (s / 5) if s is not None else UNKNOWN_FACTOR
+        # 2.5.0 (aniqlik): nomzod so'zidan dalil keltirilmagan yuqori ball «ma'lumot yo'q» darajasidan oshmaydi —
+        # AI taxmini nomzodni asossiz ko'tarmasin. Past ball (dalilsiz ham) o'zgarmaydi.
+        unproven = bool(got and s is not None and not (got.evidence or "").strip() and frac > UNKNOWN_FACTOR)
+        if unproven:
+            frac = UNKNOWN_FACTOR
+            unproven_titles.append(c.title)
         num += c.weight * frac
         den += c.weight
         criteria.append({"id": c.id, "title": c.title, "weight": c.weight, "score": s,
-                         "evidence": got.evidence if got else "", "comment": got.comment if got else "Baholanmadi"})
+                         "evidence": got.evidence if got else "", "comment": got.comment if got else "Baholanmadi",
+                         **({"unproven": True} if unproven else {})})
     criteria_pct = 100 * num / den if den else 0.0
 
     tests, test_pct = [], None
@@ -87,6 +96,8 @@ def compute_score(cfg: AppConfig, v: Vacancy, out: EvaluationOut) -> Score:
         reasons.append(f"Umumiy ball {total:.0f} < {v.thresholds.reserve:g} (zaxira chegarasi)")
     if unknown and verdict != "rejected":
         reasons.append("Aniqlash kerak: " + "; ".join(k["text"] for k in unknown))
+    if unproven_titles:
+        reasons.append("Dalilsiz ball (past hisoblandi, suhbatda aniqlang): " + "; ".join(unproven_titles))
     return Score(total=round(total, 1), criteria_pct=round(criteria_pct, 1),
                  test_pct=None if test_pct is None else round(test_pct, 1), verdict=verdict,
                  reasons=reasons, knockouts=knockouts, criteria=criteria, tests=tests)
@@ -132,6 +143,8 @@ class Evaluator:
             sc.reasons.append("Onlayn test filtri: " + "; ".join(fails))
         elif unknown and sc.verdict != "rejected":
             sc.reasons.append("Aniqlash kerak (onlayn test): " + "; ".join(unknown))
+        if sc.verdict == "shortlisted" and out.confidence == "low":
+            sc.reasons.append(LOW_CONFIDENCE_REASON)
         data = {
             "criteria": sc.criteria, "tests": sc.tests, "knockouts": sc.knockouts, "reasons": sc.reasons,
             "strengths": out.strengths, "risks": out.risks, "missing_info": out.missing_info,
