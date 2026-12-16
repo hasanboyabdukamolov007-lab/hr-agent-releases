@@ -249,6 +249,17 @@ class ScreeningIn(BaseModel):
     offtopic_limit: int | None = None
     ignore_unsuitable: bool | None = None
     filters: list[VacFilterIn] | None = None
+    # 2.6.0: halollik, muddatlar va oflayn suhbat
+    deadlines: bool | None = None
+    deadline_hours: float | None = None
+    deadline_max_days: int | None = None
+    punctual_bonus: float | None = None
+    late_penalty: float | None = None
+    honesty_check: bool | None = None
+    honesty_message: str | None = None
+    head_hr_name: str | None = None
+    head_hr_contact: str | None = None
+    interview_reminder: bool | None = None
 
 
 class FormUploadIn(BaseModel):
@@ -277,6 +288,11 @@ class ChannelsIn(BaseModel):
     daily_outreach_limit: int = Field(default=15, ge=0, le=200)
     owner_ids: str = ""
     report_chat: str = ""
+    # 2.6.0: e'lon kanallari
+    ad_placement: bool | None = None
+    ad_queries: list[str] | None = None
+    ad_min_members: int | None = Field(default=None, ge=0, le=10_000_000)
+    ad_daily_contacts: int | None = Field(default=None, ge=0, le=20)
 
 
 class LinkIn(BaseModel):
@@ -977,7 +993,34 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 "monitor_chats": [str(c) for c in rec.cfg.sources.monitor_chats],
                 "keywords": rec.cfg.sources.keywords, "daily_outreach_limit": rec.cfg.sources.daily_outreach_limit,
                 "owner_ids": ", ".join(map(str, rec.settings.tg_owner_ids)),
-                "report_chat": rec.settings.tg_report_chat or ""}
+                "report_chat": rec.settings.tg_report_chat or "",
+                "ad_placement": rec.cfg.sources.ad_placement, "ad_queries": rec.cfg.sources.ad_queries,
+                "ad_min_members": rec.cfg.sources.ad_min_members, "ad_daily_contacts": rec.cfg.sources.ad_daily_contacts,
+                "ads": _ads_json(rec)}
+
+    def _ads_json(rec) -> list[dict]:
+        from .. import adplace
+        eff = {r["id"]: r for r in adplace.effectiveness(rec)}
+        out = []
+        for c in rec.db.list_ad_channels(limit=100):
+            e = eff.get(c["id"], {})
+            out.append({k: c[k] for k in ("id", "ref", "title", "kind", "members", "posts_per_day", "job_share",
+                                          "admin", "vacancy", "status", "price", "terms")}
+                       | {"candidates": e.get("candidates", 0), "shortlisted": e.get("shortlisted", 0),
+                          "per_shortlisted": e.get("per_shortlisted"), "currency": c["currency"]})
+        return out
+
+    @app.post("/api/ads/{aid}/{action}")
+    async def ad_action(aid: int, action: str, agent: Agent = Depends(agent_of)) -> dict:
+        """2.6.0: panel tugmalari — adminga yozishga ruxsat, o'tkazish, to'landi, to'lamaymiz."""
+        from .. import adplace
+        cmd = {"approve": "/kanal_ok", "skip": "/kanal_yoq", "paid": "/tolandi", "nopay": "/tolamaymiz"}.get(action)
+        if cmd is None:
+            raise HTTPException(404, "not_found")
+        if not agent.rec.db.get_ad_channel(aid):
+            raise HTTPException(404, "not_found")
+        msg = await adplace.command(agent.rec, f"{cmd} {aid}", by="owner")
+        return {"message": msg, "ads": _ads_json(agent.rec)}
 
     @app.get("/api/channels/search")
     async def channel_search(q: str, agent: Agent = Depends(agent_of)) -> list[dict]:
@@ -998,6 +1041,14 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             if body.keywords is not None:
                 cfg.sources.keywords = _lines(body.keywords)
             cfg.sources.daily_outreach_limit = body.daily_outreach_limit
+            if body.ad_placement is not None:
+                cfg.sources.ad_placement = body.ad_placement
+            if body.ad_queries is not None:
+                cfg.sources.ad_queries = _lines(body.ad_queries)[:8]
+            if body.ad_min_members is not None:
+                cfg.sources.ad_min_members = body.ad_min_members
+            if body.ad_daily_contacts is not None:
+                cfg.sources.ad_daily_contacts = body.ad_daily_contacts
         _save_cfg(agent, mutate, "kanallar")
         ws = agent.workspace
         store.set(ws, "tg_owner_ids", ",".join(re.findall(r"\d{4,}", body.owner_ids)) or None)
@@ -1559,6 +1610,24 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             raise HTTPException(400, "bad_hours")
         if body.offtopic_limit is not None and not 1 <= body.offtopic_limit <= 10:
             raise HTTPException(400, "bad_offtopic")
+        if body.deadline_hours is not None and not 1 <= body.deadline_hours <= 6:
+            raise HTTPException(400, "bad_deadline")
+        if body.deadline_max_days is not None and not 1 <= body.deadline_max_days <= 3:
+            raise HTTPException(400, "bad_deadline")
+        if body.punctual_bonus is not None and not 0 <= body.punctual_bonus <= 10:
+            raise HTTPException(400, "bad_points")
+        if body.late_penalty is not None and not 0 <= body.late_penalty <= 20:
+            raise HTTPException(400, "bad_points")
+        head_contact = None
+        if body.head_hr_contact is not None:
+            head_contact = body.head_hr_contact.strip()
+            if head_contact and not (head_contact.isdigit() and len(head_contact) < 11):
+                from ..callsched import parse_contact
+                try:
+                    kind, val = parse_contact(head_contact)
+                except ValueError:
+                    raise HTTPException(400, "bad_contact") from None
+                head_contact = "@" + val if kind == "username" else val
         tests = None
         if body.tests is not None:
             tests, seen = [], set()
@@ -1587,14 +1656,18 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         def mutate(cfg):
             s = cfg.company.screening
             for k in ("text_first", "form_enabled", "tests_enabled", "reminder_call", "ignore_unsuitable",
-                      "incoming_calls", "order", "reminder_after_hours", "offtopic_limit"):
+                      "incoming_calls", "order", "reminder_after_hours", "offtopic_limit", "deadlines",
+                      "deadline_hours", "deadline_max_days", "punctual_bonus", "late_penalty", "honesty_check",
+                      "interview_reminder"):
                 val = getattr(body, k)
                 if val is not None:
                     setattr(s, k, val)
-            for k in ("call_text", "form_message", "tests_message"):
+            for k in ("call_text", "form_message", "tests_message", "honesty_message", "head_hr_name"):
                 val = getattr(body, k)
                 if val is not None:
                     setattr(s, k, val.strip())
+            if head_contact is not None:
+                s.head_hr_contact = head_contact
             if tests is not None:
                 s.tests = tests
             if body.reminder_stages is not None:

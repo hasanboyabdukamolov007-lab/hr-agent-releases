@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
@@ -152,6 +153,29 @@ CREATE TABLE IF NOT EXISTS files (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_files_cand ON files(candidate_id);
+
+CREATE TABLE IF NOT EXISTS ad_channels (    -- 2.6.0: e'lon joylash uchun topilgan kanal/guruhlar
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref TEXT NOT NULL UNIQUE,              -- @username
+    title TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'channel',  -- channel | group
+    members INTEGER NOT NULL DEFAULT 0,
+    posts_per_day REAL NOT NULL DEFAULT 0,
+    job_share REAL NOT NULL DEFAULT 0,     -- oxirgi postlarning necha foizi ish e'loni
+    score REAL NOT NULL DEFAULT 0,
+    admin TEXT NOT NULL DEFAULT '',        -- @admin (kanal tavsifidan)
+    admin_id INTEGER,
+    vacancy TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'found',  -- found | approved | contacted | offer | paid | posted | declined | skipped | no_admin
+    price TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT '',
+    terms TEXT NOT NULL DEFAULT '',
+    post_id INTEGER,
+    meta TEXT NOT NULL DEFAULT '{}',       -- {history: [...], turns, paid_at, posted_at, link}
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS usage (
     day TEXT NOT NULL,
@@ -358,6 +382,14 @@ class DB:
     def candidates_eval_pending(self, limit: int = 500) -> list[dict]:
         """Chala qolgan (xato/limit sababli) baholashlar."""
         return self._cands_where("json_extract(progress, '$.eval_pending')=1 AND vacancy IS NOT NULL", (), limit)
+
+    def candidates_json_due(self, path: str, now: datetime, limit: int = 500) -> list[dict]:
+        """2.6.0: progress ichidagi ISO vaqt (masalan '$.dl_next' — muddat, '$.interview.remind_at' — suhbat
+        eslatmasi) `now` dan oldin bo'lganlar. Fon vazifasi butun bazani har daqiqada o'qimaydi."""
+        if not re.fullmatch(r"\$(\.[a-z_]+)+", path):
+            raise ValueError(path)
+        return self._cands_where(f"json_extract(progress, '{path}') IS NOT NULL AND json_extract(progress, '{path}')<=?",
+                                 (now.astimezone(timezone.utc).isoformat(timespec="seconds"),), limit)
 
     def candidates_idle(self, stages: Iterable[str], before: datetime, channel: str = "telegram",
                         limit: int = 2000) -> list[dict]:
@@ -726,6 +758,57 @@ class DB:
             sets = ", ".join(f"{k}=?" for k in allowed)
             self._x(f"UPDATE posts SET {sets} WHERE id=?", [*allowed.values(), pid])
         return self.get_post(pid)
+
+    # ------------------------------------------------------- 2.6.0: e'lon kanallari
+    AD_FIELDS = {"title", "kind", "members", "posts_per_day", "job_share", "score", "admin", "admin_id", "vacancy",
+                 "status", "price", "amount", "currency", "terms", "post_id", "meta"}
+
+    def _ad(self, row) -> dict | None:
+        if row is None:
+            return None
+        d = dict(row)
+        d["meta"] = json.loads(d.get("meta") or "{}")
+        return d
+
+    def add_ad_channel(self, ref: str, **fields: Any) -> dict:
+        now = now_iso()
+        self._x("INSERT OR IGNORE INTO ad_channels (ref, created_at, updated_at) VALUES (?,?,?)", (ref, now, now))
+        row = self._q("SELECT id FROM ad_channels WHERE ref=?", (ref,))[0]
+        return self.update_ad_channel(int(row["id"]), **fields)  # type: ignore[return-value]
+
+    def get_ad_channel(self, aid: int) -> dict | None:
+        rows = self._q("SELECT * FROM ad_channels WHERE id=?", (aid,))
+        return self._ad(rows[0] if rows else None)
+
+    def find_ad_channel(self, ref: str) -> dict | None:
+        rows = self._q("SELECT * FROM ad_channels WHERE ref=? COLLATE NOCASE", (ref,))
+        return self._ad(rows[0] if rows else None)
+
+    def find_ad_admin(self, user_id: int | None, username: str | None, statuses: Iterable[str]) -> dict | None:
+        """Shu odam muzokaradagi kanal adminimi (eng oxirgi faol kanal)."""
+        st = list(statuses)
+        uname = f"@{username.lower()}" if username else "\x00"
+        rows = self._q(f"SELECT * FROM ad_channels WHERE status IN ({','.join('?' * len(st))}) AND "
+                       "(admin_id=? OR lower(admin)=?) ORDER BY updated_at DESC LIMIT 1", (*st, user_id or -1, uname))
+        return self._ad(rows[0] if rows else None)
+
+    def list_ad_channels(self, statuses: Iterable[str] | None = None, limit: int = 200) -> list[dict]:
+        where, params = "", []
+        if statuses:
+            st = list(statuses)
+            where = f" WHERE status IN ({','.join('?' * len(st))})"
+            params = st
+        return [self._ad(r) for r in self._q(f"SELECT * FROM ad_channels{where} ORDER BY score DESC, id LIMIT ?",
+                                            (*params, limit))]  # type: ignore[misc]
+
+    def update_ad_channel(self, aid: int, **fields: Any) -> dict | None:
+        allowed = {k: v for k, v in fields.items() if k in self.AD_FIELDS}
+        if "meta" in allowed:
+            allowed["meta"] = json.dumps(allowed["meta"], ensure_ascii=False)
+        allowed["updated_at"] = now_iso()
+        sets = ", ".join(f"{k}=?" for k in allowed)
+        self._x(f"UPDATE ad_channels SET {sets} WHERE id=?", [*allowed.values(), aid])
+        return self.get_ad_channel(aid)
 
     # -------------------------------------------------------------------- files
     def add_file(self, cid: int, kind: str, name: str, rel_path: str, size: int) -> int:

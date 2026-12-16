@@ -51,6 +51,16 @@ class InterviewTurn(BaseModel):
                                                                  "natijalari")
     off_topic: bool = Field(default=False, description="Nomzodning oxirgi xabari vakansiya/ishga kirishga aloqasiz "
                                                        "mavzuda bo'lsa true")
+    deadline_until: str = Field(default="", description="Shu reply'da nomzod bilan kelishilgan yoki o'zgartirilgan "
+                                                        "muddat, mahalliy vaqtda \"YYYY-MM-DD HH:MM\"; muddat haqida "
+                                                        "gap bo'lmasa — bo'sh")
+    deadline_reason: str = Field(default="", description="Nomzod muddatni uzaytirishni so'ragan bo'lsa — uning "
+                                                         "sababi (qisqa); aks holda bo'sh")
+    interview_answer: Literal["none", "confirmed", "reschedule"] = Field(
+        default="none", description="Yuzma-yuz suhbat taklifiga javob: vaqtni tasdiqladi — confirmed; boshqa vaqt "
+                                    "so'radi yoki kela olmasligini aytdi — reschedule; aks holda none")
+    interview_alt: str = Field(default="", description="reschedule bo'lsa — nomzod taklif qilgan vaqt yoki sababi "
+                                                       "(o'z so'zlari bilan); aks holda bo'sh")
 
 
 # ------------------------------------------------------------------ baholash
@@ -74,6 +84,8 @@ class TestScore(BaseModel):
 
 
 class EvaluationOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_all_required)
+
     knockouts: list[KnockoutCheck]
     criteria: list[CriterionScore]
     tests: list[TestScore]
@@ -86,6 +98,11 @@ class EvaluationOut(BaseModel):
     interview_questions: list[str] = Field(description="Yuzma-yuz suhbatda tekshirish uchun 2–4 savol")
     recommendation: Literal["shortlist", "reserve", "reject"]
     confidence: Literal["high", "medium", "low"]
+    integrity: Literal["ok", "doubtful", "dishonest"] = Field(
+        default="ok", description="Halollik: ok — shubha yo'q; doubtful — testlar yoki javoblar boshqa odam/AI "
+                                  "yordamida bajarilgan bo'lishi mumkin, yoki ma'lumotlar bir-biriga zid; dishonest — "
+                                  "yolg'on yoki begona yordam aniq ko'rinib turibdi")
+    integrity_notes: str = Field(default="", description="Halollik bahosining dalili, 1–2 gap (ok bo'lsa bo'sh)")
 
 
 # ------------------------------------------------------------------ manbalar
@@ -253,3 +270,18 @@ class FileDigest(BaseModel):
     is_resume: bool
     text: str = Field(description="Fayl mazmuni: rezyume bo'lsa — ism, aloqa, tajriba (qayerda, qancha, "
                                   "lavozim), ta'lim, ko'nikmalar; boshqa hujjat bo'lsa — qisqa tavsif")
+
+
+# ------------------------------------------------------------------ 2.6.0: e'lon joylash (kanal admini bilan)
+class AdReply(BaseModel):
+    """Kanal admini javobini tahlil qilish va unga qisqa javob."""
+    model_config = ConfigDict(json_schema_extra=_all_required)
+    price: str = Field("", description="Admin aytgan narx va nimaga ekani, aslidagidek (masalan \"150 000 so'm, 24 soat "
+                                       "tepada\"). Aytmagan bo'lsa — bo'sh")
+    amount: float = Field(0, description="Narx soni (valyutasiz). Aytilmagan bo'lsa — 0")
+    currency: str = Field("", description="UZS, USD, RUB yoki bo'sh")
+    terms: str = Field("", description="Shartlar qisqa: qancha turadi, pin, takror, to'lov usuli. Bo'sh bo'lishi mumkin")
+    declined: bool = Field(False, description="Admin reklama qabul qilmasligini aytdi")
+    published: bool = Field(False, description="Admin e'lon joylanganini aytdi yoki post havolasini yubordi")
+    post_link: str = Field("", description="Joylangan post havolasi (t.me/...), bo'lmasa bo'sh")
+    reply: str = Field("", description="Adminga qisqa, xushmuomala javob (admin tilida). Javob kerak bo'lmasa — bo'sh")

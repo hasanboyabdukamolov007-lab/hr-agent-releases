@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import prompts
+from . import discipline, integrity, prompts
 from .config import AppConfig, Vacancy
 from .db import DB, now_iso
 from .llm import LLM
@@ -143,10 +143,19 @@ class Interviewer:
 
     def _form_send_text(self) -> str:
         s = self.cfg.company.screening
+        honest = (" Ma'lumotlar to'g'ri va haqqoniy bo'lishi kerakligini, ular suhbatda tekshirilishini bir gapda, "
+                  "do'stona eslat." if s.honesty_check else "")
         return ("Ishga qabul anketasi fayli SHU xabaringdan keyin avtomatik ilova qilinadi (o'zing fayl yubora olmaysan, "
                 "havola berma). Nomzoddan anketani to'ldirib, fayl yoki aniq rasm ko'rinishida yuborishini so'ra va "
-                f"nima uchun kerakligini samimiy, chiroyli tushuntir. Ma'no shu: \"{s.form_message.strip()}\". "
-                "Bu xabarda boshqa savol berma.")
+                f"nima uchun kerakligini samimiy, chiroyli tushuntir. Ma'no shu: \"{s.form_message.strip()}\"."
+                + honest + discipline.ask_text(self.cfg, "form") + " Bu xabarda boshqa savol berma.")
+
+    def _honesty_text(self) -> str:
+        s = self.cfg.company.screening
+        if not s.honesty_check or not s.honesty_message.strip():
+            return ""
+        return (" HALOLLIK: samimiy va hurmat bilan (ayblovsiz) tushuntir, ma'no shu: \""
+                + s.honesty_message.strip() + "\".")
 
     def _instruction(self, cand: dict, plan: Plan, *, first: bool | None = None) -> str:
         c = self.cfg.company
@@ -192,7 +201,8 @@ class Interviewer:
                 return ("Endi onlayn testlar bosqichi. Nomzoddan quyidagi testlardan o'tib, natija sahifasining skrinshotini "
                         "yoki havolasini yuborishini so'ra. Nima uchun kerakligini chiroyli, samimiy tushuntir (ma'no "
                         f"shu: \"{s.tests_message.strip()}\"). Havolalarni aynan shunday, raqamlangan ro'yxat qilib ber:\n"
-                        + links + "\nBu xabarda boshqa savol berma.")
+                        + links + "\n" + self._honesty_text() + discipline.ask_text(self.cfg, "tests")
+                        + " Bu xabarda boshqa savol berma.")
             nxt = self._next_after(cand, ext_results={**(prog.get("ext_results") or {}),
                                                       **{t.id: "-" for t in pend}})
             return ("Onlayn test natijalarini kutyapmiz. Hali kelmaganlari:\n" + links + "\n"
@@ -243,8 +253,9 @@ class Interviewer:
             elif plan.next_test is not None:
                 n = plan.next_test
                 if plan.tests_done == 0:
+                    own = (" — javobni o'zingiz, tashqi yordam yoki AI'siz yozing" if s.honesty_check else "")
                     parts.append("Skrining tugadi. Endi 1 gapda bir nechta qisqa amaliy savol berishingni ayt "
-                                 "(to'g'ri-noto'g'ri yo'q, o'z tajribangizdan javob bering) va birinchi savolni ber: ")
+                                 f"(to'g'ri-noto'g'ri yo'q, o'z tajribangizdan javob bering{own}) va birinchi savolni ber: ")
                 else:
                     parts.append("Keyingi test savolini ber: ")
                 parts[-1] += f"[{n.id}] \"{n.question}\" (test_asked=[\"{n.id}\"])."
@@ -258,6 +269,14 @@ class Interviewer:
         if stage == "interview" and cand.get("interview_at"):
             extra = (f" Nomzod yuzma-yuz suhbatga taklif qilingan: {cand['interview_at']}, joy: {c.interview.place}. "
                      f"O'zi bilan olib kelsin: {c.interview.what_to_bring}.")
+            iv = prog.get("interview") or {}
+            if iv.get("at"):
+                now_st = {"confirmed": "nomzod tasdiqlagan", "reschedule": "nomzod boshqa vaqt so'ragan"}.get(
+                    iv.get("cand"), "javob kutilmoqda")
+                extra += (" Nomzod vaqtni tasdiqlasa — interview_answer=confirmed. Boshqa vaqt so'rasa yoki kela "
+                          "olmasligini aytsa — interview_answer=reschedule, interview_alt ga u taklif qilgan vaqt/sababni "
+                          "yoz va HR mutaxassisi yangi vaqtni tasdiqlab xabar berishini ayt (vaqtni o'zing belgilama). "
+                          f"Hozirgi holat: {now_st}.")
         return ("Suhbat yakunlangan, ma'lumotlar HR'da (natijani nomzodga AYTMA)." + extra +
                 " Nomzod savoliga qisqa javob ber; yangi ma'lumot bersa — facts ga yoz. Ortiqcha savol berma. "
                 "status=continue.")
@@ -293,6 +312,9 @@ class Interviewer:
         ext = prog.get("ext_results") or {}
         if ext:
             lines.append("Onlayn testlar: " + "; ".join(f"{k}: {v}" for k, v in ext.items()))
+        lines.extend(discipline.state_lines(self.cfg, prog))
+        if plan.phase != "after" and integrity.needs_verification(prog):
+            lines.append(integrity.verify_instruction(self.cfg, prog))
         lim = c.screening.offtopic_limit
         n = int(prog.get("offtopic", 0))
         if n:
@@ -362,7 +384,14 @@ class Interviewer:
                 prog["vacancy_guess"] = guess
                 cand = self.db.update_candidate(cid, vacancy=guess, progress=prog)
 
+        # 2.6.0: halollik belgilari (AI uslubi, nusxa ko'chirish tezligi) — kodda, AI chaqiruvisiz
+        prog0 = dict(cand.get("progress") or {})
+        before = (prog0.get("integ_seen"), len((prog0.get("integrity") or {}).get("flags") or []))
+        integrity.check_message(self.cfg, self.db, cid, prog0)
+        if (prog0.get("integ_seen"), len((prog0.get("integrity") or {}).get("flags") or [])) != before:
+            cand = self.db.update_candidate(cid, progress=prog0)
         plan = self.plan(cand)
+        verify = plan.phase != "after" and integrity.needs_verification(cand.get("progress") or {})
         messages = self.history(cid, HISTORY_WINDOW)
         if not messages or messages[-1]["role"] != "user":
             messages.append({"role": "user", "content": "(Nomzoddan yangi xabar yo'q.)"})
@@ -376,13 +405,17 @@ class Interviewer:
         turn = await self.llm.parse(system=self.system, messages=messages, schema=InterviewTurn,
                                     purpose="interview", effort="medium", max_tokens=6000,
                                     fast=True, hedge=15.0)
-        return self.apply(cand, plan, turn, custom=bool(next_step))
+        return self.apply(cand, plan, turn, custom=bool(next_step), verify=verify)
 
-    def apply(self, cand: dict, plan: Plan, turn: InterviewTurn, *, custom: bool = False) -> TurnResult:
-        """custom — maxsus qadam (rad javobi, taklif, rahbar topshirig'i): anketa fayli ilova qilinmaydi."""
+    def apply(self, cand: dict, plan: Plan, turn: InterviewTurn, *, custom: bool = False,
+              verify: bool = False) -> TurnResult:
+        """custom — maxsus qadam (rad javobi, taklif, rahbar topshirig'i): anketa fayli ilova qilinmaydi.
+        verify — shu navbatda nomzoddan halollik bo'yicha aniqlashtirish so'ralishi kerak edi."""
         cid = cand["id"]
         prof = dict(cand.get("profile") or {})
         prog = dict(cand.get("progress") or {})
+        was_ext_asked = bool(prog.get("ext_asked"))
+        open_before = {k for k, d in (prog.get("deadlines") or {}).items() if d.get("status") == "pending"}
         ts = now_iso()
         for f in turn.facts:
             key = f.key.strip()
@@ -430,6 +463,7 @@ class Interviewer:
         if turn.form_status in ("received", "refused") and prog.get("form") != "received":
             prog["form"] = turn.form_status
             self.db.log(cid, "form_" + turn.form_status, "")
+            discipline.complete(prog, "form", refused=turn.form_status == "refused")
         if plan.phase == "form" and prog.get("form") == "sent" and replied and turn.form_status == "none":
             prog["form_turns"] = int(prog.get("form_turns", 0)) + 1
             if prog["form_turns"] >= PHASE_TURN_LIMIT:
@@ -437,13 +471,20 @@ class Interviewer:
                                     kind="note")
         valid_ext = {t.id for t in s.tests}
         ext = dict(prog.get("ext_results") or {})
+        new_ext: dict[str, str] = {}
         for r in turn.ext_results:
             tid, val = r.test_id.strip(), r.result.strip()
             if tid in valid_ext and val:
+                if ext.get(tid) != val:
+                    new_ext[tid] = val
                 ext[tid] = val
                 prof[tid] = {"value": val, "evidence": "onlayn test natijasi", "at": ts}
         if ext:
             prog["ext_results"] = ext
+        if new_ext:
+            integrity.check_results(self.cfg, self.db, cid, prog, new_ext)   # juda tez keldimi, dalil bormi
+        if valid_ext and all(t in ext for t in valid_ext):
+            discipline.complete(prog, "tests", refused=all(ext[t].strip().lower() == "bermadi" for t in valid_ext))
         # "avval birlamchi savollar" tartibi: shu xabarda bosqich tugadimi (keyingi qadam shu xabarda bajarildi)
         ff = self.filters_first()
         screen_done = ff and plan.phase == "screening" and {m.id for m in plan.remaining_musts} | \
@@ -462,10 +503,13 @@ class Interviewer:
             form_step = plan.phase == "form" or (plan.phase == "identify" and vac is not None)
         send_form = (not custom and replied and turn.status == "continue" and self.form_file is not None and prog.get("form") is None
                      and form_step and self.form_due(prog))
+        opened: set[str] = set()
         if send_form:
             prog["form"] = "sent"
             prog["form_sent_at"] = now_iso()
             attach = self.form_file
+            if discipline.open_item(prog, "form", self.cfg, agreed=turn.deadline_until, reason=turn.deadline_reason):
+                opened.add("form")
         if replied and s.tests_enabled and s.tests and prog.get("flow2"):
             if plan.phase == "ext_tests":
                 if prog.get("ext_asked"):
@@ -475,11 +519,36 @@ class Interviewer:
                 prog["ext_asked"] = True          # anketadan keyin shu xabarda testlar so'raldi
             elif not ff and plan.phase == "identify" and vac is not None and not send_form and not self.form_due(prog):
                 prog["ext_asked"] = True
+        if prog.get("ext_asked") and not was_ext_asked and replied:
+            prog["ext_asked_at"] = now_iso()
+            if discipline.open_item(prog, "tests", self.cfg, agreed=turn.deadline_until, reason=turn.deadline_reason):
+                opened.add("tests")
+        # Nomzod bilan yangi muddat kelishildi (uzaytirish): joriy bosqichdagi ochiq muddat
+        if turn.deadline_until.strip() and not opened and open_before:
+            item = {"form": "form", "ext_tests": "tests"}.get(plan.phase)
+            item = item if item in open_before else sorted(open_before)[0]
+            d = discipline.extend(prog, item, self.cfg, turn.deadline_until, turn.deadline_reason)
+            if d is not None:
+                self.db.log(cid, "deadline", f"{item}: {d.get('due')} ({turn.deadline_reason.strip() or 'sababsiz'})")
+        if verify and replied:
+            it = dict(prog.get("integrity") or {})
+            it["verify_asked"] = now_iso()
+            prog["integrity"] = it
+        # Yuzma-yuz suhbat taklifiga javob (tasdiqladi / boshqa vaqt so'radi) — bosh HR'ga xabar beriladi
+        iv = dict(prog.get("interview") or {})
+        if cand["stage"] == "interview" and iv and turn.interview_answer != "none" \
+                and (iv.get("cand") != turn.interview_answer or turn.interview_alt.strip() != iv.get("alt", "")):
+            iv["cand"] = turn.interview_answer
+            iv["alt"] = turn.interview_alt.strip()[:300]
+            iv["answered_at"] = now_iso()
+            prog["interview"] = iv
+            alert = "interview_" + turn.interview_answer
+            self.db.log(cid, "interview_" + turn.interview_answer, iv["alt"])
         if plan.phase in ("screening", "testing") and replied:
             prog["screen_started"] = True
         if turn.off_topic:
             prog["offtopic"] = int(prog.get("offtopic", 0)) + 1
-            if prog["offtopic"] > s.offtopic_limit + 1 and not prog.get("offtopic_alerted"):
+            if prog["offtopic"] > s.offtopic_limit + 1 and not prog.get("offtopic_alerted") and not alert:
                 prog["offtopic_alerted"] = True
                 alert = "offtopic"
                 self.db.log(cid, "offtopic", f"{prog['offtopic']} marta mavzudan chetga chiqdi")

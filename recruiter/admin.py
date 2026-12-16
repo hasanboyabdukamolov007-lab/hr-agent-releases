@@ -281,6 +281,10 @@ class AdminAgent:
                               "/rejalar — topshiriq rejalari · /reja <id> — batafsil · /reja_ok <id> — tasdiqlash · "
                               "/reja_bekor <id> · /reja_davom <id>\n"
                               "/tozalash — keraksiz chatlar ro'yxatini tasdiqlab tozalash\n"
+                              "/suhbat <id> <vaqt> — oflayn suhbatni belgilash (masalan: /suhbat 12 ertaga 15:00) · "
+                              "/suhbatlar — yaqin suhbatlar\n"
+                              "/kanallar — e'lon kanallari · /kanal_qidir · /kanal_ok <id> · /tolandi <id> · "
+                              "/reklama — kanallar samaradorligi va tavsiyalar\n"
                               "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
                               "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
                               "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"12-nomzodga ertaga 10:00 da "
@@ -367,6 +371,17 @@ class AdminAgent:
         if text.strip().split(" ")[0].lower().split("@")[0] in ("/tozalash", "/cleanup"):
             from . import cleanup
             return AdminReply(await cleanup.confirm(self.rec))
+        if text.strip().lower().startswith("/suhbat"):   # 2.6.0: /suhbat <id> <vaqt> · /suhbatlar (AI'siz)
+            from . import interviews
+            out = await interviews.command(self.rec, text, by="owner")
+            if out is not None:
+                return AdminReply(out)
+        if text.strip().lower().split(" ")[0].split("@")[0] in ("/kanallar", "/kanal_qidir", "/kanal_ok", "/kanal_yoq",
+                                                                 "/tolandi", "/tolamaymiz", "/reklama"):
+            from . import adplace
+            out = await adplace.command(self.rec, text, by="owner")
+            if out is not None:
+                return AdminReply(out)
         q = self.quick(text)
         if q is not None:
             q.voice = q.voice or asks_for_voice(text)
@@ -598,8 +613,17 @@ class AdminAgent:
             if blocked:
                 return blocked, []
         if name == "invite_to_interview":
-            text = await rec.invite_to_interview(int(a["candidate_id"]), a["when"], a.get("extra", ""))
-            return f"Taklif yuborildi. Matn: {text}", []
+            cid = int(a["candidate_id"])
+            text = await rec.invite_to_interview(cid, a["when"], a.get("extra", ""), by="owner")
+            iv = ((db.get_candidate(cid) or {}).get("progress") or {}).get("interview") or {}
+            if iv.get("remind_at"):
+                rem = f"Suhbat: {iv.get('label')}. Suhbatdan oldin nomzodga va bosh HR'ga eslatma yuboriladi."
+            elif iv:
+                rem = f"Suhbat: {iv.get('label')}. Suhbatgacha vaqt oz — eslatma yuborilmaydi."
+            else:
+                rem = ("Vaqt aniq tushunilmadi — eslatma rejalashtirilmadi. Aniq sana/vaqt bilan qayta belgilang "
+                       f"(masalan: /suhbat {cid} ertaga 15:00).")
+            return f"Taklif yuborildi. Matn: {text}\n{rem}", []
         if name == "message_candidate":
             cid = int(a["candidate_id"])
             if not db.get_candidate(cid):

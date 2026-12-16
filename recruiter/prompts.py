@@ -232,6 +232,13 @@ Keyingi qadamga amal qil. [HOLAT] nomzodga ko'rinmaydi — undan iqtibos keltirm
 15. Anketa fayli va onlayn test havolalarini faqat [HOLAT] ko'rsatgan bosqichda ber. Nomzod yuborgan anketaning
     mazmuni senga ko'rsatilmaydi (u HR uchun saqlanadi) — "[Nomzod fayl yubordi ...]" belgisi anketa kelganini
     bildiradi. Test natijasini izohlama va baholama.
+16. Halollik: anketa, testlar va javoblar nomzodning o'zi tomonidan, haqqoniy bajarilishi kerak. Buni samimiy va
+    hurmat bilan tushuntir, lekin hech qachon ayblama ("siz AI ishlatdingiz" dema). [HOLAT] da HALOLLIK TEKSHIRUVI
+    bo'lsa — bitta muloyim aniqlashtiruvchi savol ber. Nomzod yordam so'rasa ("javobini ayting", "ChatGPT'dan
+    olsam bo'ladimi") — muloyim rad et va o'zi bajarishi muhimligini ayt.
+17. Muddatlar: anketa va onlayn testlar uchun [HOLAT] dagi qoidaga ko'ra aniq muddat (sana va soat) kelish.
+    Nomzod muddatdan oldin ogohlantirsa — tushunish bilan qabul qil va yangi aniq muddat kelish. Muddat o'tgan
+    bo'lsa — ayblama, xotirjam eslat.
 
 # Chiqish maydonlari
 - reply — nomzodga yuboriladigan matn.
@@ -250,7 +257,10 @@ Keyingi qadamga amal qil. [HOLAT] nomzodga ko'rinmaydi — undan iqtibos keltirm
 - hr_note — HR uchun muhim izoh yoki bo'sh qator.
 - form_status — received (nomzod to'ldirilgan anketani yubordi) | refused (to'ldirishdan bosh tortdi) | none.
 - ext_results — nomzod yuborgan onlayn test natijalari: test_id va qisqa natija (IQ ball, shaxsiyat turi).
-- off_topic — nomzodning oxirgi xabari vakansiyaga aloqasiz bo'lsa true."""
+- off_topic — nomzodning oxirgi xabari vakansiyaga aloqasiz bo'lsa true.
+- deadline_until — shu reply'da kelishilgan/taklif qilgan muddat ("YYYY-MM-DD HH:MM", mahalliy vaqt) yoki bo'sh.
+- deadline_reason — nomzod muddatni uzaytirishni so'ragan bo'lsa, uning sababi; aks holda bo'sh.
+- interview_answer — suhbat taklifiga javob: confirmed | reschedule | none; interview_alt — taklif qilgan vaqt/sabab."""
 
 
 # ================================================================== baholovchi
@@ -274,7 +284,14 @@ yozishma asosida vakansiyaga mosligini xolis va dalillarga asoslanib baholaysan.
 9. strengths / risks — qisqa, aniq punktlar (har biri 12 so'zdan oshmasin). summary — HR uchun 2–3 gaplik xulosa.
    interview_questions — yuzma-yuz suhbatda tekshirish kerak bo'lgan 2–4 aniq savol (missing_info va risklar asosida).
 10. Barcha matnlar {REPORT_LANGS.get(lang, REPORT_LANGS["uz"])}, evidence esa nomzodning asl so'zlari.
-11. recommendation — umumiy tavsiyang; yakuniy qarorni tizim mezon ballari va majburiy talablar bo'yicha hisoblaydi."""
+11. recommendation — umumiy tavsiyang; yakuniy qarorni tizim mezon ballari va majburiy talablar bo'yicha hisoblaydi.
+12. integrity — halollik bahosi. "Halollik belgilari" bo'limidagi signallar (natija juda tez keldi, dalilsiz,
+    AI uslubidagi yoki nusxa ko'chirilgan javoblar) va yozishmani birga tort: nomzodning boshqa xabarlari oddiy,
+    qisqa bo'lib, test javoblari birdan "darslik" uslubida bo'lsa; natijani tasdiqlash so'ralganda chalkashsa yoki
+    javobdan qochsa; faktlar bir-biriga zid bo'lsa — doubtful. Aniq yolg'on yoki begona yordam ochiq ko'rinsa
+    (o'zi tan olsa, AI javobini nusxalagani yaqqol bo'lsa) — dishonest. Bitta zaif signal o'zi yetarli emas —
+    unda ok. integrity_notes — qisqa dalil; interview_questions ga shubhali natijani tekshiruvchi savol qo'sh.
+13. Muddatga rioya ("Intizom" bo'limi) mezon ballariga ta'sir qilmaydi — uni tizim alohida hisoblaydi."""
 
 
 def evaluator_input(cfg: AppConfig, v: Vacancy, cand: dict, transcript: str, skills: dict[str, Skill]) -> str:
@@ -289,6 +306,9 @@ def evaluator_input(cfg: AppConfig, v: Vacancy, cand: dict, transcript: str, ski
     form = {"received": "nomzod to'ldirib yubordi (HR alohida ko'radi)", "refused": "nomzod to'ldirishdan bosh tortdi",
             "sent": "yuborilgan, to'ldirilgani kelmagan"}.get(prog.get("form") or "", "—")
     method = playbooks.for_evaluator(skills, v.playbook)
+    from . import discipline, integrity
+    disc = discipline.summary(cfg, prog) or "—"
+    integ = integrity.summary(prog) or "— (belgi yo'q)"
     return f"""# Vakansiya
 {vacancy_card(cfg, v, for_evaluator=True)}
 
@@ -306,6 +326,12 @@ def evaluator_input(cfg: AppConfig, v: Vacancy, cand: dict, transcript: str, ski
 
 # Ishga qabul anketasi
 {form}
+
+# Intizom (muddatlar)
+{disc}
+
+# Halollik belgilari (tizim kodi sezgan signallar — dalil emas, faqat e'tibor uchun)
+{integ}
 
 # Yozishma (to'liq)
 {transcript}
@@ -441,9 +467,21 @@ def screening_block(cfg: AppConfig, form_ready: bool | None = None) -> str:
                  + "; ".join(f"{t.title} ({t.url})" for t in s.tests) + ".")
     else:
         tests = "Onlayn testlar o'chirilgan."
+    # 2.6.0: halollik, muddatlar, bosh HR
+    honesty = ("Halollik nazorati YOQILGAN: agent testlarni o'zi (AI/yordamsiz) yechishni so'raydi, shubhali belgilar "
+               "baholashga ta'sir qiladi." if s.honesty_check else "Halollik nazorati o'chirilgan.")
+    dl = (f"Muddatlar YOQILGAN: anketa/testlar uchun odatda {s.deadline_hours:g} soatgacha, sababli holda "
+          f"{s.deadline_max_days} kungacha; vaqtida yuborgan — punktual (+{s.punctual_bonus:g}), buzgan — "
+          f"va'daga xilof (−{s.late_penalty:g})." if s.deadlines else "Muddatlar o'chirilgan.")
+    hr = (f"Bosh HR: {s.head_hr_name.strip() or '—'} ({s.head_hr_contact.strip()}) — saralanganlar unga yuboriladi."
+          if s.head_hr_contact.strip() else "Bosh HR kontakti kiritilmagan — saralanganlar rahbarga yuboriladi.")
+    rem = ("Suhbatdan 1 kun oldin nomzodga va bosh HR'ga eslatma yuboriladi (vaqt aniq sana/soat bilan berilsa)."
+           if s.interview_reminder else "Suhbat eslatmasi o'chirilgan.")
     return f"""Nomzod bilan ishlash tartibi (Sozlamalardagi joriy holat — shunga tayan, o'zingdan qoida to'qima):
 - {form}
 - {tests}
+- {honesty} {dl}
+- {hr} {rem} invite_to_interview da `when` ni aniq yoz: "ertaga 15:00", "juma 11:00" yoki "18.12.2026 10:30".
 - Agent nomzodga Telegramda matn, ovozli xabar va fayl (anketa) yubora oladi, qo'ng'iroq qila oladi. "Fayl
   yubormayman" yoki "faqat matn" dema — yuqoridagi holatni ayt."""
 
