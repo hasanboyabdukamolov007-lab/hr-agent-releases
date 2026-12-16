@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from recruiter import prompts  # noqa: E402
 from recruiter.admin import AdminAgent  # noqa: E402
+from recruiter.interviewer import TurnResult  # noqa: E402
 
 
 @pytest.fixture()
@@ -252,11 +253,14 @@ def test_followup_note_uses_configured_hours(panel):
     r = rec()
     notes: list[str] = []
 
-    async def fake_respond(cand, *, extra_instruction="", **kw):
-        notes.append(extra_instruction)
+    async def fake_respond(cand, *, next_step="", **kw):   # 2.6.4: eslatma — maxsus qadam (next_step)
+        notes.append(next_step)
+        return TurnResult(reply="Suhbatni davom ettiramizmi?", status="continue", stage="screening", finished=False)
     r.interviewer.respond = fake_respond
+    r.interviewer.llm.blocked = lambda: False
     r.interviewer.cfg.company.followup.after_hours = 6
-    asyncio.run(r.interviewer.followup({"id": None}))
+    c = r.db.create_candidate("telegram", "f1", full_name="Ali", stage="screening")
+    asyncio.run(r.interviewer.followup(c))
     assert notes[-1].startswith("Nomzod 6 soatdan beri")
 
 
