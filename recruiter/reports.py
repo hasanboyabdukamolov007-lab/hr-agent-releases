@@ -177,13 +177,15 @@ def today_cost(db: DB) -> float:
     return sum(pricing.row_cost(u) for u in db.usage_since(1) if u["day"] == day)
 
 
-def cost_summary(db: DB, days: int = 30) -> dict:
-    """Panel: bugun, shu oy, oy oxirigacha prognoz, turlari (yozishma / ovoz / qo'ng'iroq), qo'ng'iroq daqiqalari."""
+def cost_summary(db: DB, days: int = 30, budget: float = 0.0) -> dict:
+    """Panel: bugun, shu oy, oy oxirigacha prognoz, turlari (yozishma / ovoz / qo'ng'iroq), qo'ng'iroq daqiqalari,
+    maqsadlar bo'yicha (nima ko'p sarflayapti) va kunlik chegara (budget, USD; 0 — yo'q)."""
     today = datetime.now(timezone.utc).date()
     rows = db.usage_since(max(days, 31))
     s = pricing.summary(rows, today=today, month_start=today.replace(day=1))
     s.update(days=days, usd=s["last30"], today_usd=s["today"],
-             calls=sum(r["calls"] for r in rows if r["day"] >= (today - timedelta(days=days - 1)).isoformat()))
+             calls=sum(r["calls"] for r in rows if r["day"] >= (today - timedelta(days=days - 1)).isoformat()),
+             budget=round(float(budget or 0), 2), over_budget=bool(budget) and s["today"] >= float(budget))
     return s
 
 

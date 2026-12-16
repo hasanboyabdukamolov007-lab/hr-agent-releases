@@ -72,10 +72,25 @@ def _record(db, model: str, purpose: str, data: dict, seconds: float = 0) -> Non
         log.warning("%s xarajati yozilmadi", purpose, exc_info=True)
 
 
+def over_budget(settings: Settings, db) -> bool:
+    """Kunlik AI xarajati chegarasi to'lganmi (Sozlamalar → AI). To'lsa — Gemini ovoz so'rovlari yuborilmaydi."""
+    limit = float(getattr(settings, "daily_budget_usd", 0) or 0)
+    if limit <= 0 or db is None:
+        return False
+    try:
+        from .budget import spent_on, utc_day
+        return spent_on(db, utc_day()) >= limit
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def transcribe(settings: Settings, path: Path, db=None) -> str | None:
     """Ovozni matnga o'giradi. Imkon bo'lmasa None qaytaradi (agent nomzoddan yozib yuborishni so'raydi).
     db — berilsa, Gemini xarajati hisobga yoziladi."""
     mode = transcriber_mode(settings)
+    if mode == "gemini" and over_budget(settings, db):
+        log.warning("Ovoz matnga o'girilmadi: kunlik AI xarajati chegarasi to'lgan")
+        return None
     try:
         if mode == "gemini":
             return await _gemini(settings, path, db)
@@ -162,6 +177,9 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     text = speech_text(text)
     key = settings.gemini_api_key or settings.refresh_gemini_key()
     if not text or not key:
+        return None
+    if over_budget(settings, db):
+        log.warning("Ovozli javob yaratilmadi (matn yuboriladi): kunlik AI xarajati chegarasi to'lgan")
         return None
     body = {"contents": [{"parts": [{"text": text}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {

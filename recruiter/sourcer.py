@@ -1,8 +1,10 @@
 """Nomzod qidirish: Telegram kanal/guruh postlaridan ish qidiruvchilarni topish."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
+from collections import OrderedDict
 
 from . import prompts
 from .config import AppConfig
@@ -14,6 +16,7 @@ from .textutil import contains_any, normalize_phone
 log = logging.getLogger("recruiter.sourcer")
 PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{7,17}\d")
 USER_RE = re.compile(r"(?<![\w@])@([A-Za-z][A-Za-z0-9_]{4,31})")
+SEEN_TEXTS = 5000       # bir xil post (bir nechta guruhga tarqatilgan) AI'ga bir martagina yuboriladi
 
 
 class Sourcer:
@@ -22,6 +25,25 @@ class Sourcer:
         self.db = db
         self.llm = llm
         self.system = prompts.post_classifier_system(cfg)
+        self._seen_texts: OrderedDict[str, None] = OrderedDict()
+
+    def _repeat(self, text: str) -> bool:
+        """Shu matn (bo'shliq va registrdan qat'i nazar) yaqinda tekshirilganmi."""
+        key = hashlib.sha1(" ".join(text.lower().split()).encode()).hexdigest()
+        if key in self._seen_texts:
+            self._seen_texts.move_to_end(key)
+            return True
+        self._seen_texts[key] = None
+        while len(self._seen_texts) > SEEN_TEXTS:
+            self._seen_texts.popitem(last=False)
+        return False
+
+    def known_author(self, author_id: int | None, author_username: str | None) -> bool:
+        """Muallif allaqachon bazada (nomzod) — postini AI bilan qayta tahlil qilish shart emas."""
+        if author_id and self.db.find_candidate("telegram", str(author_id)):
+            return True
+        u = (author_username or "").lstrip("@").lower()
+        return bool(u) and self.db.find_candidate("telegram", f"@{u}") is not None
 
     def prefilter(self, text: str) -> bool:
         if len(text or "") < 30:
@@ -35,6 +57,8 @@ class Sourcer:
         """Postni tekshiradi; mos ish qidiruvchi bo'lsa 'Topilgan' (lead) nomzodni yaratadi."""
         if not self.db.mark_post_seen(chat_id, msg_id) or not self.prefilter(text):
             return None
+        if self.known_author(author_id, author_username) or self._repeat(text):
+            return None         # API tejash: tanish muallif yoki boshqa guruhda tekshirilgan xuddi shu post
         try:
             out = await self.llm.parse(
                 system=self.system,

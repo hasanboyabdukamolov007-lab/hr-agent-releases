@@ -65,6 +65,12 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 
 **Vakansiyalar → Paketdan yuklash** tayyor `.yaml` paketni (saralash tartibi, ish tartibi qoidalari, vakansiyalar, barcha vakansiyalar uchun IQ/shaxsiyat filtri, bilimlar bazasi) AIʼsiz oʻqiydi. Paket darhol saqlanmaydi: Vakansiyalar sahifasida taklif boʻlib chiqadi, «Tasdiqlash» bosilgach kuchga kiradi, avvalgi holat tarixda qoladi. Bor vakansiyada faqat paketda berilgan maydonlar oʻzgaradi, yangi vakansiya uchun kamida bitta baholash mezoni kerak. Format `recruiter/pack.py` boshida yozilgan. Anketa fayli paketdan oʻzgarmaydi, uni Sozlamalar → Saralashʼda yuklang.
 
+### API tejash (2.4.7)
+
+- **Kunlik chegara.** **Sozlamalar → AI → Kunlik AI chegarasi ($)**. Bugungi taxminiy xarajat shu summaga yetsa, AI (yozishma, ovoz, qoʻngʻiroqlar) ertagacha toʻxtaydi. Nomzodlarning xabarlari saqlanadi, chegara yangilangach (Toshkentda soat 05:00) javob beriladi. Boʻsh qoldirilsa, chegara yoʻq.
+- **Nimaga sarflandi.** Bosh sahifadagi AI xarajati kartasida shu oy qaysi ishlarga qancha ketgani koʻrinadi.
+- **Keraksiz takroriy soʻrovlar yoʻq.** Agent javob bermaslikni tanlagan xabar (masalan, «rahmat») har daqiqada qayta AIʼga yuborilmaydi, javob yetkazilmasa qayta urinish 30 daqiqada bir. Reja «kutish» qadami hech narsa oʻzgarmasa AIʼni chaqirmaydi (3 soatda bir baribir tekshiradi). Kanallardagi tanish muallif posti va boshqa guruhlarga tarqatilgan bir xil post qayta tahlil qilinmaydi.
+
 ## 24/7 ishlash
 
 ### 1-variant: o‘z kompyuteringizda (Windows)

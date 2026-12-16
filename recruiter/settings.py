@@ -165,6 +165,7 @@ class Settings:
     live_model: str = DEFAULT_LIVE_MODEL
     live_max_minutes: int = DEFAULT_LIVE_MAX_MINUTES
     live_silence_ms: int = DEFAULT_LIVE_SILENCE_MS
+    daily_budget_usd: float = 0.0             # kunlik AI xarajati chegarasi (USD, taxminiy); 0 — chegara yo'q
     extra: dict = field(default_factory=dict)
 
     @property
@@ -290,6 +291,7 @@ def load_settings(workspace: str | None = None) -> Settings:
 
     api_id = str(g("tg_api_id", "TG_API_ID", "") or "")
     rpm = str(g("gemini_rpm", "GEMINI_RPM", "") or "")
+    budget = parse_budget(g("daily_budget_usd", "DAILY_BUDGET_USD", ""))
     return Settings(
         workspace=slug,
         workspace_dir=ws_dir,
@@ -310,8 +312,18 @@ def load_settings(workspace: str | None = None) -> Settings:
         report_lang=g("report_lang", "", "uz"),
         tg_session=g("tg_session"),
         **live_settings(slug),
+        daily_budget_usd=budget,
         extra={"ai_paused": bool(g("ai_paused", "", False))},
     )
+
+
+def parse_budget(raw) -> float:
+    """Kunlik chegara qiymati (USD): "3", "2.5", "2,5" → float; bo'sh/noto'g'ri/manfiy — 0 (chegara yo'q)."""
+    try:
+        v = float(str(raw or "").strip().replace(",", ".") or 0)
+    except ValueError:
+        return 0.0
+    return round(v, 2) if 0 < v < 100000 else 0.0
 
 
 def workspace_name(slug: str) -> str:

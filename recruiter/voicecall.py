@@ -1030,6 +1030,15 @@ class CallManager:
         """Chiquvchi qo'ng'iroq qilish mumkin: PyTgCalls ishga tushgan va sozlama hozir ham yoqilgan."""
         return self.call is not None and bool(self.settings_reader().get("live_calls"))
 
+    def _over_budget(self) -> bool:
+        """Kunlik AI xarajati chegarasi to'lganmi (Sozlamalar → AI). Testlardagi soxta rec'da — yo'q."""
+        llm = getattr(self.rec, "llm", None)
+        check = getattr(llm, "over_budget", None)
+        try:
+            return bool(check()) if callable(check) else False
+        except Exception:  # noqa: BLE001
+            return False
+
     async def place_call(self, user_id: int, *, owner: bool, cand: dict | None, purpose: str) -> str:
         """Chiquvchi shaxsiy qo'ng'iroq. → "done" | "no_answer" | "busy" | "failed" | "busy_local" | "disabled".
         Agent javobdan keyin birinchi gapiradi (maqsadni aytadi). Bir vaqtda bitta qo'ng'iroq."""
@@ -1042,6 +1051,8 @@ class CallManager:
             return "not_owner"
         if not self.has_key():
             return "no_key"
+        if self._over_budget():
+            return "budget"
         conf = self.settings_reader()
         session = CallSession(self, int(user_id), cand if (cand and not owner) else {"id": None},
                               conf["live_model"], int(conf["live_max_minutes"]),
@@ -1264,6 +1275,9 @@ class CallManager:
         if not self.has_key():
             log.warning("Kiruvchi qo'ng'iroq qabul qilinmadi: Gemini API kaliti yo'q")
             return "no_key"            # qabul qilinmaydi — Telegram odatdagidek jiringlaydi
+        if self._over_budget():
+            log.warning("Kiruvchi qo'ng'iroq qabul qilinmadi: kunlik AI xarajati chegarasi to'lgan")
+            return "budget"            # qabul qilinmaydi — Telegram odatdagidek jiringlaydi
         if self.active is not None:
             await self.hang_up(chat_id)  # band — ikkinchi qo'ng'iroq rad etiladi
             log.info("Qo'ng'iroq rad etildi (boshqa qo'ng'iroq davom etyapti): %s", chat_id)

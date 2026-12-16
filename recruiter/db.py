@@ -348,6 +348,22 @@ class DB:
             out.setdefault(r["v"], {})[r["stage"]] = r["n"]
         return out
 
+    def activity_fingerprint(self) -> str:
+        """Nomzodlar/topshiriqlar/e'lonlar/qo'ng'iroqlar holatining qisqa izi. O'zgarmasa — reja kutish qadamini
+        AI bilan qayta tekshirish shart emas (API tejash)."""
+        import hashlib
+        parts = [
+            self._q("SELECT COALESCE(vacancy,'') v, stage, COUNT(*) n, COALESCE(SUM(ai_paused),0) p FROM candidates "
+                    "GROUP BY v, stage ORDER BY v, stage"),
+            self._q("SELECT COALESCE(MAX(id),0) FROM messages WHERE role IN ('candidate','hr')"),
+            self._q("SELECT COUNT(*), COALESCE(MAX(id),0) FROM evaluations"),
+            self._q("SELECT id, status, headcount, deadline FROM tasks ORDER BY id"),
+            self._q("SELECT id, status FROM posts ORDER BY id DESC LIMIT 30"),
+            self._q("SELECT id, status FROM scheduled_calls ORDER BY id DESC LIMIT 30"),
+        ]
+        raw = repr([[tuple(r) for r in rows] for rows in parts])
+        return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
     # ----------------------------------------------------------------- messages
     def add_message(self, cid: int, role: str, text: str, kind: str = "text",
                     ext_id: str | int | None = None) -> int:

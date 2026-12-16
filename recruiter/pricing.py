@@ -154,6 +154,7 @@ def summary(rows: list[dict], *, today: date, month_start: date) -> dict:
     t, mtd = today.isoformat(), month_start.isoformat()
     out = {"today": 0.0, "month": 0.0, "last30": 0.0, "by_kind": {"text": 0.0, "voice": 0.0, "calls": 0.0},
            "call_minutes": 0.0, "requests": 0, "models": {}}
+    by_purpose: dict[str, list] = {}       # shu oy: maqsad → [USD, so'rovlar soni] (nima ko'p sarflayotganini ko'rish)
     since30 = (today - timedelta(days=29)).isoformat()
     for r in rows:
         usd = row_cost(r)
@@ -163,6 +164,9 @@ def summary(rows: list[dict], *, today: date, month_start: date) -> dict:
         if day >= mtd:
             out["month"] += usd
             out["by_kind"][CATEGORY.get(r.get("purpose") or "", "text")] += usd
+            bp = by_purpose.setdefault(r.get("purpose") or "other", [0.0, 0])
+            bp[0] += usd
+            bp[1] += int(r.get("calls") or 0)
             out["requests"] += int(r.get("calls") or 0)
             if r.get("purpose") == "call":
                 out["call_minutes"] += (r.get("seconds") or 0) / 60
@@ -176,6 +180,8 @@ def summary(rows: list[dict], *, today: date, month_start: date) -> dict:
     for k in ("today", "month", "last30", "forecast"):
         out[k] = round(out[k], 2)
     out["by_kind"] = {k: round(v, 2) for k, v in out["by_kind"].items()}
+    out["by_purpose"] = [{"purpose": k, "usd": round(v[0], 3), "requests": v[1]}
+                         for k, v in sorted(by_purpose.items(), key=lambda kv: -kv[1][0])]
     out["call_minutes"] = round(out["call_minutes"], 1)
     out["estimated"] = sorted(m for m, s in out["models"].items() if s != "google")
     out["checked"] = CHECKED

@@ -74,10 +74,15 @@ function costCard(c) {
   const k = c.by_kind || {};
   const row = (label, v, extra = "") => `<div class="cost-row"><span class="grow">${label}${extra ? ` <span class="faint">${extra}</span>` : ""}</span><b>${usd(v)}</b></div>`;
   const est = (c.estimated || []).length ? `<div class="small faint" style="margin-top:4px">${esc(t("cost.estimated", {models: c.estimated.join(", ")}))}</div>` : "";
-  return `<div class="card cost-card"><div class="card-h"><h2 class="grow">${t("cost.title")}</h2><span class="faint small">${t("home.today")}: ${usd(c.today)}</span></div>
+  const lim = c.budget > 0 ? ` / ${usd(c.budget)}` : "";
+  const over = c.over_budget ? `<div class="small" style="color:var(--bad,#c0392b);margin-top:6px">${esc(t("cost.over_budget"))}</div>` : "";
+  const top = (c.by_purpose || []).filter((p) => p.usd >= 0.01).slice(0, 4);
+  const plab = (p) => { const k = "cost.p_" + p; return t(k) === k ? p : t(k); };
+  const purposes = top.length ? `<details class="more" style="margin-top:8px"><summary class="small">${t("cost.by_purpose")}</summary><div class="cost-rows">${top.map((p) => row(esc(plab(p.purpose)), p.usd, t("cost.requests", {n: p.requests}))).join("")}</div></details>` : "";
+  return `<div class="card cost-card"><div class="card-h"><h2 class="grow">${t("cost.title")}</h2><span class="faint small">${t("home.today")}: ${usd(c.today)}${lim}</span></div>
     <div class="cost-main"><div><div class="faint small">${t("cost.month")}</div><b>${usd(c.month)}</b></div>
       <div class="cost-fc"><div class="faint small">${t("cost.forecast")}</div><span>≈ ${usd(c.forecast)}</span></div></div>
-    <div class="cost-rows">${row(t("cost.text"), k.text)}${row(t("cost.voice"), k.voice)}${row(t("cost.calls"), k.calls, c.call_minutes ? t("cost.minutes", {n: c.call_minutes}) : "")}</div>
+    <div class="cost-rows">${row(t("cost.text"), k.text)}${row(t("cost.voice"), k.voice)}${row(t("cost.calls"), k.calls, c.call_minutes ? t("cost.minutes", {n: c.call_minutes}) : "")}</div>${purposes}${over}
     <div class="cost-note small faint">${esc(t("cost.note", {date: c.checked || ""}))}${est}</div></div>`;
 }
 function fmtTime(s) {
@@ -1558,6 +1563,7 @@ function setAI(el, st) {
     <details class="more"><summary>${t("ai.more_section")}</summary><div class="grid2" style="margin-top:12px">
       <label class="f">${t("ai.report_lang")}<span class="hint">${t("ai.report_lang_hint")}</span><select class="input" id="ai-lang">${["uz", "uz_cyrl", "ru", "en"].map((l) => opt(l, t("lang." + l), l === ai.report_lang)).join("")}</select></label>
       <label class="f">${t("ai.rpm")}<span class="hint">${t("ai.rpm_hint")}</span><input class="input" id="ai-rpm" type="number" min="1" max="1000" value="${esc(ai.rpm || "")}"></label></div></details>
+    <label class="f" style="max-width:340px">${t("ai.budget")}<span class="hint">${t("ai.budget_hint")}</span><input class="input" id="ai-budget" type="number" min="0" max="99999" step="0.5" placeholder="${t("ai.budget_none")}" value="${ai.daily_budget > 0 ? esc(ai.daily_budget) : ""}"></label>
     <div class="small faint">${t("ai.note")}</div>`);
   const models = () => Object.fromEntries(FIELDS.map(([f, id]) => [f, $("#" + id).value.trim()]));
   $("#ai-eye").onclick = () => { const k = $("#ai-key"); k.type = k.type === "password" ? "text" : "password"; };
@@ -1600,7 +1606,7 @@ function setAI(el, st) {
   $("#ai-test").onclick = (e) => runCheck(e.currentTarget, $("#ai-key").value.trim());
   $("#ai-save").onclick = async (e) => {
     const btn = e.currentTarget, key = $("#ai-key").value.trim();
-    const body = {...models(), report_lang: $("#ai-lang").value, rpm: +$("#ai-rpm").value || null};
+    const body = {...models(), report_lang: $("#ai-lang").value, rpm: +$("#ai-rpm").value || null, daily_budget: Math.max(0, +$("#ai-budget").value || 0)};
     if (key) body.api_key = key;
     if (!(await act(btn, () => api("/api/settings/ai", {body})))) return;
     $("#ai-key").value = ""; $("#ai-key").placeholder = "••••••••••••••••••••";

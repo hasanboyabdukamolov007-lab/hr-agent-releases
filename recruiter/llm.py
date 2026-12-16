@@ -10,6 +10,7 @@ from typing import Awaitable, Callable, TypeVar
 
 from pydantic import BaseModel
 
+from .budget import Budget, seconds_to_reset
 from .db import DB
 from .gemini import GeminiBackend
 from .llm_errors import LLMError, LLMQuotaError, LLMSetupError  # noqa: F401 — boshqa modullar shu yerdan import qiladi
@@ -32,7 +33,7 @@ def estimate_cost(model: str, inp: int, out: int, cache_read: int = 0, cache_wri
 class LLM:
     def __init__(self, model: str, fast_model: str, db: DB | None = None, *,
                  gemini_key: str | None = None, gemini_rpm: int = 8,
-                 key_loader: Callable[[], str | None] | None = None):
+                 key_loader: Callable[[], str | None] | None = None, daily_budget: float = 0.0):
         for m in (model, fast_model):
             if not is_gemini(m):
                 raise LLMError(f"'{m}' — qo'llab-quvvatlanmaydi. Agent faqat Gemini modellari bilan ishlaydi "
@@ -44,6 +45,7 @@ class LLM:
         self.blocked_until = 0.0     # limit tugaganda (monotonic vaqt)
         self.block_reason = ""       # panelda ko'rsatish uchun: nega AI to'xtab turibdi
         self.provider = "gemini"
+        self.budget = Budget(db, daily_budget)   # kunlik xarajat chegarasi (0 — yo'q)
 
     # ------------------------------------------------------------------ holat
     def blocked(self) -> bool:
@@ -66,9 +68,24 @@ class LLM:
                 self.db.add_usage(model, purpose, inp, out, cache_read, 0, audio_in=audio_in, audio_out=audio_out)
             except Exception:  # noqa: BLE001 — hisob yozilmasa ham ish to'xtamasin
                 log.exception("usage yozilmadi")
+        self.budget.add(estimate_cost(model, inp, out, cache_read, audio_in=audio_in, audio_out=audio_out,
+                                      purpose=purpose))
+
+    def over_budget(self) -> bool:
+        """Kunlik chegara to'ldimi (to'lgan bo'lsa AI ertangi kungacha to'xtatiladi)."""
+        if not self.budget.exceeded():
+            return False
+        if not self.blocked():
+            self.blocked_until = time.monotonic() + seconds_to_reset()
+            self.block_reason = "quota:" + self.budget.message()
+            log.warning("AI to'xtatildi: kunlik chegara ($%.2f) to'ldi", self.budget.limit)
+        return True
 
     async def _guard(self, coro):
         try:
+            if self.over_budget():
+                coro.close()          # so'rov yuborilmaydi
+                raise LLMQuotaError(self.budget.message(), retry_after=seconds_to_reset(), daily=True)
             return await coro
         except LLMQuotaError as e:
             self.blocked_until = time.monotonic() + e.retry_after
