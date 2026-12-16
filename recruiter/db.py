@@ -166,6 +166,16 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 """
 
+# 2.5.0: tez-tez so'raladigan ustunlarga indekslar (panel va fon vazifasi minglab nomzodda ham tez ishlaydi)
+INDEXES = """
+CREATE INDEX IF NOT EXISTS ix_cand_updated ON candidates(updated_at);
+CREATE INDEX IF NOT EXISTS ix_cand_phone ON candidates(phone);
+CREATE INDEX IF NOT EXISTS ix_cand_channel_last ON candidates(channel, last_candidate_at);
+CREATE INDEX IF NOT EXISTS ix_events_cand ON events(candidate_id, id);
+CREATE INDEX IF NOT EXISTS ix_events_kind ON events(kind, created_at);
+CREATE INDEX IF NOT EXISTS ix_sched_status ON scheduled_calls(status, due_at);
+"""
+
 JSON_FIELDS = ("profile", "progress")
 CANDIDATE_FIELDS = {
     "username", "full_name", "phone", "source", "source_text", "vacancy", "stage", "language",
@@ -196,8 +206,12 @@ class DB:
         with self.lock:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA foreign_keys=ON")
+            # 2.5.0: WAL bilan NORMAL xavfsiz va har yozuvda diskni kutmaydi (tezroq); band bo'lsa 5 s kutadi
+            self.conn.execute("PRAGMA synchronous=NORMAL")
+            self.conn.execute("PRAGMA busy_timeout=5000")
             self.conn.executescript(SCHEMA)
             self._add_columns()
+            self.conn.executescript(INDEXES)
 
     # 2.4.1: eski bazalarga yangi ustunlar (CREATE TABLE IF NOT EXISTS mavjud jadvalni o'zgartirmaydi)
     NEW_COLUMNS = {
@@ -329,6 +343,66 @@ class DB:
         rows = self._q("SELECT COUNT(*) n FROM candidates WHERE created_at>=?",
                        (since.astimezone(timezone.utc).isoformat(timespec="seconds"),))
         return int(rows[0]["n"])
+
+    def _cands_where(self, where: str, params: Iterable[Any] = (), limit: int = 2000) -> list[dict]:
+        rows = self._q(f"SELECT * FROM candidates WHERE {where} ORDER BY updated_at DESC LIMIT ?",
+                       [*params, int(limit)])
+        return [self._cand(r) for r in rows]  # type: ignore[misc]
+
+    def candidates_maybe_unanswered(self, channel: str = "telegram", limit: int = 2000) -> list[dict]:
+        """2.5.0: oxirgi xabari nomzodniki bo'lishi MUMKIN bo'lganlar (fon vazifasi uchun oldindan saralash).
+        Aniq tekshiruv — Recruiter.has_unanswered; bu yerda faqat butun bazani har daqiqada aylanib chiqmaslik."""
+        return self._cands_where("channel=? AND last_candidate_at IS NOT NULL AND ai_paused=0 AND "
+                                 "(last_agent_at IS NULL OR last_candidate_at>=last_agent_at)", (channel,), limit)
+
+    def candidates_eval_pending(self, limit: int = 500) -> list[dict]:
+        """Chala qolgan (xato/limit sababli) baholashlar."""
+        return self._cands_where("json_extract(progress, '$.eval_pending')=1 AND vacancy IS NOT NULL", (), limit)
+
+    def candidates_idle(self, stages: Iterable[str], before: datetime, channel: str = "telegram",
+                        limit: int = 2000) -> list[dict]:
+        """Agent oxirgi marta `before` dan oldin yozgan, berilgan bosqichdagi nomzodlar (eslatmalar uchun)."""
+        st = list(stages)
+        return self._cands_where(f"channel=? AND stage IN ({','.join('?' * len(st))}) AND last_agent_at IS NOT NULL "
+                                 "AND last_agent_at<=?",
+                                 (channel, *st, before.astimezone(timezone.utc).isoformat(timespec="seconds")), limit)
+
+    def find_by_phone(self, phone: str, exclude: int | None = None) -> list[dict]:
+        """Shu telefon raqamli boshqa nomzodlar (takroriy nomzodni aniqlash)."""
+        if not phone:
+            return []
+        return self._cands_where("phone=? AND id!=?", (phone, int(exclude or 0)), 20)
+
+    def metrics_raw(self, since: datetime) -> dict:
+        """2.5.0: samaradorlik ko'rsatkichlari uchun xom ma'lumot (since dan keyin kelgan nomzodlar)."""
+        iso = since.astimezone(timezone.utc).isoformat(timespec="seconds")
+        stages = {r["stage"]: int(r["n"]) for r in self._q(
+            "SELECT stage, COUNT(*) n FROM candidates WHERE created_at>=? GROUP BY stage", (iso,))}
+        sources = [dict(r) for r in self._q(
+            "SELECT COALESCE(NULLIF(source,''),'inbound') source, COUNT(*) n, "
+            "SUM(stage IN ('shortlisted','interview','hired')) good FROM candidates "
+            "WHERE created_at>=? AND stage NOT IN ('lead','not_candidate') GROUP BY 1 ORDER BY good DESC, n DESC",
+            (iso,))]
+        replies = [float(r["sec"]) for r in self._q(
+            "SELECT (julianday(created_at) - julianday(prev_at)) * 86400 sec FROM ("
+            " SELECT role, created_at, LAG(role) OVER w prev_role, LAG(created_at) OVER w prev_at"
+            " FROM messages WHERE created_at>=? AND role IN ('candidate','agent')"
+            " WINDOW w AS (PARTITION BY candidate_id ORDER BY id))"
+            " WHERE role='agent' AND prev_role='candidate'", (iso,)) if r["sec"] is not None]
+        to_eval = [float(r["h"]) for r in self._q(
+            "SELECT (julianday(e.first_at) - julianday(c.created_at)) * 24 h FROM candidates c JOIN "
+            "(SELECT candidate_id, MIN(created_at) first_at FROM evaluations GROUP BY candidate_id) e "
+            "ON e.candidate_id=c.id WHERE c.created_at>=?", (iso,)) if r["h"] is not None]
+        return {"stages": stages, "sources": sources, "reply_seconds": replies, "eval_hours": to_eval}
+
+    def backup_to(self, dest: Path | str) -> None:
+        """Bazaning izchil nusxasi (ishlab turgan bazadan ham to'g'ri nusxa oladi — SQLite backup API)."""
+        out = sqlite3.connect(str(dest))
+        try:
+            with self.lock:
+                self.conn.backup(out)
+        finally:
+            out.close()
 
     def awaiting_reply_count(self) -> int:
         """Oxirgi xabari nomzodniki bo'lgan (javob kutayotgan) nomzodlar soni."""

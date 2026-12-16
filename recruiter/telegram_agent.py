@@ -27,7 +27,7 @@ from .admin import VOICE_FAILED, owner_wants_voice
 from .core import Recruiter
 from .db import now_iso, parse_iso
 from .llm import LLMError
-from .textutil import local_now, within_hours
+from .textutil import local_now, normalize_phone, within_hours
 
 log = logging.getLogger("recruiter.telegram")
 
@@ -50,6 +50,25 @@ def make_client(rec: Recruiter) -> TelegramClient:
     s = rec.settings
     return new_client(s.tg_session, s.tg_api_id, s.tg_api_hash)
 
+
+
+SEND_RETRIES = 3          # 2.5.0: tarmoq uzilishida xabar yo'qolmasin — qisqa kutib qayta yuboriladi
+SEND_RETRY_DELAY = 2.0
+
+
+async def _with_retry(send, attempts: int = SEND_RETRIES, delay: float = SEND_RETRY_DELAY):
+    """Ulanish uzilishi (ConnectionError/OSError) — qayta urinish. Kutish vaqti tugashi (TimeoutError) qayta
+    yuborilmaydi: xabar aslida yetib borgan bo'lishi mumkin, ikki marta yuborilmasin."""
+    for i in range(attempts):
+        try:
+            return await send()
+        except TimeoutError:
+            raise
+        except (ConnectionError, OSError) as e:
+            if i == attempts - 1:
+                raise
+            log.warning("Yuborishda tarmoq xatosi (%s), %s-urinish", type(e).__name__, i + 2)
+            await asyncio.sleep(delay * (i + 1))
 
 class TelegramLogin:
     """Panel orqali akkauntga kirish: telefon → kod → (2FA parol) → session satri.
@@ -230,8 +249,23 @@ class TelegramAgent:
                           full_name=tg_name(sender), ext_id=event.id, source=source, vacancy=vacancy)
         for path, fkind, name in saved:
             self.store_file(cand["id"], path, fkind, name)
+        contact = event.message.contact
+        if contact and getattr(contact, "user_id", None) == sender.id:
+            cand = await self._own_contact(cand, contact.phone_number)
         if rec.should_reply(cand):
             self._schedule(cand["id"], event.chat_id)
+
+    async def _own_contact(self, cand: dict, raw: str) -> dict:
+        """2.5.0: nomzod o'z kontaktini yubordi — telefon AI'siz, aniq yoziladi (AI uni qayta so'ramaydi)."""
+        rec = self.rec
+        phone = normalize_phone(raw, rec.cfg.company.phone_country_code)
+        if not phone:
+            return cand
+        prof = dict(cand.get("profile") or {})
+        prof["phone"] = {"value": phone, "evidence": "Telegram kontakt", "at": now_iso()}
+        cand = rec.db.update_candidate(cand["id"], phone=phone, profile=prof)
+        await rec.check_duplicate(cand["id"])
+        return rec.db.get_candidate(cand["id"]) or cand
 
     async def _is_new_chat(self, event) -> bool:
         if self.rec.settings.tg_handle_existing:
@@ -426,11 +460,11 @@ class TelegramAgent:
             return out
 
         try:
-            msgs = await send()
+            msgs = await _with_retry(send)
         except errors.FloodWaitError as e:
             log.warning("FloodWait %ss", e.seconds)
             await asyncio.sleep(min(e.seconds + 1, 300))
-            msgs = await send()
+            msgs = await _with_retry(send)
         except (errors.UserIsBlockedError, errors.InputUserDeactivatedError, errors.UserPrivacyRestrictedError) as e:
             self.rec.db.update_candidate(cand["id"], ai_paused=True)
             self.rec.db.set_stage(cand["id"], "unresponsive", f"yuborib bo'lmadi: {type(e).__name__}")

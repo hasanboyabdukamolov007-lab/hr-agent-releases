@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from . import cleanup, hiring, planner, reports, screening
+from . import cleanup, hiring, planner, reports, screening, upkeep
 from .db import parse_iso
 from .stages import IN_PROGRESS
 from .textutil import local_now, within_hours
@@ -40,6 +40,7 @@ class Scheduler:
             await asyncio.sleep(self.interval)
 
     async def tick(self) -> None:
+        await self._upkeep()
         if self.rec.llm.blocked():          # AI limiti tugagan — faqat AI'siz hisobotlar
             await self._daily_report()
             return
@@ -74,9 +75,19 @@ class Scheduler:
                     log.exception("Chat tozalash ro'yxati tayyorlanmadi")
         await self._daily_report()
 
+    async def _upkeep(self) -> None:
+        """2.5.0: yurak urishi (panel fon vazifasi to'xtab qolganini biladi) va kunlik zaxira nusxa. AI'siz."""
+        try:
+            upkeep.heartbeat(self.rec.db)
+            data_dir = getattr(self.rec.settings, "data_dir", None)
+            if data_dir is not None:
+                await asyncio.to_thread(upkeep.daily_backup, self.rec.db, data_dir)
+        except Exception:  # noqa: BLE001 — xizmat ishi asosiy ishni to'xtatmasin
+            log.exception("Xizmat ishlari (yurak urishi / zaxira nusxa) bajarilmadi")
+
     async def _retry_evaluations(self) -> None:
         """Xato yoki limit sababli chala qolgan baholashlarni qayta urinish (har biriga ko'pi bilan 5 marta)."""
-        for c in self.rec.db.list_candidates(limit=2000, order="updated"):
+        for c in self.rec.db.candidates_eval_pending():      # 2.5.0: faqat chala qolganlar (SQL'da saralanadi)
             prog = c.get("progress") or {}
             if prog.get("eval_pending") and int(prog.get("eval_attempts", 0)) < 5 and c.get("vacancy"):
                 log.info("Baholash qayta urinilmoqda: nomzod #%s", c["id"])
@@ -107,7 +118,8 @@ class Scheduler:
         Bitta nomzodga RECOVER_EVERY dan tez-tez qayta urinilmaydi (javob yetkazilmasa ham AI har daqiqada
         qayta chaqirilmasin)."""
         now = datetime.now(timezone.utc)
-        for c in self.rec.db.list_candidates(channel="telegram", limit=2000, order="updated"):
+        # 2.5.0: butun baza emas — faqat oxirgi xabari nomzodniki bo'lishi mumkin bo'lganlar
+        for c in self.rec.db.candidates_maybe_unanswered("telegram"):
             prog = c.get("progress") or {}
             if not self.rec.should_reply(c) or prog.get("fails", 0) >= 3:
                 continue
@@ -130,7 +142,9 @@ class Scheduler:
     async def _followups(self) -> None:
         f = self.rec.cfg.company.followup
         now = datetime.now(timezone.utc)
-        for c in self.rec.db.list_candidates(channel="telegram", stages=IN_PROGRESS, limit=2000, order="updated"):
+        # 2.5.0: faqat eslatma vaqti kelganlar (SQL'da saralanadi, har daqiqada butun baza o'qilmaydi)
+        idle_h = min(f.after_hours, f.unresponsive_after_hours)
+        for c in self.rec.db.candidates_idle(IN_PROGRESS, now - timedelta(hours=idle_h)):
             if c["ai_paused"] or c["opted_out"]:
                 continue
             last_msg = self.rec.db.last_message(c["id"])
@@ -167,6 +181,13 @@ class Scheduler:
             return
         self.rec.db.kv_set("last_daily_report", today)
         text = reports.pipeline_text(self.rec.cfg, self.rec.db)
+        try:
+            extra = reports.metrics_text(self.rec.db, 7)
+        except Exception:  # noqa: BLE001
+            log.warning("Samaradorlik ko'rsatkichlari hisoblanmadi", exc_info=True)
+            extra = ""
+        if extra:
+            text += "\n\n" + extra
         for v in self.rec.cfg.open_vacancies():
             if reports.ranked(self.rec.db, v.slug, ("shortlisted",)):
                 text += "\n\n" + reports.shortlist_text(self.rec.cfg, self.rec.db, v.slug, 3)

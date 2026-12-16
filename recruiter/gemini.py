@@ -157,6 +157,21 @@ OVERLOADED = (500, 502, 503, 504)
 HEDGE_SECONDS = 40.0
 
 
+_FENCE_RE = re.compile(r"^\s*```[a-zA-Z]*\s*|\s*```\s*$")
+
+
+def repair_json(text: str) -> str | None:
+    """Model JSON'ni kod bloki (```json) ichida yoki oldi-ortida izoh bilan qaytarsa — eng tashqi {...} ni ajratadi.
+    Tuzatib bo'lmasa None."""
+    if not text:
+        return None
+    t = _FENCE_RE.sub("", text.strip())
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    return t[start:end + 1]
+
+
 # ======================================================================== backend
 class GeminiBackend:
     def __init__(self, api_key: str | None, rpm: int = 8, record: Callable[[str, str, int, int, int], None] | None = None,
@@ -314,6 +329,12 @@ class GeminiBackend:
         try:
             return schema.model_validate_json(text)
         except ValidationError as e:
+            fixed = repair_json(text)
+            if fixed is not None and fixed != text:
+                try:   # 2.5.0: ```json ... ``` yoki ortiqcha matn — tuzatib o'qiymiz, qayta (pullik) so'rov yubormaymiz
+                    return schema.model_validate_json(fixed)
+                except ValidationError:
+                    pass
             raise LLMError(f"Gemini javobi sxemaga mos kelmadi: {e}") from e
 
     async def text(self, *, model: str, system: str, messages: list[dict], purpose: str, max_tokens: int = 4000,

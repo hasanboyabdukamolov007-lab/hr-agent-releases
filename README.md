@@ -71,6 +71,19 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Nimaga sarflandi.** Bosh sahifadagi AI xarajati kartasida shu oy qaysi ishlarga qancha ketgani koʻrinadi.
 - **Keraksiz takroriy soʻrovlar yoʻq.** Agent javob bermaslikni tanlagan xabar (masalan, «rahmat») har daqiqada qayta AIʼga yuborilmaydi, javob yetkazilmasa qayta urinish 30 daqiqada bir. Reja «kutish» qadami hech narsa oʻzgarmasa AIʼni chaqirmaydi (3 soatda bir baribir tekshiradi). Kanallardagi tanish muallif posti va boshqa guruhlarga tarqatilgan bir xil post qayta tahlil qilinmaydi.
 
+### Tezlik, aniqlik va samaradorlik (2.5.0)
+
+- **Tezroq baza.** Koʻp soʻraladigan ustunlarga indekslar qoʻshildi, fon vazifasi har daqiqada butun bazani emas, faqat kerakli nomzodlarni oʻqiydi (javobsiz xabar, eslatma vaqti kelgan, chala baholash).
+- **Uzun suhbat arzonroq.** AIʼga suhbatning oxirgi 50 ta xabari yuboriladi, undan oldingi faktlar va test javoblari nomzod holatida baribir bor.
+- **Fayl va ovoz qayta oʻqilmaydi.** Bir xil rezyume yoki ovozli xabar qayta kelsa, avvalgi natija olinadi (AI chaqirilmaydi).
+- **Javob yoʻqolmaydi.** Tarmoq uzilsa xabar 3 martagacha qayta yuboriladi. Baribir ketmasa, tayyor javob saqlanadi va keyingi urinishda AIʼni qayta chaqirmay oʻsha yuboriladi.
+- **Aniqroq baholash.** Nomzod soʻzidan dalil keltirilmagan yuqori ball «maʼlumot yoʻq» darajasida hisoblanadi va kartochkada «dalilsiz» deb belgilanadi. AI ishonchi past boʻlib saralangan nomzodda «HR koʻrib chiqsin» izohi chiqadi. Baholash izohlari endi kartochkada koʻrinadi.
+- **Takroriy nomzod.** Telefon raqami bazadagi boshqa nomzodniki bilan bir xil boʻlsa, kartochkada «2×» belgisi va izoh chiqadi, rahbarga bir marta xabar boriladi.
+- **Kontakt yuborsa telefon darhol yoziladi.** Nomzod Telegramʼda oʻz kontaktini yuborsa, raqam AIʼsiz, aniq saqlanadi.
+- **AI javobidagi kichik xato tuzatiladi.** Gemini JSONʼni kod bloki ichida yoki izoh bilan qaytarsa, qayta (pullik) soʻrov yubormay tuzatib oʻqiladi.
+- **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
+- **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
+
 ## 24/7 ishlash
 
 ### 1-variant: o‘z kompyuteringizda (Windows)
