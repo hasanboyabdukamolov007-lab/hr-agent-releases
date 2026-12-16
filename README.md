@@ -84,6 +84,13 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
 - **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
 
+### Eʼlon adminlari bilan yozishma (2.6.2)
+
+- Agent yozgan kanal admini hech qachon nomzod deb qabul qilinmaydi, muzokara tugagan boʻlsa ham. Oldin xato nomzod boʻlib qolgan admin «Nomzod emas» bosqichiga oʻtadi.
+- Admin ketma-ket bir nechta xabar yozsa (tariflar, karta, izoh), agent hammasini oʻqib bitta javob beradi. Bir xil javobni qayta yozmaydi.
+- Toʻlov soʻrovida admin yuborgan karta raqami, karta egasi va chek (skrinshot) haqidagi izohi koʻrsatiladi. Rekvizit soʻrovdan keyin kelsa, HR menejeriga alohida yetkaziladi.
+- Toʻlov soʻrovi HRʼda turganda agent adminga faqat bir marta «HR menejerimiz koʻrib chiqyapti» deb yozadi, keyin qarorgacha jim turadi. `/tolamaymiz` dan keyin adminga boshqa javob yozilmaydi. Agent adminga oʻzi eslatma yubormaydi.
+
 ### Buyruqlar bosilganda nusxalanadi (2.6.1)
 
 Agent sizga yoki bosh HRʼga buyruq yozishni taklif qilganda (`/kanal_ok 1`, `/kanal_yoq 1`, `/suhbat 12 ertaga 15:00`, `/tasdiq` va h.k.), buyruq Telegramʼda monospace shriftda chiqadi: ustiga bossangiz nusxalanadi, keyin raqamini almashtirib yuborasiz. AI ishlatilmaydi.
