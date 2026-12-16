@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,13 @@ if TYPE_CHECKING:
 log = logging.getLogger("recruiter.adplace")
 
 ACTIVE = ("contacted", "offer", "paid")            # admin bilan muzokara davom etayotgan holatlar
+CLOSED = ("posted", "declined", "skipped")          # 2.6.2: muzokara tugagan — admin yozsa ham nomzod emas, AI yo'q
+HOLD_REPLY = ("Rahmat! Ma'lumotlarni HR menejerimizga yetkazdim, ko'rib chiqyapti. Qaror bo'lishi bilan o'zim "
+              "yozaman.")
+CARD_RE = re.compile(r"(?<![\d+])(?:\d[ \-]?){15,18}\d(?!\d)")
+HOLDER_RE = re.compile(r"(?:egasi|qabul\s*qiluvchi|oluvchi|получател\w*|владел\w*|ф\.?\s?и\.?\s?о|f\.?\s?i\.?\s?o|"
+                       r"holder|name)\s*[:\-–]?\s*\n?[^\w\n]*([^\W\d_][^\d\n:]{2,58})", re.I)
+RECEIPT_RE = re.compile(r"\bchek|skrinshot|screen\s?shot|квитанц|\bчек", re.I)
 JOB_RE = re.compile(r"vakansi|вакансi|ish\s*(?:o'?rni|kerak|bor|e'?lon)|ishga\s+(?:taklif|olamiz|kerak)|ish\s+haqi|"
                     r"maosh|oylik|ish\s+vaqti|работ|зарплат|оклад|требует|ищем|hiring|salary|резюме|rezyume", re.I)
 HANDLE_RE = re.compile(r"(?:@|t\.me/|telegram\.me/)([A-Za-z][A-Za-z0-9_]{3,31})\b")
@@ -192,6 +200,48 @@ async def contact_step(rec: "Recruiter", tg: Any, now: datetime | None = None) -
     return rec.db.update_ad_channel(ch["id"], status="contacted", admin_id=uid, meta=meta)
 
 
+# ------------------------------------------------------------------ to'lov rekvizitlari (AI'siz)
+def payment_details(text: str) -> dict:
+    """Admin xabaridagi to'lov ma'lumotlari: karta raqami, karta egasi, chek so'ralganmi."""
+    out: dict = {}
+    for m in CARD_RE.finditer(text or ""):
+        digits = re.sub(r"\D", "", m.group(0))
+        if 16 <= len(digits) <= 19:
+            out["card"] = " ".join(digits[i:i + 4] for i in range(0, len(digits), 4))
+            break
+    h = HOLDER_RE.search(text or "")
+    if h:
+        name = re.sub(r"\s+", " ", h.group(1)).strip(" .,-–*")
+        if len(name) >= 3:
+            out["holder"] = name[:60]
+    if RECEIPT_RE.search(text or ""):
+        out["receipt"] = True
+    return out
+
+
+def payment_lines(ch: dict) -> str:
+    pay = (ch.get("meta") or {}).get("payment") or {}
+    if not pay.get("card") and not pay.get("holder"):
+        return "To'lov rekvizitlari: admin hali yubormadi — yuborsa, darhol yetkazaman."
+    lines = ["To'lov rekvizitlari (admin yubordi):"]
+    if pay.get("card"):
+        lines.append(f"Karta: {pay['card']}")
+    if pay.get("holder"):
+        lines.append(f"Karta egasi: {pay['holder']}")
+    if pay.get("receipt"):
+        lines.append(f"Admin to'lovdan keyin chekni (skrinshot) {ch['admin'] or 'adminga'} ga yuborishni so'radi.")
+    return "\n".join(lines)
+
+
+def _same_reply(reply: str, hist: list[dict]) -> bool:
+    """Agent shu mazmunni oxirgi javoblarida allaqachon aytganmi (takror yozmaslik uchun)."""
+    def norm(t: str) -> str:
+        return re.sub(r"[\W_]+", " ", t.lower()).strip()
+    r = norm(reply)
+    return any(SequenceMatcher(None, r, norm(h["text"])).ratio() > 0.8
+               for h in [h for h in hist if h["role"] == "agent"][-3:])
+
+
 # ------------------------------------------------------------------ admin javobi
 def admin_system(rec: "Recruiter", ch: dict) -> str:
     return (f"Sen {rec.cfg.company.name} kompaniyasining HR yordamchisisan va «{ch['title'] or ch['ref']}» ({ch['ref']}) "
@@ -199,7 +249,7 @@ def admin_system(rec: "Recruiter", ch: dict) -> str:
             f"({_vacancy_title(rec, ch)}) joylashtirish haqida yozishyapsan. Holat: {STATUS_UZ.get(ch['status'])}.\n"
             "Qoidalar: qisqa va xushmuomala yoz, admin tilida. Narx va shartlarni (muddat, pin, takror, to'lov usuli) "
             "aniqlashtir. To'lovni HR menejeri qiladi — o'zing to'lov va'da qilma, to'langanini aytma, karta yoki parol "
-            "so'rama va berma, savdolashib bahslashma. Narx aytilsa: «Rahmat, HR menejerimizga yetkazaman, to'lovdan "
+            "so'rama va berma, karta raqamini qayta yozma, savdolashib bahslashma. Narx aytilsa: «Rahmat, HR menejerimizga yetkazaman, to'lovdan "
             "keyin e'lon matnini yuboraman» degan mazmunda javob ber. Kompaniya haqidagi maxfiy ma'lumotni aytma. "
             "Faqat JSON maydonlarini to'ldir.")
 
@@ -210,7 +260,7 @@ def payment_request(rec: "Recruiter", ch: dict, last_text: str) -> str:
             f"{'guruhiga' if ch['kind'] == 'group' else 'kanaliga'} joylash — nomzodlar oqimini oshirish uchun.\n"
             f"Kanal: {ch['members']} a'zo, kuniga ~{ch['posts_per_day']:g} post, {round(ch['job_share'] * 100)}% ish "
             f"e'lonlari.\nNarx: {ch['price'] or '—'}" + (f"\nShartlar: {ch['terms']}" if ch["terms"] else "") +
-            f"\nAdmin: {ch['admin']}\nAdmin xabari: «{short(last_text, 600)}»\n"
+            f"\nAdmin: {ch['admin']}\nAdmin xabari: «{short(last_text, 600)}»\n" + payment_lines(ch) + "\n"
             "⚠️ To'lashdan oldin bu odam haqiqatan kanal admini ekanini (kanal tavsifidagi kontakt) tekshiring.\n"
             f"To'lagach: /tolandi {ch['id']} — adminga e'lon matnini yuboraman. Kerak emas: /tolamaymiz {ch['id']}")
 
@@ -224,7 +274,27 @@ async def on_admin_message(rec: "Recruiter", tg: Any, ch: dict, text: str,
     meta = dict(ch["meta"])
     hist = list(meta.get("history") or [])[-10:]
     hist.append({"role": "admin", "text": text[:2000], "at": n.isoformat(timespec="seconds")})
-    meta["history"], meta["turns"] = hist[-12:], int(meta.get("turns", 0)) + 1
+    meta["history"] = hist[-12:]
+    pay_old = dict(meta.get("payment") or {})
+    pay_new = {**pay_old, **payment_details(text)}
+    meta["payment"] = pay_new
+    if ch["status"] in CLOSED:      # qaror allaqachon aytilgan — javob yo'q, nomzod sifatida ham qabul qilinmaydi
+        rec.db.update_ad_channel(ch["id"], meta=meta)
+        return None
+    if ch["status"] == "offer":     # to'lov so'rovi HR'da — qaror bo'lguncha AI yo'q, adminga bir marta kutish javobi
+        reply = None if meta.get("hold_sent") else HOLD_REPLY
+        if reply:
+            meta["hold_sent"] = True
+            hist.append({"role": "agent", "text": reply, "at": n.isoformat(timespec="seconds")})
+            meta["history"] = hist[-12:]
+        ch = rec.db.update_ad_channel(ch["id"], meta=meta)  # type: ignore[assignment]
+        if pay_new != pay_old and (pay_new.get("card") or pay_new.get("holder")):
+            await rec.notify_head_hr(f"💳 To'lov so'rovi #{ch['id']} ({ch['ref']}) — admin rekvizit yubordi.\n"
+                                     + payment_lines(ch) +
+                                     "\n⚠️ To'lashdan oldin bu odam haqiqatan kanal admini ekanini tekshiring.\n"
+                                     f"To'lagach: /tolandi {ch['id']} · Kerak emas: /tolamaymiz {ch['id']}")
+        return reply
+    meta["turns"] = int(meta.get("turns", 0)) + 1
     ch = rec.db.update_ad_channel(ch["id"], meta=meta)  # type: ignore[assignment]
     if meta["turns"] > MAX_ADMIN_TURNS or rec.llm.blocked():
         if meta["turns"] == MAX_ADMIN_TURNS + 1:
@@ -267,10 +337,15 @@ async def on_admin_message(rec: "Recruiter", tg: Any, ch: dict, text: str,
                                  + (f" — {meta['link']}" if meta.get("link") else "")
                                  + ". Shu kanaldan kelgan nomzodlar alohida hisoblanadi (/reklama).")
     reply = out.reply.strip()
+    if reply and _same_reply(reply, hist):
+        reply = ""                  # 2.6.2: bir xil javobni qayta yozmaymiz
+    if reply and upd.get("status") == "offer":
+        meta["hold_sent"] = True    # "HR'ga yetkazaman" allaqachon aytildi
     if reply:
         hist.append({"role": "agent", "text": reply, "at": n.isoformat(timespec="seconds")})
         meta["history"] = hist[-12:]
-        rec.db.update_ad_channel(ch["id"], meta=meta)
+    rec.db.update_ad_channel(ch["id"], meta={**ch["meta"], **{k: meta[k] for k in ("history", "hold_sent")
+                                                              if k in meta}})
     return reply or None
 
 
@@ -312,11 +387,13 @@ async def paid(rec: "Recruiter", tg: Any, aid: int, by: str = "") -> str:
              "Adminga e'lon matni yuborilmadi — uni o'zingiz yuboring:\n\n" + body))
 
 
-async def skip(rec: "Recruiter", tg: Any, aid: int, *, notify_admin: bool) -> str:
+async def skip(rec: "Recruiter", tg: Any, aid: int, *, notify_admin: bool, by: str = "") -> str:
     ch = rec.db.get_ad_channel(aid)
     if not ch:
         return f"#{aid} kanal topilmadi."
-    rec.db.update_ad_channel(aid, status="skipped")
+    rec.db.update_ad_channel(aid, status="skipped", meta={**ch["meta"], "skipped_by": by,
+                                                           "skipped_at": datetime.now(timezone.utc).isoformat(
+                                                               timespec="seconds")})
     if notify_admin and tg is not None and ch["status"] in ACTIVE and ch["admin"]:
         try:
             await tg.send_admin(ch["admin_id"] or ch["admin"], "Rahmat, javobingiz uchun! Hozircha shu kanalda e'lon "
@@ -427,10 +504,10 @@ async def command(rec: "Recruiter", text: str, *, by: str = "owner") -> str | No
         return (f"✅ #{aid} {ch['ref']}: adminiga ish vaqtida yozib, narx va shartlarni so'rayman. Narx kelsa, "
                 "to'lovni HR menejeridan so'rayman.")
     if cmd == "/kanal_yoq":
-        return await skip(rec, tg, aid, notify_admin=False)
+        return await skip(rec, tg, aid, notify_admin=False, by=by)
     if cmd == "/tolandi":
         return await paid(rec, tg, aid, by=by)
-    return await skip(rec, tg, aid, notify_admin=True)   # /tolamaymiz
+    return await skip(rec, tg, aid, notify_admin=True, by=by)   # /tolamaymiz
 
 
 # ------------------------------------------------------------------ fon vazifasi

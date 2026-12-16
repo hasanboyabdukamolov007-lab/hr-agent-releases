@@ -285,8 +285,8 @@ class TelegramAgent:
             if self._is_head_hr(sender):
                 await self._on_head_hr(event, sender)
                 return
-            ad = self.rec.db.find_ad_admin(sender.id, sender.username, adplace.ACTIVE)
-            if ad is not None and self.rec.db.find_candidate("telegram", sender.id) is None:
+            ad = self.ad_admin_channel(sender)
+            if ad is not None:
                 await self._on_ad_admin(event, sender, ad)     # 2.6.0: e'lon joylash bo'yicha kanal admini
                 return
             await self._on_candidate(event, sender)
@@ -729,13 +729,52 @@ class TelegramAgent:
         await self.client.send_message(ent, text, link_preview=False)
         return int(ent.id)
 
+    def ad_admin_channel(self, sender: User) -> dict | None:
+        """2.6.2: biz yozgan kanal admini — muzokara tugagan bo'lsa ham nomzod oqimiga tushmaydi.
+        ID bo'yicha topilsa (agent o'zi yozgan) — har doim admin. Faqat username bo'yicha — nomzod bo'lmasa."""
+        db = self.rec.db
+        ad = db.find_ad_admin(sender.id, None, adplace.ACTIVE + adplace.CLOSED)
+        if ad is not None:
+            return ad
+        ad = db.find_ad_admin(None, sender.username, adplace.ACTIVE)
+        if ad is not None and db.find_candidate("telegram", sender.id) is None:
+            return ad
+        return None
+
+    AD_QUIET = 20.0   # s: admin ketma-ket yozsa (narx, karta, izoh) — hammasiga bitta javob
+
     async def _on_ad_admin(self, event, sender: User, ch: dict) -> None:
         text = (event.raw_text or "").strip()
         if not text:
             return
-        reply = await adplace.on_admin_message(self.rec, self, ch, text)
-        if reply:
-            await event.respond(reply, link_preview=False)
+        if not hasattr(self, "_ad_buf"):
+            self._ad_buf: dict[int, list[str]] = {}
+            self._ad_last: dict[int, float] = {}
+            self._ad_tasks: dict[int, asyncio.Task] = {}
+        cand = self.rec.db.find_candidate("telegram", sender.id)
+        if cand is not None and cand["stage"] != "not_candidate":   # oldin xato nomzod bo'lib qolgan bo'lsa
+            self.rec.db.set_stage(cand["id"], "not_candidate", f"e'lon kanali admini ({ch['ref']})")
+            self.rec.db.update_candidate(cand["id"], ai_paused=True)
+        key = int(ch["id"])
+        self._ad_buf.setdefault(key, []).append(text)
+        self._ad_last[key] = time.monotonic()
+        task = self._ad_tasks.get(key)
+        if task is None or task.done():
+            self._ad_tasks[key] = asyncio.create_task(self._ad_flush(key, sender))
+
+    async def _ad_flush(self, key: int, peer) -> None:
+        try:
+            while (wait := self.AD_QUIET - (time.monotonic() - self._ad_last[key])) > 0:
+                await asyncio.sleep(wait)
+            texts = self._ad_buf.pop(key, [])
+            ch = self.rec.db.get_ad_channel(key)
+            if not texts or ch is None:
+                return
+            reply = await adplace.on_admin_message(self.rec, self, ch, "\n\n".join(texts))
+            if reply:
+                await self.client.send_message(peer, reply, link_preview=False)
+        except Exception:  # noqa: BLE001
+            log.exception("Kanal admini xabarini qayta ishlashda xato")
 
     async def outreach_step(self) -> None:
         """Topilgan va tasdiqlangan nomzodlarga birinchi xabar (kunlik limit, tasodifiy pauza bilan)."""

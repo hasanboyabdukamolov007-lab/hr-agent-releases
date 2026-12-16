@@ -588,8 +588,8 @@ def test_admin_decline_and_turn_limit(rec):
     run(adplace.on_admin_message(rec, tg, ch, "Reklama olmaymiz", n))
     assert rec.db.get_ad_channel(ch["id"])["status"] == "declined" and "qabul qilmadi" in rec.notes[-1]
     calls = _llm(rec, _reply(reply="ok"))
-    ch = rec.db.update_ad_channel(ch["id"], meta={**rec.db.get_ad_channel(ch["id"])["meta"],
-                                                  "turns": adplace.MAX_ADMIN_TURNS})
+    ch = rec.db.update_ad_channel(ch["id"], status="contacted",   # 2.6.2: rad etilgan kanalga AI umuman yozmaydi
+                                  meta={**rec.db.get_ad_channel(ch["id"])["meta"], "turns": adplace.MAX_ADMIN_TURNS})
     assert run(adplace.on_admin_message(rec, tg, ch, "yana savol", n)) is None and not calls
     assert "uzaydi" in rec.notes[-1]
 
