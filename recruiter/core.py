@@ -96,7 +96,8 @@ class Recruiter:
         db = DB(settings.db_path)
         llm = LLM(settings.model, settings.fast_model, db, gemini_key=settings.gemini_api_key,
                   gemini_rpm=settings.gemini_rpm, key_loader=settings.refresh_gemini_key,
-                  daily_budget=settings.daily_budget_usd)
+                  daily_budget=settings.daily_budget_usd, key_lookup=settings.provider_key,
+                  base_urls=settings.base_urls, max_task_usd=settings.max_task_usd)
         return cls(settings, cfg, db, llm)
 
     def set_report_lang(self, lang: str) -> None:

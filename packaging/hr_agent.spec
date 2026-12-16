@@ -18,6 +18,13 @@ datas += collect_data_files("telethon")
 hidden = collect_submodules("recruiter") + collect_submodules("uvicorn") + ["webview", "pystray", "pystray._win32", "PIL.Image", "PIL.ImageDraw"]
 binaries = []
 
+# 2.7.0: Claude (Anthropic) SDK va kalit shifrlash — kodda kechiktirib import qilinadi, shuning uchun aniq yig'iladi.
+for _mod in ("anthropic", "cryptography"):
+    _d, _b, _h = collect_all(_mod)
+    datas += _d
+    binaries += _b
+    hidden += _h
+
 # Jonli qo'ng'iroqlar (ixtiyoriy): ntgcalls DLL, py-tgcalls, google-genai. O'rnatilmagan bo'lsa — o'tkazib yuboriladi.
 for _mod in ("ntgcalls", "pytgcalls", "google.genai"):
     try:

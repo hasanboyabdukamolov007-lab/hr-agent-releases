@@ -5,6 +5,10 @@ source:
 - "google"   — Google'ning rasmiy narx sahifasida ko'rilgan (https://ai.google.dev/gemini-api/docs/pricing)
 - "press"    — rasmiy sahifada topilmadi; Google sahifasiga tayangan mustaqil manbalardan (aniq emas)
 - "estimate" — hech qayerda e'lon qilinmagan; o'xshash modeldan taxmin (masalan, audio kirish = matn × 2)
+- "official" — boshqa provayderning (OpenAI, Anthropic, DeepSeek, ...) rasmiy narx sahifasida ko'rilgan (3.0)
+
+Boshqa provayderlar modellari "provayder:model" kaliti bilan (recruiter/providers/catalog.py). Ular uchun
+OTHER_CHECKED sanasi — narxlar o'sha kuni rasmiy sahifadan qayta tekshirilgan.
 
 Panel bepul tarifda ham shu narxlar bilan "agar pullik bo'lsa qancha bo'lardi" deb ko'rsatadi.
 Narx o'zgarsa — shu faylni yangilang (PRICES va PRICE_CHANGES).
@@ -16,9 +20,17 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 CHECKED = "2026-12-15"
+OTHER_CHECKED = "2026-12-16"
 SOURCES = {
     "google": "https://ai.google.dev/gemini-api/docs/pricing",
+    "openai": "https://developers.openai.com/api/docs/pricing",
+    "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "deepseek": "https://api-docs.deepseek.com/quick_start/pricing",
+    "mistral": "https://docs.mistral.ai/inference/pricing",
+    "xai": "https://docs.grok.com/developers/models",
+    "groq": "https://console.groq.com/docs/models",
 }
+CONFIRMED_SOURCES = {"google", "official"}
 
 
 @dataclass(frozen=True)
@@ -28,11 +40,11 @@ class Price:
     audio_in: float | None = None   # audio kirish (ovozli xabar, qo'ng'iroqda eshitish)
     audio_out: float | None = None  # audio chiqish (TTS, qo'ng'iroqda gapirish)
     cached: float | None = None     # keshdan o'qilgan kirish
-    source: str = "google"          # google | press | estimate
+    source: str = "google"          # google | official | press | estimate
 
     @property
     def confirmed(self) -> bool:
-        return self.source == "google"
+        return self.source in CONFIRMED_SOURCES
 
 
 _FLASH_38 = Price(0.75, 3.75, audio_in=1.50, cached=0.075, source="press")
@@ -60,6 +72,37 @@ PRICES: dict[str, Price] = {
     "gemini-4-live": _LIVE,
     "gemini-3.1-flash-live-preview": replace(_LIVE, source="google"),
     "gemini-2.5-flash-native-audio-preview-12-2025": Price(0.50, 2.00, audio_in=3.00, audio_out=12.00),
+    # --- boshqa provayderlar (3.0): Standard tarif, qisqa kontekst; tekshirilgan: OTHER_CHECKED
+    # OpenAI — developers.openai.com/api/docs/pricing
+    "openai:gpt-6-luna": Price(0.10, 0.50, cached=0.01, source="official"),
+    "openai:gpt-6.1-terra": Price(1.00, 5.00, cached=0.05, source="official"),
+    "openai:gpt-6.2-sol": Price(2.00, 10.00, cached=0.10, source="official"),
+    "openai:gpt-6.1-sol": Price(2.00, 10.00, cached=0.10, source="official"),
+    "openai:gpt-6-sol": Price(2.00, 10.00, cached=0.20, source="official"),
+    "openai:gpt-6.3-astra": Price(8.00, 40.00, cached=0.40, source="official"),
+    "openai:gpt-5.6-luna": Price(0.20, 1.20, cached=0.02, source="official"),
+    "openai:gpt-5.6-terra": Price(2.00, 12.00, cached=0.20, source="official"),
+    "openai:gpt-5.6-sol": Price(5.00, 30.00, cached=0.50, source="official"),
+    "openai:gpt-5.5": Price(5.00, 30.00, cached=0.50, source="official"),
+    "openai:gpt-5.4": Price(2.50, 15.00, cached=0.25, source="official"),
+    # Anthropic — platform.claude.com/docs/en/about-claude/pricing (Haiku: so'rov ≤100K token narxi)
+    "anthropic:claude-haiku-5-5": Price(0.10, 0.50, cached=0.01, source="official"),
+    "anthropic:claude-sonnet-5-5": Price(2.00, 10.00, cached=0.10, source="official"),
+    "anthropic:claude-opus-5-5": Price(4.00, 20.00, cached=0.20, source="official"),
+    # DeepSeek — api-docs.deepseek.com (kunduzgi, ya'ni yuqoriroq narx; kechasi ikki baravar arzon)
+    "deepseek:deepseek-flash": Price(0.30, 1.20, cached=0.006, source="official"),
+    "deepseek:deepseek-v4-pro": Price(1.32, 3.96, cached=0.044, source="official"),
+    # Mistral — docs.mistral.ai/inference/pricing
+    "mistral:mistral-large-4-0": Price(0.70, 2.10, source="official"),
+    "mistral:mistral-large": Price(0.70, 2.10, source="official"),
+    # xAI — docs.grok.com/developers/models (200K tokengacha)
+    "xai:grok-4.7": Price(2.00, 6.00, cached=0.50, source="official"),
+    "xai:grok-4.6": Price(2.00, 6.00, cached=0.50, source="official"),
+    "xai:grok-4.5": Price(2.00, 6.00, cached=0.30, source="official"),
+    "xai:grok-4.3": Price(1.25, 2.50, cached=0.20, source="official"),
+    # Groq — console.groq.com/docs/models
+    "groq:openai/gpt-oss-120b": Price(0.33, 0.71, source="official"),
+    "groq:openai/gpt-oss-20b": Price(0.17, 0.36, source="official"),
 }
 
 # Sana bo'yicha narx o'zgarishi: shu kundan (UTC) boshlab yangi narx. Google 3.6–3.8 Flash narxini 2027-01-01 dan
@@ -183,6 +226,6 @@ def summary(rows: list[dict], *, today: date, month_start: date) -> dict:
     out["by_purpose"] = [{"purpose": k, "usd": round(v[0], 3), "requests": v[1]}
                          for k, v in sorted(by_purpose.items(), key=lambda kv: -kv[1][0])]
     out["call_minutes"] = round(out["call_minutes"], 1)
-    out["estimated"] = sorted(m for m, s in out["models"].items() if s != "google")
+    out["estimated"] = sorted(m for m, s in out["models"].items() if s not in CONFIRMED_SOURCES)
     out["checked"] = CHECKED
     return out

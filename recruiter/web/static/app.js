@@ -1576,11 +1576,11 @@ const cardSec = (title, sub, body) => `<div class="card"><div class="card-h"><di
 
 function setAI(el, st) {
   const ai = st.ai;
-  const FIELDS = [["model", "ai-model", "ai.model", "ai.model_hint"], ["chat_model", "ai-chat", "ai.chat_model", "ai.chat_hint"],
-    ["tts_model", "ai-tts", "ai.tts_model", "ai.tts_hint"], ["stt_model", "ai-stt", "ai.stt_model", "ai.stt_hint"]];
+  // 3.0: asosiy va suhbat modeli «Model tanlash» kartasida (istalgan provayder); bu yerda faqat Gemini ovoz modellari.
+  const FIELDS = [["tts_model", "ai-tts", "ai.tts_model", "ai.tts_hint"], ["stt_model", "ai-stt", "ai.stt_model", "ai.stt_hint"]];
   const mrow = ([f, id, lk, hk]) => `<div class="mrow" data-f="${f}"><div><b>${t(lk)}</b><div class="hint">${t(hk)} · ${t("ai.default")}: ${esc(ai.defaults[f])}</div><div class="st" id="${id}-st"></div></div>
     <div><input class="input" id="${id}" list="${id}-list" value="${esc(ai[f])}" spellcheck="false" autocomplete="off"><datalist id="${id}-list"></datalist></div></div>`;
-  el.innerHTML = cardSec(t("ai.title"), t("ai.sub"), `
+  el.innerHTML = `<div id="pv-box"></div><div id="pv-pick"></div>` + cardSec(t("ai.title"), t("ai.sub"), `
     <label class="f" for="ai-key">${t("ai.key")}<span class="hint">${ai.has_key ? t("ai.key_saved") : t("ai.key_hint")}</span></label>
     <div class="keyrow"><input class="input grow" id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${ai.has_key ? "••••••••••••••••••••" : t("ai.key_ph")}">
       <button class="btn" id="ai-eye" type="button" title="${t("ai.show")}">${icon("eye").replace("<svg", '<svg width="16" height="16"')}</button>
@@ -1591,8 +1591,8 @@ function setAI(el, st) {
     <details class="more"><summary>${t("ai.more_section")}</summary><div class="grid2" style="margin-top:12px">
       <label class="f">${t("ai.report_lang")}<span class="hint">${t("ai.report_lang_hint")}</span><select class="input" id="ai-lang">${["uz", "uz_cyrl", "ru", "en"].map((l) => opt(l, t("lang." + l), l === ai.report_lang)).join("")}</select></label>
       <label class="f">${t("ai.rpm")}<span class="hint">${t("ai.rpm_hint")}</span><input class="input" id="ai-rpm" type="number" min="1" max="1000" value="${esc(ai.rpm || "")}"></label></div></details>
-    <label class="f" style="max-width:340px">${t("ai.budget")}<span class="hint">${t("ai.budget_hint")}</span><input class="input" id="ai-budget" type="number" min="0" max="99999" step="0.5" placeholder="${t("ai.budget_none")}" value="${ai.daily_budget > 0 ? esc(ai.daily_budget) : ""}"></label>
     <div class="small faint">${t("ai.note")}</div>`);
+  setProviders($("#pv-box", el), $("#pv-pick", el), ai);
   const models = () => Object.fromEntries(FIELDS.map(([f, id]) => [f, $("#" + id).value.trim()]));
   $("#ai-eye").onclick = () => { const k = $("#ai-key"); k.type = k.type === "password" ? "text" : "password"; };
   const showCheck = (r) => {
@@ -1621,7 +1621,7 @@ function setAI(el, st) {
     if (r.models && r.models.length) {
       const text = r.models.filter((m) => !m.includes("tts") && !/embedding|image|live|native-audio|robotics|computer-use/.test(m));
       const tts = r.models.filter((m) => m.includes("tts"));
-      for (const id of ["ai-model", "ai-chat", "ai-stt"]) $(`#${id}-list`).innerHTML = text.map((m) => `<option value="${esc(m)}">`).join("");
+      for (const id of ["ai-stt"]) $(`#${id}-list`).innerHTML = text.map((m) => `<option value="${esc(m)}">`).join("");
       $("#ai-tts-list").innerHTML = tts.map((m) => `<option value="${esc(m)}">`).join("");
     }
   };
@@ -1634,13 +1634,124 @@ function setAI(el, st) {
   $("#ai-test").onclick = (e) => runCheck(e.currentTarget, $("#ai-key").value.trim());
   $("#ai-save").onclick = async (e) => {
     const btn = e.currentTarget, key = $("#ai-key").value.trim();
-    const body = {...models(), report_lang: $("#ai-lang").value, rpm: +$("#ai-rpm").value || null, daily_budget: Math.max(0, +$("#ai-budget").value || 0)};
+    const body = {...models(), report_lang: $("#ai-lang").value, rpm: +$("#ai-rpm").value || null};
     if (key) body.api_key = key;
     if (!(await act(btn, () => api("/api/settings/ai", {body})))) return;
     $("#ai-key").value = ""; $("#ai-key").placeholder = "••••••••••••••••••••";
     toast(t("common.saved"), "ok");
     await runCheck(btn, "");
     refreshStatus();
+    setProviders($("#pv-box", el), $("#pv-pick", el), ai);
+  };
+}
+
+// 3.0: istalgan AI provayder kaliti, eng arzon modelni avtomatik tanlash, chegaralar.
+// Kalitning o'zi brauzerga hech qachon qaytmaydi: faqat bor-yo'qligi va oxirgi 4 belgisi.
+async function setProviders(box, pickBox, ai) {
+  let P;
+  try { P = await api("/api/settings/providers"); } catch (e) { box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  const pname = (p) => p.id === "custom" ? t("pv.name_custom") : p.name;
+  const pvModels = {};   // tekshiruvda provayder qaytargan modellar (OpenRouter, o'z serveringiz)
+  const money = (v) => v == null ? "—" : "$" + (+v < 0.1 ? (+v).toFixed(3) : (+v).toFixed(2));
+  const byId = Object.fromEntries(P.providers.flatMap((p) => p.models.map((m) => [m.id, {...m, prov: p}])));
+  const label = (id) => { const m = byId[id]; if (m) return `${pname(m.prov)} · ${m.name}`;
+    const pr = P.providers.find((p) => id.startsWith(p.id + ":")); return pr ? `${pname(pr)} · ${id.slice(pr.id.length + 1)}` : id; };
+  const mtable = (p) => !p.models.length ? `<div class="hint">${t("pv.models_any")}</div>` : `<table class="t pv-t"><thead><tr><th>${t("pv.model")}</th><th>${t("pv.tier")}</th><th>${t("pv.in")}</th><th>${t("pv.out")}</th></tr></thead><tbody>${
+    p.models.map((m) => `<tr><td><code>${esc(m.name)}</code>${m.vision ? ` <span class="badge">${t("pv.vision")}</span>` : ""}</td><td>${t("pv.tier_" + m.tier)}</td>
+      <td>${money(m.in)}</td><td>${money(m.out)}${m.in != null && !m.confirmed ? ` <span class="badge warn" title="${t("pv.unconfirmed_t")}">${t("pv.unconfirmed")}</span>` : ""}</td></tr>`).join("")}</tbody></table>
+    <div class="hint small">${t("pv.per_m", {date: esc(P.checked)})}</div>`;
+  const pnote = (p) => { const k = "pv.note_" + p.id; return t(k) === k ? p.note : t(k); };
+  const status = (p) => p.has_key ? `<span class="badge ok">✓ ${t("pv.saved")} ${esc(p.masked)}</span>` : `<span class="badge">${t("pv.no_key")}</span>`;
+  const row = (p) => `<details class="prov" data-p="${esc(p.id)}"><summary><b>${esc(pname(p))}</b>${status(p)}<span class="grow"></span>${p.models.length ? `<span class="small faint">${t("pv.models_n", {n: p.models.length})}</span>` : ""}</summary><div class="prov-b">
+    ${pnote(p) ? `<div class="hint">${esc(pnote(p))}</div>` : ""}
+    ${p.id === "gemini" ? `<div class="notice">${t("pv.gemini_below")}</div>` : `
+    <label class="f">${t("ai.key")}<span class="hint">${p.has_key ? t("ai.key_saved") : t("pv.key_hint")}</span></label>
+    <div class="keyrow"><input class="input grow pv-key" type="password" autocomplete="off" spellcheck="false" placeholder="${p.has_key ? esc(p.masked) : t("pv.key_ph")}"></div>
+    ${p.id === "custom" ? `<label class="f">${t("pv.base_url")}<span class="hint">${t("pv.base_url_hint")}</span><input class="input pv-url" spellcheck="false" placeholder="https://…/v1" value="${esc(p.base_url || "")}"></label>` : ""}
+    <div class="actions"><button class="btn primary pv-save">${t("ai.save_check")}</button><button class="btn pv-test">${t("ai.test_only")}</button>${p.has_key ? `<button class="btn ghost pv-del">${t("pv.delete")}</button>` : ""}</div>
+    <div class="pv-check"></div>`}
+    <div class="row">${p.key_url ? `<a class="btn sm" href="${esc(p.key_url)}" target="_blank" rel="noopener">${t("ai.get_key")} ↗</a>` : ""}${p.pricing_url ? `<a class="btn sm" href="${esc(p.pricing_url)}" target="_blank" rel="noopener">${t("pv.prices")} ↗</a>` : ""}</div>
+    ${mtable(p)}</div></details>`;
+  const keyed = P.providers.filter((p) => p.has_key).length;
+  box.innerHTML = cardSec(t("pv.title"), t("pv.sub"), `<div class="hint">${t("pv.count", {n: keyed, all: P.providers.length})}</div>
+    <div class="provs">${P.providers.map(row).join("")}</div><div class="small faint">${t("pv.privacy")}</div>`);
+  const showCheck = (d, r) => {
+    const out = $(".pv-check", d);
+    if (!r) { out.innerHTML = `<div class="check wait"><div class="hd"><span class="ic">…</span><div class="grow"><div class="ttl">${t("ai.checking")}</div></div></div></div>`; return; }
+    if (r.ok) { out.innerHTML = `<div class="check ok" role="status"><div class="hd"><span class="ic">✓</span><div class="grow"><div class="ttl">${t("pv.ok_title")}</div><div class="why">${t("ai.ok_sub", {n: r.models.length})}${r.source === "typed" ? " " + t("ai.ok_typed") : ""}</div></div></div></div>`; return; }
+    const k = "pv.e_" + r.code, why = t(k) === k ? t("pv.e_unknown") : t(k);
+    out.innerHTML = `<div class="check bad" role="alert"><div class="hd"><span class="ic">!</span><div class="grow"><div class="ttl">${t("ai.bad_title")}</div><div class="why">${esc(why)}</div>${r.detail ? `<div class="g">${t("pv.says")}: ${esc(r.detail)}</div>` : ""}</div></div></div>`;
+  };
+  const test = async (d, btn, typed) => {
+    showCheck(d, null);
+    const url = $(".pv-url", d);
+    const r = await act(btn, () => api(`/api/settings/providers/${d.dataset.p}/test`, {body: {...(typed ? {api_key: typed} : {}), ...(url ? {base_url: url.value.trim()} : {})}}));
+    if (r && r.ok && r.models.length) { pvModels[d.dataset.p] = r.models; fillList(); }
+    if (r) showCheck(d, r); else $(".pv-check", d).innerHTML = "";
+  };
+  const reload = () => { setProviders(box, pickBox, ai); refreshStatus(); };
+  $$("details.prov", box).forEach((d) => {
+    if (d.dataset.p === "gemini") return;
+    $(".pv-test", d).onclick = (e) => test(d, e.currentTarget, $(".pv-key", d).value.trim());
+    $(".pv-save", d).onclick = async (e) => {
+      const key = $(".pv-key", d).value.trim(), url = $(".pv-url", d), body = {};
+      if (key) body.api_key = key;
+      if (url) body.base_url = url.value.trim();
+      if (!Object.keys(body).length) { toast(t("pv.nothing"), "bad"); return; }
+      if (!(await act(e.currentTarget, () => api(`/api/settings/providers/${d.dataset.p}`, {body})))) return;
+      toast(t("common.saved"), "ok");
+      await test(d, e.currentTarget, "");
+      reload();
+    };
+    const del = $(".pv-del", d);
+    if (del) del.onclick = async (e) => {
+      if (!confirm(t("pv.delete_q"))) return;
+      if (await act(e.currentTarget, () => api(`/api/settings/providers/${d.dataset.p}`, {body: {api_key: ""}}), t("pv.deleted"))) reload();
+    };
+  });
+  // Model tanlash: "auto" — kalit bor provayderlar ichidan eng arzoni; yoki aniq model.
+  const options = (cur, role) => {
+    const auto = P.auto[role];
+    let html = opt("auto", auto ? t("pv.auto_is", {m: label(auto)}) : t("pv.auto_none"), cur === "auto");
+    let seen = cur === "auto";
+    for (const p of P.providers) {
+      if (!p.models.length) continue;
+      html += `<optgroup label="${esc(pname(p))}${p.has_key ? "" : " — " + t("pv.no_key")}">` + p.models.map((m) => {
+        if (m.id === cur) seen = true;
+        return `<option value="${esc(m.id)}"${m.id === cur ? " selected" : ""}${!p.has_key && m.id !== cur ? " disabled" : ""}>${esc(m.name)} · ${money(m.in)} / ${money(m.out)}</option>`;
+      }).join("") + "</optgroup>";
+    }
+    for (const p of P.providers.filter((x) => !x.models.length && x.has_key))
+      html += `<optgroup label="${esc(pname(p))}">${opt("__type:" + p.id, t("pv.type_model"), false)}</optgroup>`;
+    if (!seen && cur) html = opt(cur, label(cur), true) + html;
+    return html;
+  };
+  pickBox.innerHTML = cardSec(t("pv.pick_title"), t("pv.pick_sub"), `<div class="grid2">
+    <label class="f">${t("ai.model")}<span class="hint">${t("pv.main_hint")}</span><select class="input" id="pv-main">${options(P.model || "auto", "main")}</select><input class="input hidden" id="pv-main-x" list="pv-ml" spellcheck="false" placeholder="${t("pv.type_ph")}"></label>
+    <label class="f">${t("ai.chat_model")}<span class="hint">${t("pv.fast_hint")}</span><select class="input" id="pv-fast">${options(P.chat_model || "auto", "fast")}</select><input class="input hidden" id="pv-fast-x" list="pv-ml" spellcheck="false" placeholder="${t("pv.type_ph")}"></label>
+    <label class="f">${t("ai.budget")}<span class="hint">${t("ai.budget_hint")}</span><input class="input" id="pv-budget" type="number" min="0" max="99999" step="0.5" placeholder="${t("ai.budget_none")}" value="${ai.daily_budget > 0 ? esc(ai.daily_budget) : ""}"></label>
+    <label class="f">${t("pv.task_cap")}<span class="hint">${t("pv.task_cap_hint")}</span><input class="input" id="pv-cap" type="number" min="0" max="99999" step="0.01" placeholder="${t("ai.budget_none")}" value="${P.max_task_usd > 0 ? esc(P.max_task_usd) : ""}"></label></div>
+    <div class="actions"><button class="btn primary" id="pv-pick-save">${t("common.save")}</button></div>
+    <datalist id="pv-ml"></datalist><div class="small faint">${t("pv.voice_note")}</div>`);
+  function fillList() { const dl = $("#pv-ml"); if (dl) dl.innerHTML = [...new Set(Object.values(pvModels).flat())].slice(0, 500).map((m) => `<option value="${esc(m)}">`).join(""); }
+  fillList();
+  // OpenRouter / o'z serveringiz: model nomi qo'lda yoziladi (provayder:model).
+  const pick = (id) => {
+    const sel = $("#" + id), x = $("#" + id + "-x");
+    sel.onchange = () => { const typed = sel.value.startsWith("__type:"); x.classList.toggle("hidden", !typed); if (typed) x.focus(); };
+    return () => {
+      if (!sel.value.startsWith("__type:")) return sel.value;
+      const name = x.value.trim();
+      return name ? sel.value.slice(7) + ":" + name : null;
+    };
+  };
+  const mainVal = pick("pv-main"), fastVal = pick("pv-fast");
+  $("#pv-pick-save").onclick = async (e) => {
+    const model = mainVal(), chat_model = fastVal();
+    if (!model || !chat_model) { toast(t("pv.type_ph"), "bad"); return; }
+    const body = {model, chat_model,
+      daily_budget: Math.max(0, +$("#pv-budget").value || 0), max_task_usd: Math.max(0, +$("#pv-cap").value || 0)};
+    if (await act(e.currentTarget, () => api("/api/settings/ai", {body}), t("common.saved"))) refreshStatus();
   };
 }
 

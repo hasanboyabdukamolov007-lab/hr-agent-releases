@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from .llm_errors import LLMError, LLMQuotaError, LLMSetupError
+from .llm_errors import LLMError, LLMQuotaError, LLMSetupError, SchemaError
 from .pricing import usage_parts
 
 log = logging.getLogger("recruiter.gemini")
@@ -335,7 +335,7 @@ class GeminiBackend:
                     return schema.model_validate_json(fixed)
                 except ValidationError:
                     pass
-            raise LLMError(f"Gemini javobi sxemaga mos kelmadi: {e}") from e
+            raise SchemaError(f"Gemini javobi sxemaga mos kelmadi: {e}") from e
 
     async def text(self, *, model: str, system: str, messages: list[dict], purpose: str, max_tokens: int = 4000,
                    effort: str = "high", fallback: str | None = None) -> str:

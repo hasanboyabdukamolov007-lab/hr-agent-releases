@@ -454,3 +454,13 @@ ul.clean li.muted{list-style:none;margin-left:-18px;color:var(--text-3)}
 .composer .pc-vo.on{border-color:var(--accent)}
 @media (max-width:760px){.pact-form{grid-template-columns:1fr}.pact-grid{grid-template-columns:1fr}.pc-vo span{display:none}.pact{max-height:58vh}}
 .pact-chips{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);padding-right:40px}
+/* 3.0: AI provayderlar */
+.provs{display:flex;flex-direction:column;gap:8px}
+details.prov{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel)}
+details.prov summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:11px 14px}
+details.prov summary::-webkit-details-marker{display:none}
+details.prov summary:before{content:"";width:7px;height:7px;border-right:1.5px solid var(--text-2);border-bottom:1.5px solid var(--text-2);transform:rotate(-45deg);transition:transform .15s;flex:none}
+details.prov[open] summary:before{transform:rotate(45deg)}
+details.prov .prov-b{display:flex;flex-direction:column;gap:10px;padding:0 14px 14px}
+table.pv-t td,table.pv-t th{padding:6px 10px;font-size:13px}
+table.pv-t code{font-family:var(--mono);font-size:12.5px}
