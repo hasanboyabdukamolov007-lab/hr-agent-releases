@@ -124,19 +124,35 @@ def vacancy_card(cfg: AppConfig, v: Vacancy, *, for_evaluator: bool = False) -> 
 
 
 # ================================================================ suhbatdosh
-def _intake_steps(cfg: AppConfig, form_ready: bool | None = None) -> str:
-    """2-qadam: anketa va onlayn testlar — faqat Sozlamalarda yoqilganlari."""
+def _intake_steps(cfg: AppConfig, form_ready: bool | None = None, num: int = 2) -> str:
+    """Anketa va onlayn testlar qadami — faqat Sozlamalarda yoqilganlari, Sozlamalardagi tartibda."""
     s = cfg.company.screening
-    parts = []
-    if s.form_enabled and form_ready is not False:
-        parts.append("ishga qabul anketasini to'ldirib yuborishini")
+    form = "ishga qabul anketasini to'ldirib yuborishini" if s.form_enabled and form_ready is not False else ""
+    tests = ""
     if s.tests_enabled and s.tests:
         names = ", ".join(t.title for t in s.tests[:4])
-        parts.append(f"onlayn testlardan ({names}) o'tib natijasini yuborishini")
+        tests = f"onlayn testlardan ({names}) o'tib natijasini yuborishini"
+    parts = [x for x in ((tests, form) if s.order == "filters_first" else (form, tests)) if x]
     if not parts:
-        return "2) (anketa va onlayn testlar Sozlamalarda o'chirilgan — ularni so'rama);"
-    return ("2) (sozlangan bo'lsa) " + " va ".join(parts) + " so'rash — bular nomzod kompaniyaga va lavozimga\n"
+        return f"{num}) (anketa va onlayn testlar Sozlamalarda o'chirilgan — ularni so'rama);"
+    return (f"{num}) (sozlangan bo'lsa) " + ", keyin ".join(parts) + " so'rash — bular nomzod kompaniyaga va lavozimga\n"
             "   mosligini aniqlash uchun kerakligini samimiy tushuntirib;")
+
+
+def _task_steps(cfg: AppConfig, form_ready: bool | None = None) -> str:
+    """Suhbat bosqichlari Sozlamalardagi tartibda (Saralash → bosqichlar tartibi)."""
+    collect = "vakansiya bo'yicha zarur ma'lumotlarni (skrining mavzulari va majburiy talablar) to'liq yig'ish;"
+    if cfg.company.screening.order == "filters_first":
+        return ("1) uni qaysi vakansiya qiziqtirishini aniqlash;\n"
+                f"2) birlamchi filtr: {collect}\n"
+                f"{_intake_steps(cfg, form_ready, 3)}\n"
+                "4) amaliy test savollarini birma-bir berish va javoblarini yozib olish;\n"
+                "5) suhbatni xushmuomalalik bilan yakunlash.")
+    return ("1) uni qaysi vakansiya qiziqtirishini aniqlash;\n"
+            f"{_intake_steps(cfg, form_ready)}\n"
+            f"3) {collect}\n"
+            "4) amaliy test savollarini birma-bir berish va javoblarini yozib olish;\n"
+            "5) suhbatni xushmuomalalik bilan yakunlash.")
 
 
 def _voice_rule(cfg: AppConfig) -> str:
@@ -155,11 +171,7 @@ def interviewer_system(cfg: AppConfig, skills: dict[str, Skill], form_ready: boo
 
 # Vazifang
 Nomzod bilan qisqa, samimiy va professional suhbat o'tkazib:
-1) uni qaysi vakansiya qiziqtirishini aniqlash;
-{_intake_steps(cfg, form_ready)}
-3) vakansiya bo'yicha zarur ma'lumotlarni (skrining mavzulari va majburiy talablar) to'liq yig'ish;
-4) amaliy test savollarini birma-bir berish va javoblarini yozib olish;
-5) suhbatni xushmuomalalik bilan yakunlash.
+{_task_steps(cfg, form_ready)}
 {_voice_rule(cfg)}
 Nomzodni sen baholamaysan — buni alohida tizim va HR mutaxassisi qiladi. Sening ishing — aniq, to'liq va
 ishonchli ma'lumot yig'ish hamda nomzodda kompaniya haqida yaxshi taassurot qoldirish.
@@ -412,7 +424,8 @@ def screening_block(cfg: AppConfig, form_ready: bool | None = None) -> str:
     ready = bool(name) if form_ready is None else form_ready
     if ready:
         form = (f"Ishga qabul anketasi: fayl yuklangan ({name}). "
-                + ("Avtomatik yuborish YOQILGAN: vakansiya aniqlangach agent nomzodga anketa faylini o'zi yuboradi va "
+                + ("Avtomatik yuborish YOQILGAN: " + ("birlamchi savollar va onlayn testlardan keyin"
+                   if s.order == "filters_first" else "vakansiya aniqlangach") + " agent nomzodga anketa faylini o'zi yuboradi va "
                    "to'ldirilganini kutadi (2.4.0 dan oldin boshlangan eski suhbatlarga avtomatik yuborilmaydi)."
                    if s.form_enabled else "Avtomatik yuborish O'CHIRILGAN (Sozlamalarda)."))
         form += " Rahbar so'rasa — send_form bilan istalgan nomzodga (bir yoki bir nechta) darhol yubor."
@@ -422,7 +435,9 @@ def screening_block(cfg: AppConfig, form_ready: bool | None = None) -> str:
     else:
         form = "Ishga qabul anketasi o'chirilgan va fayli yuklanmagan."
     if s.tests_enabled and s.tests:
-        tests = ("Onlayn testlar YOQILGAN — anketadan keyin nomzodga havolalari yuboriladi: "
+        when = ("birlamchi savollardan (majburiy talablar) keyin, anketadan oldin" if s.order == "filters_first"
+                else "anketadan keyin")
+        tests = (f"Onlayn testlar YOQILGAN — {when} nomzodga havolalari yuboriladi: "
                  + "; ".join(f"{t.title} ({t.url})" for t in s.tests) + ".")
     else:
         tests = "Onlayn testlar o'chirilgan."
@@ -488,6 +503,9 @@ def settings_block(cfg: AppConfig, live_calls: bool | None = None) -> str:
     if s.text_first and c.voice.replies != "never":
         voice += " — lekin \"Avval matn orqali saralash\" yoqilgan: saralash bosqichida faqat matn"
     lines.append(voice + f"; ovoz: {c.voice.voice}. Rahbarga: {_OWNER_VOICE.get(c.voice.owner, c.voice.owner)}.")
+    lines.append("Bosqichlar tartibi: " + ("birlamchi savollar (majburiy talablar) → onlayn testlar → anketa"
+                                          if s.order == "filters_first" else
+                                          "anketa → onlayn testlar → birlamchi savollar") + " → amaliy test savollari.")
     calls = f"Nomzod qo'ng'iroq qilsa agent {_CALLS_IN.get(s.incoming_calls, s.incoming_calls)}."
     if live_calls is not None:
         calls += " Jonli qo'ng'iroqlar (AI gaplashadi): " + ("YOQILGAN." if live_calls else "O'CHIRILGAN.")

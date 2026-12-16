@@ -178,6 +178,9 @@ class Screening(BaseModel):
     """Nomzod bilan ishlash tartibi: API tejash, anketa, onlayn testlar, eslatma qo'ng'iroq (Sozlamalar)."""
     text_first: bool = True           # dastlabki saralash faqat matnda: ovozli javob yo'q (API tejash)
     incoming_calls: Literal["all", "after_screening", "never"] = "after_screening"
+    # Bosqichlar tartibi: form_first — anketa → onlayn testlar → birlamchi savollar (2.4.0 dagidek);
+    # filters_first — birlamchi savollar (majburiy talablar) → onlayn testlar (IQ, shaxsiyat) → anketa
+    order: Literal["form_first", "filters_first"] = "form_first"
     call_text: str = DEFAULT_CALL_TEXT  # ko'tarilmagan qo'ng'iroqdan keyin bir marta yoziladigan xabar
     form_enabled: bool = True
     form_file: str = ""               # config/forms/ ichidagi fayl (Sozlamalarda yuklanadi)

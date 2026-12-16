@@ -144,6 +144,11 @@ class UploadIn(BaseModel):
     data_b64: str
 
 
+class PackIn(BaseModel):
+    name: str = ""
+    data_b64: str = ""
+
+
 class SetupIn(BaseModel):
     instruction: str = ""
     files: list[UploadIn] = []
@@ -230,6 +235,7 @@ class ScreeningIn(BaseModel):
     """Saralash tartibi (qisman: berilgan maydonlargina o'zgaradi)."""
     text_first: bool | None = None
     incoming_calls: str | None = None
+    order: str | None = None
     call_text: str | None = None
     form_enabled: bool | None = None
     form_message: str | None = None
@@ -1033,6 +1039,23 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             saved.append((name, path))
         return await _propose(agent, body.instruction, saved)
 
+    @app.post("/api/setup/pack")
+    def setup_pack(body: PackIn, agent: Agent = Depends(agent_of)) -> dict:
+        """Sozlama paketi (YAML) → taklif. Saqlanmaydi: Vakansiyalar sahifasida «Tasdiqlash» bilan saqlanadi."""
+        from .. import pack
+        if not body.name.lower().endswith(pack.EXTS):
+            raise HTTPException(400, "file_type")
+        data = base64.b64decode(body.data_b64.split(",")[-1] or "", validate=False)
+        if len(data) > pack.MAX_BYTES:
+            raise HTTPException(400, "file_big")
+        try:
+            prop = agent.rec.load_pack(f"web:{agent.workspace}", data.decode("utf-8-sig"))
+        except UnicodeDecodeError as e:
+            raise HTTPException(400, "Paket fayli UTF-8 matn bo'lishi kerak") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return _proposal(prop)
+
     @app.post("/api/setup/apply")
     def setup_apply(agent: Agent = Depends(agent_of)) -> dict:
         try:
@@ -1513,6 +1536,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         from ..config import ExtFilter, ExtTest
         if body.incoming_calls is not None and body.incoming_calls not in ("all", "after_screening", "never"):
             raise HTTPException(400, "bad_request")
+        if body.order is not None and body.order not in ("form_first", "filters_first"):
+            raise HTTPException(400, "bad_request")
         if body.reminder_after_hours is not None and not 1 <= body.reminder_after_hours <= 720:
             raise HTTPException(400, "bad_hours")
         if body.offtopic_limit is not None and not 1 <= body.offtopic_limit <= 10:
@@ -1545,7 +1570,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         def mutate(cfg):
             s = cfg.company.screening
             for k in ("text_first", "form_enabled", "tests_enabled", "reminder_call", "ignore_unsuitable",
-                      "incoming_calls", "reminder_after_hours", "offtopic_limit"):
+                      "incoming_calls", "order", "reminder_after_hours", "offtopic_limit"):
                 val = getattr(body, k)
                 if val is not None:
                     setattr(s, k, val)

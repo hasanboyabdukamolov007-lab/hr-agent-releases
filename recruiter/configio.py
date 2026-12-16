@@ -135,6 +135,8 @@ def apply_patch(cfg: AppConfig | None, docs: dict[str, str], patch: ConfigPatch,
             v = _vacancy(d)
         except Exception as e:  # noqa: BLE001
             raise ValueError(f"Vakansiya '{d.slug}': {e}") from e
+        if v.slug in vacancies:   # AI patch'ida test filtri yo'q — rahbar sozlagan IQ/shaxsiyat filtri saqlanadi
+            v = v.model_copy(update={"ext_filter": vacancies[v.slug].ext_filter})
         changes.append(("yangilandi: " if v.slug in vacancies else "qo'shildi: ") + v.title)
         vacancies[v.slug] = v
     sources = _sources(patch.sources, cfg.sources if cfg else Sources()) if patch.sources else (

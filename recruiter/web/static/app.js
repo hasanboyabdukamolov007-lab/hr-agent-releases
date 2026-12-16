@@ -1366,7 +1366,7 @@ async function pageVacancies() {
   const sc = (v, s) => v.counts[s] || 0;
   c.innerHTML = `<div class="col gap-lg">
     ${d.pending ? proposalCard(d.pending) : ""}
-    <div class="row between"><span class="muted">${t("vac.sub")}</span><div class="row"><button class="btn" id="v-know">${t("vac.knowledge")}</button><button class="btn primary" id="v-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("vac.new")}</button></div></div>
+    <div class="row between"><span class="muted">${t("vac.sub")}</span><div class="row"><button class="btn" id="v-pack" title="${t("vac.pack_hint")}">${t("vac.pack")}</button><input type="file" id="v-pack-f" accept=".yaml,.yml" hidden><button class="btn" id="v-know">${t("vac.knowledge")}</button><button class="btn primary" id="v-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("vac.new")}</button></div></div>
     ${d.vacancies.length ? `<div class="vacs">${d.vacancies.map((v) => `<div class="card vac" data-slug="${esc(v.slug)}">
       <div class="card-h"><h3 class="grow ellipsis">${esc(v.title)}</h3><span class="badge ${v.status === "open" ? "ok" : v.status === "paused" ? "warn" : ""}">${t("vac.s_" + v.status)}</span></div>
       <div class="card-b col"><div class="small muted">${esc([v.salary, v.location_text, v.schedule].filter(Boolean).join(" · ") || "—")}</div>
@@ -1378,6 +1378,13 @@ async function pageVacancies() {
   </div>`;
   $("#v-new").onclick = vacancyModal;
   $("#v-know").onclick = knowledgeModal;
+  $("#v-pack").onclick = () => $("#v-pack-f").click();
+  $("#v-pack-f").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const data_b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+    if (await act($("#v-pack"), () => api("/api/setup/pack", {body: {name: f.name, data_b64}}))) { pageVacancies(); toast(t("prop.ready")); }
+    e.target.value = "";
+  };
   bindProposal(c);
   $$(".vac").forEach((el) => {
     const slug = el.dataset.slug;
@@ -1917,6 +1924,7 @@ async function setScreening(el) {
   el.innerHTML =
     cardSec(t("scr.title"), t("scr.sub"), `
       ${sw("scr-tf", R.text_first, t("scr.text_first"), t("scr.text_first_hint"))}
+      <label class="f">${t("scr.order")}<span class="hint">${t("scr.order_hint")}</span><select class="input" id="scr-or">${["form_first", "filters_first"].map((x) => opt(x, t("scr.ord_" + x), x === R.order)).join("")}</select></label>
       <label class="f">${t("scr.incoming")}<select class="input" id="scr-in">${calls.map((x) => opt(x, t("scr.in_" + x), x === R.incoming_calls)).join("")}</select></label>
       <label class="f">${t("scr.call_text")}<span class="hint">${t("scr.call_text_hint")}</span>${ta("scr-ct", R.call_text, 2)}</label>
       ${sw("scr-ig", R.ignore_unsuitable, t("scr.ignore"), t("scr.ignore_hint"))}
@@ -1961,7 +1969,7 @@ async function setScreening(el) {
     const filters = $$(".scr-vac", el).map((b) => ({slug: b.dataset.slug, min_iq: num($("[data-k=min_iq]", b).value),
       personality: $("[data-k=personality]", b).value.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean),
       note: $("[data-k=note]", b).value}));
-    const body = {text_first: $("#scr-tf", el).checked, incoming_calls: v("scr-in"), call_text: v("scr-ct"),
+    const body = {text_first: $("#scr-tf", el).checked, order: v("scr-or"), incoming_calls: v("scr-in"), call_text: v("scr-ct"),
       ignore_unsuitable: $("#scr-ig", el).checked, offtopic_limit: num(v("scr-ot")),
       form_enabled: $("#scr-fe", el).checked, form_message: v("scr-fm"),
       tests_enabled: $("#scr-te", el).checked, tests: readRows("scr-tests", el), tests_message: v("scr-tm"),
