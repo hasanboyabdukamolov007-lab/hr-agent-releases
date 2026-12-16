@@ -84,6 +84,10 @@ class Interviewer:
         done = set((prog.get("ext_results") or {}).keys())
         return [t for t in s.tests if t.id not in done]
 
+    def filters_first(self) -> bool:
+        """Sozlama: avval birlamchi savollar (majburiy talablar), keyin onlayn testlar, keyin anketa."""
+        return self.cfg.company.screening.order == "filters_first"
+
     def plan(self, cand: dict) -> Plan:
         v = self.cfg.vacancy(cand.get("vacancy"))
         if cand["stage"] in EVALUATED or cand["stage"] in ("interview", "hired"):
@@ -91,16 +95,27 @@ class Interviewer:
         if v is None:
             return Plan(vacancy=None, phase="identify")
         prog = cand.get("progress") or {}
-        if self.form_due(prog):
-            return Plan(vacancy=v, phase="form")
-        pend = self.ext_pending(prog)
-        if pend:
-            return Plan(vacancy=v, phase="ext_tests", ext_pending=pend)
         known = set(prog.get("covered") or []) | set((cand.get("profile") or {}).keys())
         musts = [m for m in self.cfg.must_haves(v) if m.id not in known]
         topics = [t for t in self.cfg.topics(v) if t.id not in known]
-        if musts or topics:
-            return Plan(vacancy=v, phase="screening", remaining_musts=musts, remaining_topics=topics)
+        screening = Plan(vacancy=v, phase="screening", remaining_musts=musts, remaining_topics=topics)
+        if self.filters_first():
+            # birlamchi savollar → onlayn testlar (IQ, shaxsiyat) → anketa → amaliy test savollari
+            if musts or topics:
+                return screening
+            pend = self.ext_pending(prog)
+            if pend:
+                return Plan(vacancy=v, phase="ext_tests", ext_pending=pend)
+            if self.form_due(prog):
+                return Plan(vacancy=v, phase="form")
+        else:
+            if self.form_due(prog):
+                return Plan(vacancy=v, phase="form")
+            pend = self.ext_pending(prog)
+            if pend:
+                return Plan(vacancy=v, phase="ext_tests", ext_pending=pend)
+            if musts or topics:
+                return screening
         asked = list(prog.get("test_asked") or [])
         answered = set((prog.get("test_answers") or {}).keys())
         pending = [t for t in v.test if t.id not in answered]
@@ -142,10 +157,12 @@ class Interviewer:
                       if first else "")
             ask = (opener + "Nomzodni qaysi vakansiya qiziqtirishini aniqla: ochiq vakansiyalarni (nomi va maoshi) "
                    "qisqa sanab, qaysi biri qiziqtirishini so'ra. ")
-            if self.form_due(prog):
+            if self.filters_first():
+                pass   # vakansiya aniqlangach — darhol birlamchi savollar (pastdagi umumiy ko'rsatma)
+            elif self.form_due(prog):
                 return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, vakansiyani "
                               "1–2 gapda tanishtir va anketa bosqichini boshla: " + self._form_send_text())
-            if self.ext_pending(prog):
+            elif self.ext_pending(prog):
                 return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, "
                               "vakansiyani 1–2 gapda tanishtir va keyingi qadamni bajar: "
                               + self._instruction(cand, Plan(vacancy=None, phase="ext_tests",
@@ -156,7 +173,8 @@ class Interviewer:
             if prog.get("form") != "sent":
                 head = (f"Birinchi javobing — avval qisqa salomlash va tanishtirish: \"{self.greeting}\". "
                         if first else "")
-                return head + "Vakansiya aniqlandi. Endi anketa bosqichi. " + self._form_send_text()
+                step = "Endi anketa bosqichi. " if self.filters_first() else "Vakansiya aniqlandi. Endi anketa bosqichi. "
+                return head + step + self._form_send_text()
             nxt = self._next_after(cand, form="received")
             return ("Nomzoddan to'ldirilgan anketani kutyapmiz (anketa fayli unga avval yuborilgan). Oxirgi xabar(lar)da "
                     "to'ldirilgan anketa bo'lsa (fayl yoki rasm, yoki barcha bandlarga matnli javob) — form_status="
@@ -195,7 +213,13 @@ class Interviewer:
                          "muhim 3–5 tasini raqamlangan qisqa ro'yxat qilib so'ra. ")
             else:
                 head += "Quyidagi ro'yxatdan keyingi 1–2 tasini so'ra (avval MAJBURIY talablarni). "
-            return head + "Qolgan mavzular:\n" + "\n".join(f"  {i}" for i in items)
+            out = head + "Qolgan mavzular:\n" + "\n".join(f"  {i}" for i in items)
+            if self.filters_first():
+                done = [m.id for m in plan.remaining_musts] + [t.id for t in plan.remaining_topics]
+                nxt = self._next_after(cand, covered=sorted(set(prog.get("covered") or []) | set(done)))
+                out += ("\nAgar nomzodning oxirgi xabar(lar)ida shu ro'yxatdagi HAMMA mavzuga javob bo'lsa — ularni covered "
+                        "ga yoz va SHU xabarda keyingi qadamni bajar: " + nxt)
+            return out
         if plan.phase == "testing":
             parts = []
             if plan.awaiting_test is not None:
@@ -402,13 +426,6 @@ class Interviewer:
             if prog["form_turns"] >= PHASE_TURN_LIMIT:
                 self.db.add_message(cid, "note", "[Anketa] Nomzod anketani hali yubormadi — keyingi bosqichga o'tildi.",
                                     kind="note")
-        send_form = (not custom and replied and turn.status == "continue" and self.form_file is not None and prog.get("form") is None
-                     and (plan.phase == "form" or (plan.phase == "identify" and vac is not None))
-                     and self.form_due(prog))
-        if send_form:
-            prog["form"] = "sent"
-            prog["form_sent_at"] = now_iso()
-            attach = self.form_file
         valid_ext = {t.id for t in s.tests}
         ext = dict(prog.get("ext_results") or {})
         for r in turn.ext_results:
@@ -418,14 +435,36 @@ class Interviewer:
                 prof[tid] = {"value": val, "evidence": "onlayn test natijasi", "at": ts}
         if ext:
             prog["ext_results"] = ext
+        # "avval birlamchi savollar" tartibi: shu xabarda bosqich tugadimi (keyingi qadam shu xabarda bajarildi)
+        ff = self.filters_first()
+        screen_done = ff and plan.phase == "screening" and {m.id for m in plan.remaining_musts} | \
+            {t.id for t in plan.remaining_topics} <= (covered | set(prof))
+        ext_done = ff and plan.phase == "ext_tests" and all(t.id in ext for t in plan.ext_pending)
+        if screen_done and turn.status == "continue":
+            nxt = self.plan({**cand, "vacancy": v.slug if v else None, "profile": prof, "progress": prog})
+            if nxt.phase == "ext_tests" and replied:
+                prog["ext_asked"] = True       # birlamchi savollardan keyin shu xabarda testlar so'raldi
+            screen_to_form = nxt.phase == "form"
+        else:
+            screen_to_form = False
+        if ff:
+            form_step = plan.phase == "form" or ((ext_done or screen_to_form) and turn.status == "continue")
+        else:
+            form_step = plan.phase == "form" or (plan.phase == "identify" and vac is not None)
+        send_form = (not custom and replied and turn.status == "continue" and self.form_file is not None and prog.get("form") is None
+                     and form_step and self.form_due(prog))
+        if send_form:
+            prog["form"] = "sent"
+            prog["form_sent_at"] = now_iso()
+            attach = self.form_file
         if replied and s.tests_enabled and s.tests and prog.get("flow2"):
             if plan.phase == "ext_tests":
                 if prog.get("ext_asked"):
                     prog["ext_turns"] = int(prog.get("ext_turns", 0)) + 1
                 prog["ext_asked"] = True
-            elif plan.phase == "form" and prog.get("form") in ("received", "refused"):
+            elif not ff and plan.phase == "form" and prog.get("form") in ("received", "refused"):
                 prog["ext_asked"] = True          # anketadan keyin shu xabarda testlar so'raldi
-            elif plan.phase == "identify" and vac is not None and not send_form and not self.form_due(prog):
+            elif not ff and plan.phase == "identify" and vac is not None and not send_form and not self.form_due(prog):
                 prog["ext_asked"] = True
         if plan.phase in ("screening", "testing") and replied:
             prog["screen_started"] = True

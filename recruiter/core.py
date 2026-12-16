@@ -418,6 +418,15 @@ class Recruiter:
         self.pending[key] = prop
         return prop
 
+    def load_pack(self, key: str, text: str) -> Proposal:
+        """Sozlama paketi (YAML) → saqlangan sozlama ustidan taklif (saqlamaydi; oldingi taklif o'rniga)."""
+        from . import pack
+        base = self.cfg if self.has_config() else None
+        prop = pack.build(base, configio.knowledge_docs(self.settings.config_dir), pack.parse(text),
+                          fallback_name=self.cfg.company.name)
+        self.pending[key] = prop
+        return prop
+
     def apply_config(self, key: str) -> str:
         prop = self.pending.pop(key, None)
         if prop is None:

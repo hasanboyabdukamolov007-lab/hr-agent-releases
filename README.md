@@ -59,6 +59,11 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Mavzudan chetga chiqish.** Agent belgilangan marta muloyim uzr soʻrab mavzuga qaytaradi, keyin rad etilishi mumkinligini jiddiy ogohlantiradi va rahbarga xabar beradi. Rad etishni rahbar oʻzi qiladi.
 - **Mos boʻlmaganlar.** Rad etilgan va nomzod boʻlmaganlarning xabarlari oʻqilmaydi, fayllari yuklanmaydi, javob berilmaydi. Chatlari tozalash roʻyxatiga tushadi va faqat tasdiq bilan oʻchadi.
 - **Eslatma qoʻngʻirogʻi.** Mos nomzod belgilangan soat (standart 48) javob bermasa, agent bir marta qoʻngʻiroq qilib eslatadi. Jonli qoʻngʻiroqlar yoqilgan boʻlishi kerak.
+- **Bosqichlar tartibi (2.4.6).** Standart: anketa → onlayn testlar → birlamchi savollar. «Birlamchi savollar → onlayn testlar → anketa» tanlansa, agent avval majburiy talablar va skrining savollarini soʻraydi, oʻtganlardan testlarni, keyin anketani soʻraydi.
+
+### Sozlama paketi (2.4.6)
+
+**Vakansiyalar → Paketdan yuklash** tayyor `.yaml` paketni (saralash tartibi, ish tartibi qoidalari, vakansiyalar, barcha vakansiyalar uchun IQ/shaxsiyat filtri, bilimlar bazasi) AIʼsiz oʻqiydi. Paket darhol saqlanmaydi: Vakansiyalar sahifasida taklif boʻlib chiqadi, «Tasdiqlash» bosilgach kuchga kiradi, avvalgi holat tarixda qoladi. Bor vakansiyada faqat paketda berilgan maydonlar oʻzgaradi, yangi vakansiya uchun kamida bitta baholash mezoni kerak. Format `recruiter/pack.py` boshida yozilgan. Anketa fayli paketdan oʻzgarmaydi, uni Sozlamalar → Saralashʼda yuklang.
 
 ## 24/7 ishlash
 
