@@ -246,7 +246,7 @@ class TelegramAgent:
                    "nomzodlar va e'lon to'lovlari haqida shu yerga xabar beraman.\n\n" + interviews.USAGE +
                    "\n/tolandi <id> — e'lon to'lovi qilindi · /tolamaymiz <id> — to'lamaymiz · /reklama — kanallar "
                    "samaradorligi")
-        await event.respond(out, link_preview=False)
+        await self._send_owner(sender, out, [], respond=event.respond)   # buyruqlar monospace
 
     async def run(self) -> None:
         await self.client.run_until_disconnected()
@@ -623,12 +623,13 @@ class TelegramAgent:
 
         for part in reports.split_message(text):
             if markdown:
-                try:
-                    await say(part, parse_mode="md")  # **qalin** matn uchun
+                try:   # **qalin** matn uchun; buyruqlar `...` — bosilganda nusxalanadi
+                    await say(reports.md_commands(part), parse_mode="md")
                     continue
                 except errors.RPCError:
                     pass
-            await say(part)
+            ents = [types.MessageEntityCode(o, n) for o, n in reports.code_entities(part)]
+            await say(part, formatting_entities=ents or None)
         for f in files:
             await self.client.send_file(target, str(f))
         return sent_voice

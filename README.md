@@ -84,6 +84,10 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
 - **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
 
+### Buyruqlar bosilganda nusxalanadi (2.6.1)
+
+Agent sizga yoki bosh HRʼga buyruq yozishni taklif qilganda (`/kanal_ok 1`, `/kanal_yoq 1`, `/suhbat 12 ertaga 15:00`, `/tasdiq` va h.k.), buyruq Telegramʼda monospace shriftda chiqadi: ustiga bossangiz nusxalanadi, keyin raqamini almashtirib yuborasiz. AI ishlatilmaydi.
+
 ### Halol saralash, muddatlar va oflayn suhbat (2.6.0)
 
 Hammasi **Sozlamalar → Saralash** boʻlimida yoqiladi va tahrirlanadi («Halollik va muddatlar», «Oflayn suhbat va bosh HR»).

@@ -51,6 +51,36 @@ def split_message(text: str, limit: int = 3900) -> list[str]:
     return parts or [""]
 
 
+# 2.6.1: buyruq shablonlari Telegram'da monospace — bosilganda nusxalanadi (/kanal_ok 1, /suhbat 12 ertaga 15:00)
+_CMD_ARG = (r"(?:<[^<>\n]{1,40}>|\[[^\[\]\n]{1,40}\]|\d{1,2}[.:]\d{2}(?:[.:]\d{2,4})?|\d+"
+            r"|ertaga|bugun|indinga|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)")
+_CMD_RE = re.compile(r"(?<![\w/:.@`])/[a-z][a-z0-9_]*(?:[ \t]+" + _CMD_ARG + r"(?![\w]))*", re.I)
+_TICKS_RE = re.compile(r"`[^`\n]*`")
+
+
+def command_spans(text: str) -> list[tuple[int, int]]:
+    """Matndagi buyruq shablonlari (argumentlari bilan) → [(boshi, oxiri)]. `...` ichidagilar tashlab ketiladi."""
+    ticked = [m.span() for m in _TICKS_RE.finditer(text)]
+    return [m.span() for m in _CMD_RE.finditer(text)
+            if not any(a <= m.start() < b for a, b in ticked)]
+
+
+def md_commands(text: str) -> str:
+    """Markdown (parse_mode="md") uchun: buyruqlar `...` ichiga olinadi."""
+    out, last = [], 0
+    for a, b in command_spans(text):
+        out += [text[last:a], "`", text[a:b], "`"]
+        last = b
+    return "".join(out) + text[last:]
+
+
+def code_entities(text: str) -> list[tuple[int, int]]:
+    """Oddiy matn uchun: buyruqlarning Telegram (UTF-16) offset va uzunliklari — MessageEntityCode uchun."""
+    def u16(s: str) -> int:
+        return len(s.encode("utf-16-le")) // 2
+    return [(u16(text[:a]), u16(text[a:b])) for a, b in command_spans(text)]
+
+
 def contact_line(c: dict) -> str:
     bits = []
     if c.get("phone"):
