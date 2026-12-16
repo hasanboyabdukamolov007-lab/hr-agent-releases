@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import prompts
 from .llm import LLM, LLMError
+from .llm_errors import owner_paused
 from .schemas import FileDigest
 from .settings import Settings
 
@@ -121,6 +122,9 @@ def over_budget(settings: Settings, db) -> bool:
 async def transcribe(settings: Settings, path: Path, db=None) -> str | None:
     """Ovozni matnga o'giradi. Imkon bo'lmasa None qaytaradi (agent nomzoddan yozib yuborishni so'raydi).
     db — berilsa, Gemini xarajati hisobga yoziladi."""
+    if owner_paused(db):   # 2.6.5: AI pauzada — ovoz matnga o'girilmaydi (fayl saqlanadi)
+        log.info("Ovoz matnga o'girilmadi: AI pauzada")
+        return None
     mode = transcriber_mode(settings)
     digest = file_hash(path) if db is not None else None
     cached = _cache_get(db, "stt", digest)
@@ -215,6 +219,8 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     db — berilsa, Gemini xarajati hisobga yoziladi."""
     import httpx
 
+    if owner_paused(db):   # 2.6.5: AI pauzada — ovoz yaratilmaydi
+        return None
     text = speech_text(text)
     key = settings.gemini_api_key or settings.refresh_gemini_key()
     if not text or not key:

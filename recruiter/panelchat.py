@@ -101,7 +101,7 @@ def file_links(rec: "Recruiter", files: list) -> list[dict]:
 async def speak(rec: "Recruiter", uid: int | str, text: str) -> str | None:
     """Javob matnini ovozga aylantiradi (Telegramdagi bilan bir xil ovoz). → fayl nomi yoki None."""
     spoken = reports.speakable(text)
-    if not spoken:
+    if not spoken or rec.paused:   # 2.6.5: AI pauzada — ovoz yaratilmaydi
         return None
     try:
         res = await media.synthesize(rec.settings, spoken, rec.cfg.company.voice.voice, rec.db)
@@ -126,7 +126,7 @@ async def ask(rec: "Recruiter", uid: int | str, text: str, *, spoke: bool = Fals
     reply = await rec.admin.handle(owner_key(uid), text)
     asked = voice or bool(getattr(reply, "voice", False))
     audio, voice_error = None, False
-    if owner_wants_voice(rec.cfg.company.voice.owner, asked=asked, spoke=spoke):
+    if owner_wants_voice(rec.cfg.company.voice.owner, asked=asked, spoke=spoke) and not rec.paused:
         audio = await speak(rec, uid, reply.text)
         voice_error = audio is None
     agent_msg = _append(rec, uid, {"role": "agent", "text": reply.text, "files": file_links(rec, reply.files),
@@ -136,6 +136,8 @@ async def ask(rec: "Recruiter", uid: int | str, text: str, *, spoke: bool = Fals
 
 async def ask_voice(rec: "Recruiter", uid: int | str, data: bytes, content_type: str) -> dict:
     """Mikrofondan yozilgan ovozli savol: saqlanadi, matnga o'giriladi, so'ng ask()."""
+    if rec.paused:   # 2.6.5: AI pauzada — ovoz matnga o'girilmaydi (AI ishlatilmaydi)
+        raise ChatError("chat_paused")
     if not data:
         raise ChatError("chat_audio_empty")
     if len(data) > MAX_AUDIO_BYTES:
@@ -160,6 +162,8 @@ async def speak_message(rec: "Recruiter", uid: int | str, mid: int) -> dict:
         raise ChatError("not_found")
     if msg.get("audio") and audio_path(rec, uid, msg["audio"]):
         return msg
+    if rec.paused:
+        raise ChatError("chat_paused")
     name = await speak(rec, uid, msg["text"])
     if name is None:
         raise ChatError("chat_tts_failed")

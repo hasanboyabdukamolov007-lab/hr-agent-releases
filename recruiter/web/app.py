@@ -1389,6 +1389,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         rec = agent.rec
         text = body.text.strip()[:300] or (f"Assalomu alaykum! Men {rec.cfg.company.name} kompaniyasining HR "
                                            "yordamchisiman. Vakansiya bo'yicha bir nechta savol bersam maylimi?")
+        if rec.paused:   # 2.6.5: AI pauzada — ovoz yaratilmaydi
+            raise HTTPException(409, "chat_paused")
         res = await media.synthesize(rec.settings, text, body.voice if body.voice in media.VOICES else "Kore", rec.db)
         if not res:
             raise HTTPException(503, rec.llm.status()["reason"] or "tts_failed")

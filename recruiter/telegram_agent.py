@@ -23,7 +23,7 @@ from telethon.sessions import StringSession
 from telethon.tl.types import Channel, Chat, User
 
 from . import adplace, interviews, media, reports
-from .admin import VOICE_FAILED, owner_wants_voice
+from .admin import PAUSED_VOICE, VOICE_FAILED, owner_wants_voice
 from .core import Recruiter
 from .db import now_iso, parse_iso
 from .llm import LLMError
@@ -361,6 +361,8 @@ class TelegramAgent:
         text = (msg.message or "").strip()
         s = self.rec.settings
         base = s.media_dir / f"tg_{sender.id}_{msg.id}"
+        if mode == "digest" and self.rec.paused:
+            mode = "hold"   # 2.6.5: AI pauzada — ovoz va fayl saqlanadi, lekin AI'da o'qilmaydi
         if mode == "skip":
             if msg.voice or msg.video_note or msg.audio:
                 return "[Ovozli xabar — o'qilmadi]", "voice", []
@@ -370,6 +372,9 @@ class TelegramAgent:
         if msg.voice or msg.video_note or msg.audio:
             path = await msg.download_media(file=str(base))
             saved = [(Path(path), "voice", f"ovoz_{msg.id}{Path(path).suffix or '.ogg'}")] if path else []
+            if mode == "hold":
+                return ("[Ovozli xabar — AI pauzada bo'lgani uchun matnga o'girilmadi. Nomzoddan javobini yozib "
+                        "yuborishini muloyim so'ra.]" + (f"\n{text}" if text else ""), "voice", saved)
             tr = await media.transcribe(s, Path(path), self.rec.db) if path else None
             if tr:
                 return f"[Ovozli xabar] {tr}" + (f"\n{text}" if text else ""), "voice", saved
@@ -383,6 +388,11 @@ class TelegramAgent:
             if msg.file and (msg.file.size or 0) > media.MAX_FILE_BYTES:
                 return f"[Nomzod katta fayl yubordi: {name}]" + (f"\n{text}" if text else ""), "file", []
             path = await msg.download_media(file=str(base))
+            if mode == "hold":
+                kind = "photo" if msg.photo else ("resume" if Path(name).suffix.lower() in
+                                                   (".pdf", ".doc", ".docx", ".rtf", ".odt") else "document")
+                return (f"[Nomzod fayl yubordi: {name} — AI pauzada bo'lgani uchun o'qilmadi; HR uchun saqlandi]"
+                        + (f"\nIzoh: {text}" if text else ""), "file", ([(Path(path), kind, name)] if path else []))
             if mode == "store":         # anketa: shaxsiy ma'lumot — AI'ga yuborilmaydi, HR panelda ko'radi
                 return (f"[Nomzod fayl yubordi: {name} — to'ldirilgan anketa bo'lishi mumkin; mazmuni AI'ga "
                         "ko'rsatilmaydi, HR uchun saqlandi]" + (f"\nIzoh: {text}" if text else ""), "file",
@@ -568,6 +578,9 @@ class TelegramAgent:
         text = (event.raw_text or "").strip()
         msg = event.message
         spoke = bool(msg.voice or msg.video_note or msg.audio)
+        if spoke and self.rec.paused:   # 2.6.5: AI pauzada — ovoz matnga o'girilmaydi
+            await event.respond(PAUSED_VOICE)
+            return
         if spoke:
             # Rahbarning ovozli buyrug'i: fayl sifatida emas, matnga o'girib buyruq sifatida bajaramiz
             path = await msg.download_media(file=str(self.rec.settings.media_dir / f"owner_{msg.id}"))
@@ -646,7 +659,7 @@ class TelegramAgent:
     # ================================================================ manbalar
     async def _on_monitored(self, event) -> None:
         text = event.raw_text or ""
-        if not text.strip():
+        if not text.strip() or self.rec.paused:   # 2.6.5: pauzada kanallar AI'da tekshirilmaydi
             return
         sender = await event.get_sender() if event.is_group else None
         user = sender if isinstance(sender, User) and not sender.bot else None
@@ -741,6 +754,7 @@ class TelegramAgent:
         return None
 
     AD_QUIET = 20.0   # s: admin ketma-ket yozsa (narx, karta, izoh) — hammasiga bitta javob
+    PAUSE_POLL = 30.0  # s: 2.6.5 — pauza tugaganini tekshirish oralig'i
 
     async def _on_ad_admin(self, event, sender: User, ch: dict) -> None:
         text = (event.raw_text or "").strip()
@@ -765,6 +779,8 @@ class TelegramAgent:
         try:
             while (wait := self.AD_QUIET - (time.monotonic() - self._ad_last[key])) > 0:
                 await asyncio.sleep(wait)
+            while self.rec.paused:   # 2.6.5: AI pauzada — admin xabarlari saqlanadi, javob pauzadan keyin
+                await asyncio.sleep(self.PAUSE_POLL)
             texts = self._ad_buf.pop(key, [])
             ch = self.rec.db.get_ad_channel(key)
             if not texts or ch is None:

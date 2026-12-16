@@ -22,3 +22,20 @@ class LLMSetupError(LLMQuotaError):
 
     def __init__(self, message: str, retry_after: float = 60):
         super().__init__(message, retry_after=retry_after, daily=False)
+
+
+PAUSED_MESSAGE = "AI pauzada (paneldagi «AI'ni pauza qilish» tugmasi) — davom ettirilmaguncha AI ishlatilmaydi"
+
+
+class AIPausedError(LLMError):
+    """2.6.5: rahbar panelda AI'ni pauza qilgan. Bu xato ham, limit ham emas — so'rov yuborilmaydi, ish
+    pauza tugagach davom etadi (xabarlar saqlangan)."""
+
+    def __init__(self, message: str = PAUSED_MESSAGE):
+        super().__init__(message)
+
+
+def owner_paused(db) -> bool:
+    """2.6.5: umumiy pauza yoqilganmi. Bayroq Recruiter.paused orqali DB obyektiga qo'yiladi — shu sabab DB oladigan
+    har bir AI yo'li (LLM, ovozni matnga o'girish, ovoz yaratish) o'zi tekshira oladi."""
+    return bool(getattr(db, "ai_paused", False))
