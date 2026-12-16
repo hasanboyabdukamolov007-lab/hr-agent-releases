@@ -15,7 +15,7 @@ from .db import DB, now_iso
 from .evaluator import Evaluator
 from .intake import Intake, Proposal
 from .interviewer import Interviewer
-from .llm import LLM, LLMError, LLMQuotaError, LLMSetupError
+from .llm import AIPausedError, LLM, LLMError, LLMQuotaError, LLMSetupError
 from .playbooks import load_skills
 from .settings import Settings, load_settings
 from .sourcer import Sourcer
@@ -227,6 +227,21 @@ class Recruiter:
                 self.db.set_stage(cid, "screening", f"yangi e'lon (#P{pid}) orqali boshqa vakansiyaga yozdi")
         return self.db.update_candidate(cid, progress=prog, **upd)
 
+    @property
+    def paused(self) -> bool:
+        """2.6.5: umumiy pauza (paneldagi tugma). Pauzada agent o'zi hech narsa qilmaydi: nomzodlarga javob, eslatma,
+        qo'ng'iroq, e'lon kanallari va AI (matn, ovozni matnga o'girish, ovoz yaratish) to'xtaydi. Xabarlar saqlanadi
+        va pauza tugagach javob beriladi. Rahbarning AI'siz buyruqlari (/holat, tugmalar) ishlayveradi."""
+        return self._paused
+
+    @paused.setter
+    def paused(self, value: bool) -> None:
+        self._paused = bool(value)
+        try:
+            self.db.ai_paused = self._paused   # LLM va media shu bayroqni tekshiradi (llm_errors.owner_paused)
+        except AttributeError:
+            pass
+
     def should_reply(self, cand: dict) -> bool:
         return (self.has_config() and not self.paused and not cand["ai_paused"]
                 and cand["stage"] not in ("not_candidate", "hired") and not screening.ignored(self.cfg, cand))
@@ -293,6 +308,8 @@ class Recruiter:
                 return pend["text"]
             try:
                 result = await self.interviewer.respond(cand, voice=voice)
+            except AIPausedError:
+                return None      # 2.6.5: shu orada pauza bosildi — xabar javobsiz qoladi, pauzadan keyin javob beriladi
             except LLMQuotaError as e:
                 await self.quota_notice(e)
                 return None

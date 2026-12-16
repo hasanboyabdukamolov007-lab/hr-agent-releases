@@ -294,7 +294,9 @@ function renderStatus() {
   if (!ai) return;
   const aiState = st.paused ? ["warn", t("status.ai_paused")] : st.ai ? ["ok", t("status.ai_on")] : ["bad", t("status.ai_off")];
   ai.querySelector(".dot").className = "dot " + aiState[0]; ai.querySelector("span").textContent = aiState[1];
-  ai.title = st.ai_blocked || "";
+  ai.title = st.paused ? t("status.paused_hint") : (st.ai_blocked || "");
+  const pn = $("#pc-paused");   // 2.6.5: suhbatda pauza ochiq ko'rinadi
+  if (pn) pn.classList.toggle("hidden", !st.paused);
   const tgMap = {on: ["ok", t("status.tg_on")], connecting: ["warn", t("status.tg_connecting")], error: ["bad", t("status.tg_error")], off: ["", t("status.tg_off")]};
   const tgs = tgMap[st.telegram] || tgMap.off;
   tg.querySelector(".dot").className = "dot " + tgs[0];
@@ -713,6 +715,7 @@ async function pageChat() {
         <button type="button" class="pact-chip all" data-open="1">${icon("grid")}<span>${t("act.all")}</span></button>
         ${ACT_QUICK.map((id) => { const a = actDef(id); return `<button type="button" class="pact-chip" data-act="${id}">${icon(a.ic)}<span>${t("act." + id)}</span></button>`; }).join("")}
       </div>
+      <div class="pchat-paused${S.me?.status?.paused ? "" : " hidden"}" id="pc-paused" role="status">${icon("pause").replace("<svg", '<svg width="14" height="14"')}<span>${t("chat.paused_note")}</span><button type="button" class="btn sm" id="pc-resume">${t("status.resume")}</button></div>
       <div class="pchat-box">
         <button type="button" class="pc-mic" id="pc-cmds" title="${t("act.title")}" aria-label="${t("act.title")}" aria-expanded="false">${icon("grid")}</button>
         <button type="button" class="pc-mic" id="pc-mic" title="${t("chat.mic")}" aria-label="${t("chat.mic")}">${icon("mic")}</button>
@@ -745,6 +748,7 @@ async function pageChat() {
   voSet(CHAT.voiceNext);
   c.querySelector(".pchat").onkeydown = (e) => { if (e.key === "Escape" && !$("#pc-act").classList.contains("hidden")) { e.stopPropagation(); actClose(); $("#pc-in").focus(); } };
   $("#pc-rec-x").onclick = () => recStop(false);
+  $("#pc-resume").onclick = () => togglePause();
   $("#pc-clear").onclick = async () => {
     if (!(await confirmBox(t("chat.clear_q"), t("chat.clear"), true))) return;
     if (await act(null, () => api("/api/chat", {method: "DELETE"}))) { CHAT.msgs = []; drawChat(); }
@@ -848,6 +852,7 @@ async function chatSendVoice(blob, secs) {
 }
 async function recStart() {
   if (CHAT.busy || CHAT.rec) return;
+  if (S.me?.status?.paused) return toast(t("err.chat_paused"), "bad");   // 2.6.5: pauzada ovoz matnga o'girilmaydi
   if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return toast(t("chat.mic_unavailable"), "bad");
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }

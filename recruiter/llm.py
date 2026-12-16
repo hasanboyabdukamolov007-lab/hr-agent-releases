@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from .budget import Budget, seconds_to_reset
 from .db import DB
 from .gemini import GeminiBackend
-from .llm_errors import LLMError, LLMQuotaError, LLMSetupError  # noqa: F401 — boshqa modullar shu yerdan import qiladi
+from .llm_errors import AIPausedError, LLMError, LLMQuotaError, LLMSetupError, owner_paused  # noqa: F401 — boshqa modullar shu yerdan import qiladi
 from .pricing import PRICES, cost  # noqa: F401 — narxlar recruiter/pricing.py da
 
 log = logging.getLogger("recruiter.llm")
@@ -82,6 +82,9 @@ class LLM:
         return True
 
     async def _guard(self, coro):
+        if owner_paused(self.db):    # 2.6.5: panelda AI pauzada — hech qanday so'rov yuborilmaydi
+            coro.close()
+            raise AIPausedError()
         try:
             if self.over_budget():
                 coro.close()          # so'rov yuborilmaydi

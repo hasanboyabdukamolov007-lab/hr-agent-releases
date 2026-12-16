@@ -284,11 +284,11 @@ class CallLoop:
             return       # kunlik AI xarajati chegarasi to'lgan — qo'ng'iroqlar ertaga (pending holatda kutadi)
         now = now or datetime.now(timezone.utc)
         db, c = self.rec.db, self.rec.cfg.company
+        if self.rec.paused:
+            return       # agent umumiy pauzada — qo'ng'iroqlar bekor qilinmaydi, pauza tugagach qilinadi (2.6.5: hammasi)
         for row in db.due_scheduled_calls(to_iso(now)):
             cand = None
             if row["target"] == "candidate":
-                if self.rec.paused:
-                    continue  # agent umumiy pauzada — qo'ng'iroq bekor qilinmaydi, pauza tugagach qilinadi
                 cand = db.get_candidate(int(row["candidate_id"])) if row["candidate_id"] is not None else None
                 why = self._skip_reason(cand)
                 if why:

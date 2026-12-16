@@ -84,6 +84,13 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
 - **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
 
+### Pauza haqiqatan to'xtatadi (2.6.5)
+
+- «AI pauzada» holatida agent AI'ni umuman chaqirmaydi: nomzodlarga javob, eslatmalar, muddatlar, baholash, qo'ng'iroqlar, e'lon kanallari adminlari bilan yozishma, kanallarni kuzatish, ovozni matnga o'girish va ovozli javob to'xtaydi.
+- Nomzodlarning xabarlari va fayllari saqlanadi, AI yoqilgach javob beriladi. Pauza vaqtida kelgan ovozli xabar keyin matnga o'girilmaydi: agent nomzoddan javobini yozib yuborishini so'raydi.
+- AI'siz ishlaydigan buyruqlar (/holat, /saralangan, /excel, /suhbatlar, /kanallar, /yordam va paneldagi «Buyruqlar» tugmalari) ishlashda davom etadi. Erkin matn yoki ovozga agent pauzada ekanini aytadi.
+- Panel chatida pauza haqida ogohlantirish va «AIni yoqish» tugmasi chiqadi; pauzada ovoz yozish o'chiriladi.
+
 ### Eslatmalar faqat bazadagi holatdan (2.6.4)
 
 - Javob bermagan nomzodga yuboriladigan eslatma faqat bazada qayd etilgan holatdan quriladi. Anketa yuborilmagan boʻlsa, agent anketa haqida gapirmaydi. Test soʻralmagan boʻlsa testni, qoʻngʻiroq boʻlmagan boʻlsa qoʻngʻiroqni, nomzod hech narsa yubormagan boʻlsa «yuborgan edingiz» degan gapni tilga olmaydi.

@@ -147,6 +147,13 @@ def asks_for_voice(text: str) -> bool:
 
 VOICE_FAILED = ("⚠️ Ovozli xabar yaratilmadi — javob matn bilan yuborildi. Sabab odatda: Gemini kaliti yoki "
                 "ovoz modeli (Sozlamalar → Ovoz → «Tinglab ko'rish» bilan tekshiring).")
+# 2.6.5: umumiy pauza — rahbarga AI'siz javoblar
+PAUSED_REPLY = ("⏸ AI hozir pauzada, shuning uchun oddiy gaplarni tushunmayman va ishlatmayman. Pauzada nomzodlarga "
+                "javob, eslatmalar, qo'ng'iroqlar va e'lon kanallari ham to'xtagan; kelgan xabarlar saqlanadi.\n"
+                "AI'siz buyruqlar ishlaydi: /holat, /saralangan, /excel, /suhbatlar, /kanallar va boshqalar (/yordam).\n"
+                "Davom ettirish: panelda «AIni yoqish» tugmasi.")
+PAUSED_VOICE = ("⏸ AI pauzada — ovozli xabarni matnga o'girmadim. Buyruqni yozib yuboring (/yordam) yoki panelda "
+                "«AIni yoqish» tugmasini bosing.")
 
 
 def owner_wants_voice(mode: str, *, asked: bool, spoke: bool) -> bool:
@@ -384,8 +391,10 @@ class AdminAgent:
                 return AdminReply(out)
         q = self.quick(text)
         if q is not None:
-            q.voice = q.voice or asks_for_voice(text)
+            q.voice = (q.voice or asks_for_voice(text)) and not self.rec.paused
             return q
+        if self.rec.paused:   # 2.6.5: AI pauzada — erkin matn AI'ga yuborilmaydi, buyruqlar ishlaydi
+            return AdminReply(PAUSED_REPLY)
         files: list[Path] = []
         plan_texts: list[str] = []
         voice = [asks_for_voice(text)]

@@ -1272,6 +1272,9 @@ class CallManager:
         conf = self.settings_reader()
         if not conf.get("live_calls"):
             return "disabled"          # Telegram odatdagidek jiringlaydi
+        if getattr(self.rec, "paused", False):
+            log.info("Kiruvchi qo'ng'iroq qabul qilinmadi: AI pauzada")
+            return "paused"            # 2.6.5: umumiy pauza — agent go'shakni ko'tarmaydi, Telegram odatdagidek jiringlaydi
         if not self.has_key():
             log.warning("Kiruvchi qo'ng'iroq qabul qilinmadi: Gemini API kaliti yo'q")
             return "no_key"            # qabul qilinmaydi — Telegram odatdagidek jiringlaydi

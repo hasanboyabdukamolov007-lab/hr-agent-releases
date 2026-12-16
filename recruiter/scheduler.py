@@ -41,6 +41,9 @@ class Scheduler:
 
     async def tick(self) -> None:
         await self._upkeep()
+        if self.rec.paused:   # 2.6.5: umumiy pauza — agent o'zi hech kimga yozmaydi va AI ishlatmaydi
+            await self._daily_report()          # rahbarga AI'siz kunlik hisobot qoladi
+            return
         await self._interview_reminders()   # 2.6.0: AI'siz — limit tugagan bo'lsa ham ishlaydi
         await self._deadlines()
         if self.rec.llm.blocked():          # AI limiti tugagan — faqat AI'siz hisobotlar
@@ -56,9 +59,6 @@ class Scheduler:
             await planner.tick(self.rec, link)          # rahbar topshiriqlari: rejaning navbatdagi qadami
         except Exception:  # noqa: BLE001
             log.exception("Rejalar bajarilishida xato")
-        if self.rec.paused:
-            await self._daily_report()
-            return
         if self.telegram is not None:
             await self._recover_unanswered()
             c = self.rec.cfg.company
