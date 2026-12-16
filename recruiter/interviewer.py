@@ -59,6 +59,7 @@ class Interviewer:
         self.system = prompts.interviewer_system(cfg, skills or {})
         self.greeting = prompts.default_greeting(cfg)
         self.aliases = {v.slug: [v.title, *v.aliases] for v in cfg.open_vacancies()}
+        self.all_aliases = {v.slug: [v.title, *v.aliases] for v in cfg.vacancies.values()}
         self.form_file: Path | None = None   # yuklangan anketa (Recruiter._build o'rnatadi)
         self.cfg_rev: str = ""                # sozlamalar oxirgi o'zgargan vaqt (Recruiter._build o'rnatadi)
 
@@ -95,9 +96,9 @@ class Interviewer:
         v = self.cfg.vacancy(cand.get("vacancy"))
         if cand["stage"] in EVALUATED or cand["stage"] in ("interview", "hired"):
             return Plan(vacancy=v, phase="after")
-        if v is None:
-            return Plan(vacancy=None, phase="identify")
         prog = cand.get("progress") or {}
+        if v is None or prog.get("vacancy_ask"):   # 2.6.3: e'lon kodi noma'lum — vakansiya nomzoddan so'raladi
+            return Plan(vacancy=None, phase="identify")
         known = set(prog.get("covered") or []) | set((cand.get("profile") or {}).keys())
         musts = [m for m in self.cfg.must_haves(v) if m.id not in known]
         topics = [t for t in self.cfg.topics(v) if t.id not in known]
@@ -128,6 +129,15 @@ class Interviewer:
             return Plan(vacancy=v, phase="testing", awaiting_test=awaiting, next_test=nxt,
                         tests_done=len(answered))
         return Plan(vacancy=v, phase="closing", tests_done=len(answered))
+
+    def _recent_candidate_text(self, cid: int) -> str:
+        """Agentning oxirgi javobidan keyingi nomzod xabarlari (bir matn)."""
+        out: list[str] = []
+        for m in reversed(self.db.get_messages(cid)):
+            if m["role"] != "candidate":
+                break
+            out.append(m["text"] or "")
+        return " ".join(reversed(out))
 
     def contacted_before(self, cand: dict) -> bool:
         """Agent yoki HR bu odamga oldin yozgan/qo'ng'iroq qilganmi — unda o'zini qayta tanishtirmaydi."""
@@ -169,6 +179,10 @@ class Interviewer:
                       if first else "")
             ask = (opener + "Nomzodni qaysi vakansiya qiziqtirishini aniqla: ochiq vakansiyalarni (nomi va maoshi) "
                    "qisqa sanab, qaysi biri qiziqtirishini so'ra. ")
+            if prog.get("vacancy_ask"):
+                ask += ("Nomzod e'lon havolasi orqali yozdi, lekin havoladagi kod hech bir vakansiyaga mos kelmadi. "
+                        "Vakansiyani TAXMIN QILMA va o'zing birortasini nomlab tabriklama: nomzod qaysi vakansiyani "
+                        "aytmaguncha vacancy=null. ")
             if self.filters_first():
                 pass   # vakansiya aniqlangach — darhol birlamchi savollar (pastdagi umumiy ko'rsatma)
             elif self.form_due(prog):
@@ -288,6 +302,8 @@ class Interviewer:
         facts = "\n".join(f"  - {k}: {f.get('value')}" for k, f in prof.items()) or "  —"
         v = plan.vacancy
         vac_line = f"{v.slug} — {v.title}" if v else "ANIQLANMAGAN"
+        if v and prog.get("vacancy_ref") == v.slug:
+            vac_line += " (nomzod shu vakansiya e'loni havolasi orqali yozdi — aynan shu vakansiya haqida gaplash)"
         if v and prog.get("vacancy_guess") and not prog.get("vacancy_confirmed"):
             vac_line += " (kalit so'z bo'yicha taxmin — nomzod boshqasini nazarda tutsa, to'g'rila)"
         src = cand.get("source") or "inbound"
@@ -300,6 +316,11 @@ class Interviewer:
             f"Vakansiya: {vac_line}",
             f"Yig'ilgan faktlar:\n{facts}",
         ]
+        if v and v.status != "open":
+            # ochiq vakansiyalar ro'yxatida (tizim matnida) yo'q — tavsifini shu yerda beramiz
+            lines.append(f"Vakansiya tavsifi (holati: {v.status}):\n{prompts.vacancy_card(self.cfg, v)}")
+            if v.status == "closed":
+                lines.append("Bu vakansiya yopilgan: nomzodga buni muloyim ayt va ochiq vakansiyalardan mosini taklif qil.")
         if cand.get("source_text"):
             lines.append(f"Nomzod e'loni (biz uni shu orqali topganmiz): \"{short(cand['source_text'], 600)}\"")
         if v and v.test:
@@ -376,7 +397,7 @@ class Interviewer:
             extra_instruction = (VOICE_STYLE + (" " + extra_instruction if extra_instruction else "")).strip()
         cid = cand["id"]
         # 1) Vakansiyani kalit so'z bo'yicha oldindan aniqlash (LLM keyin tasdiqlaydi yoki to'g'rilaydi)
-        if not cand.get("vacancy"):
+        if not cand.get("vacancy") and not (cand.get("progress") or {}).get("vacancy_ask"):
             text = " ".join(m["text"] for m in self.db.get_messages(cid) if m["role"] == "candidate")
             guess = match_vacancy(text, self.aliases)
             if guess:
@@ -425,12 +446,20 @@ class Interviewer:
         updates: dict = {"profile": prof, "language": turn.language}
         # Vakansiya
         vac = turn.vacancy if turn.vacancy in self.cfg.vacancies else None
+        ref = prog.get("vacancy_ref")
+        if vac and ref and ref == cand.get("vacancy") and vac != ref \
+                and match_vacancy(self._recent_candidate_text(cid), self.all_aliases) != vac:
+            # 2.6.3: vakansiya e'lon kodidan aniq — nomzod o'zi boshqasini nomlamaguncha AI uni almashtirmaydi
+            self.db.log(cid, "vacancy_keep", f"AI {vac} ni taklif qildi; e'lon bo'yicha {ref} qoldirildi")
+            vac = None
         if vac and vac != cand.get("vacancy"):
             updates["vacancy"] = vac
             prog["test_asked"], prog["test_answers"] = [], {}
+            prog.pop("vacancy_ref", None)
             self.db.log(cid, "vacancy", f"{cand.get('vacancy')} → {vac}")
         if vac:
             prog["vacancy_confirmed"] = True
+            prog.pop("vacancy_ask", None)
 
         covered = set(prog.get("covered") or [])
         covered.update(c.strip() for c in turn.covered if c.strip())

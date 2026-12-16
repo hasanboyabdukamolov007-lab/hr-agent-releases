@@ -84,6 +84,13 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
 - **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
 
+### Eʼlon havolasidagi kod (2.6.3)
+
+- Eʼlondagi «Ariza» havolasi (`#P7` kabi kod bilan) har doim shu eʼlon vakansiyasini tanlaydi. Avval boshqa vakansiya boʻyicha yozgan odam yangi eʼlon orqali yozsa ham, suhbat yangi vakansiya boʻyicha boshlanadi (suhbat belgilangan yoki ishga olingan nomzod bundan mustasno).
+- Vakansiya eʼlon kodidan aniq boʻlsa, AI uni oʻzicha boshqasiga almashtirmaydi. Faqat nomzodning oʻzi boshqa vakansiyani aytsa almashtiradi.
+- Kod hech bir vakansiyaga mos kelmasa (eʼlon oʻchirilgan yoki vakansiya sozlamalarda yoʻq), agent taxmin qilmaydi: nomzoddan qaysi vakansiya qiziqtirishini soʻraydi, sizga esa bir marta ogohlantirish keladi.
+- Eʼlon vakansiyasi toʻxtatilgan boʻlsa ham, agent uning tavsifini biladi.
+
 ### Eʼlon adminlari bilan yozishma (2.6.2)
 
 - Agent yozgan kanal admini hech qachon nomzod deb qabul qilinmaydi, muzokara tugagan boʻlsa ham. Oldin xato nomzod boʻlib qolgan admin «Nomzod emas» bosqichiga oʻtadi.

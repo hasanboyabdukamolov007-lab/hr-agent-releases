@@ -306,16 +306,15 @@ class TelegramAgent:
         text, kind, saved = await self._extract(event, sender, rec.file_mode(cand))
         if not text:
             return
-        source = vacancy = None
-        if cand is None:
-            m = REF_RE.search(text)
-            post = rec.db.get_post(int(m.group(1))) if m else None
-            if post:   # e'londagi havola orqali kelgan — qaysi kanal samarali ekanini shu bilan bilamiz
-                chats = [c for c, r in (post.get("result") or {}).items() if r == "ok"] or post["chats"]
-                source, vacancy = f"post:{chats[0] if chats else post['id']}", post["vacancy"]
+        # e'londagi havola orqali kelgan (#P<id>): vakansiya va manba (qaysi kanal samarali) shu kod bo'yicha.
+        # 2.6.3: avval boshqa vakansiya bo'yicha yozgan nomzodda ham kod hisobga olinadi.
+        m = REF_RE.search(text)
+        if m:
             text = REF_RE.sub("", text).strip() or "Salom"
         cand = rec.ingest("telegram", sender.id, text, kind=kind, username=sender.username,
-                          full_name=tg_name(sender), ext_id=event.id, source=source, vacancy=vacancy)
+                          full_name=tg_name(sender), ext_id=event.id)
+        if m:
+            cand = await rec.apply_ref(cand, int(m.group(1)))
         for path, fkind, name in saved:
             self.store_file(cand["id"], path, fkind, name)
         contact = event.message.contact

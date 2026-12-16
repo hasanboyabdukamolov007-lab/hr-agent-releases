@@ -19,6 +19,7 @@ from .llm import LLM, LLMError, LLMQuotaError, LLMSetupError
 from .playbooks import load_skills
 from .settings import Settings, load_settings
 from .sourcer import Sourcer
+from .stages import EVALUATED
 
 log = logging.getLogger("recruiter.core")
 
@@ -181,6 +182,50 @@ class Recruiter:
             self.db.set_stage(cand["id"], "screening", "nomzod qayta yozdi")
             self.db.update_candidate(cand["id"], opted_out=False)
         return self.db.get_candidate(cand["id"])  # type: ignore[return-value]
+
+    async def apply_ref(self, cand: dict, pid: int) -> dict:
+        """2.6.3: nomzod e'lon havolasidagi kod (#P<id>) bilan yozdi — vakansiya shu kod bo'yicha aniq belgilanadi
+        (yangi nomzod ham, avval boshqa vakansiya bo'yicha yozgan nomzod ham). Kod hech bir vakansiyaga mos kelmasa —
+        vakansiya taxmin qilinmaydi: agent nomzoddan qaysi vakansiya qiziqtirishini so'raydi, rahbarga xabar beriladi."""
+        cid = cand["id"]
+        post = self.db.get_post(pid)
+        slug = post["vacancy"] if post and self.cfg.vacancy(post["vacancy"]) else None
+        prog = dict(cand.get("progress") or {})
+        prog.pop("vacancy_guess", None)
+        if slug is None:
+            prog.update(vacancy_ask=f"#P{pid}", vacancy_confirmed=False)
+            prog.pop("vacancy_ref", None)
+            self.db.log(cid, "vacancy_ref", f"#P{pid}: kod hech bir vakansiyaga mos emas — vakansiya so'raladi")
+            cand = self.db.update_candidate(cid, progress=prog)
+            key = f"ref_unknown_{pid}"
+            if not self.db.kv_get(key):
+                self.db.kv_set(key, "1")
+                why = (f"e'lon #{pid} \"{post['vacancy']}\" vakansiyasiga bog'langan, bu vakansiya esa sozlamalarda yo'q"
+                       if post else f"#{pid} raqamli e'lon bazada yo'q")
+                await self.notify(f"⚠️ Nomzod e'lon havolasi (#P{pid}) orqali yozdi, lekin {why}. Agent nomzoddan "
+                                  "qaysi vakansiya qiziqtirishini so'raydi. E'lon qaysi vakansiyaga tegishli ekanini Panel → Tasdiqlash → E'lonlar'da, vakansiyani esa Vakansiyalar bo'limida tekshiring.")
+            return cand
+        prog.pop("vacancy_ask", None)
+        prog.update(vacancy_ref=slug, vacancy_confirmed=True)
+        upd: dict = {}
+        if cand.get("source") in (None, "", "inbound"):
+            chats = [c for c, r in (post.get("result") or {}).items() if r == "ok"] or post["chats"]
+            upd["source"] = f"post:{chats[0] if chats else post['id']}"
+        old = cand.get("vacancy")
+        if old != slug:
+            if cand["stage"] in ("interview", "hired"):
+                prog.pop("vacancy_ref", None)
+                self.db.log(cid, "vacancy_ref", f"#P{pid} ({slug}) — nomzod {old} bo'yicha {cand['stage']} "
+                                                "bosqichida, vakansiya o'zgartirilmadi")
+                return self.db.update_candidate(cid, progress=prog, **upd)
+            upd["vacancy"] = slug
+            prog["test_asked"], prog["test_answers"] = [], {}
+            if old:
+                prog["agent_turns"] = 0
+            self.db.log(cid, "vacancy", f"{old} → {slug} (e'lon #P{pid})")
+            if cand["stage"] in EVALUATED:
+                self.db.set_stage(cid, "screening", f"yangi e'lon (#P{pid}) orqali boshqa vakansiyaga yozdi")
+        return self.db.update_candidate(cid, progress=prog, **upd)
 
     def should_reply(self, cand: dict) -> bool:
         return (self.has_config() and not self.paused and not cand["ai_paused"]
