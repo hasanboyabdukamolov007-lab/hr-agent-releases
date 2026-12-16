@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import re
@@ -22,9 +23,13 @@ from pydantic import BaseModel, Field
 
 from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
                providers, reports, screening, updater)
+from ..agent import generate_role
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
+from ..roles import MAX_ROLES, RECORD_KINDS, RoleError, parse_role, to_yaml
+from ..roles.chats import CHAT_STATUSES, ITEM_STATUSES
+from ..router import load_routing, save_routing
 from ..runtime import Agent, Runtime
 from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL,
                         LIVE_SILENCE_RANGE, create_workspace, get_store, list_templates, list_workspaces, live_settings, parse_budget, slugify,
@@ -406,6 +411,41 @@ class SimNew(BaseModel):
 class SimSay(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     voice: bool = False
+
+
+# ------------------------------------------------------------------ 2.8.0: rollar
+class RoleSaveIn(BaseModel):
+    yaml: str | None = Field(None, max_length=40000)   # YAML paket (yuklash / qo'lda tahrir)
+    role: dict | None = None                            # yoki forma maydonlari
+    enabled: bool | None = None
+
+
+class RoleEnableIn(BaseModel):
+    enabled: bool
+
+
+class RoleGenIn(BaseModel):
+    description: str = Field(min_length=10, max_length=3000)
+
+
+class RoutingIn(BaseModel):
+    default: str | None = None
+    ai: bool | None = None
+    channels: dict[str, str] | None = None
+
+
+class RoleTestIn(BaseModel):
+    slug: str = ""
+    role: dict | None = None                            # saqlanmagan loyiha ham sinaladi
+    dialog: list[dict] = Field(default_factory=list, max_length=60)
+
+
+class RoleChatPauseIn(BaseModel):
+    paused: bool
+
+
+class RoleItemStatusIn(BaseModel):
+    status: str
 
 
 # ============================================================================ yordamchilar
@@ -938,6 +978,224 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             except Exception as e:  # noqa: BLE001
                 raise HTTPException(400, f"send_failed: {e}") from e
         return {"ok": True, "sent": sent}
+
+    # ------------------------------------------------------------------ 2.8.0: rollar
+    def _role_json(book, slug: str, role, enabled: set[str], counts: dict) -> dict:
+        return {**role.public(), "title": role.title(), "enabled": slug in enabled,
+                "builtin": book.is_builtin(slug), "modified": book.is_modified(slug),
+                "counts": counts.get(slug, {})}
+
+    def _role_in(body: RoleSaveIn | RoleTestIn, slug: str | None = None):
+        if isinstance(body, RoleSaveIn) and body.yaml is not None:
+            role = parse_role(body.yaml)
+        elif body.role is not None:
+            data = dict(body.role)
+            if slug:
+                data["slug"] = slug
+            role = parse_role(data)
+        else:
+            raise RoleError("Rol ma'lumoti yo'q")
+        if slug and role.slug != slug:
+            raise RoleError("slug o'zgartirilmaydi — yangi rol sifatida saqlang")
+        return role
+
+    @app.get("/api/roles")
+    def roles_list(agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        book, counts = rec.roles, rec.role_chats.counts()
+        enabled = set(book.enabled_slugs())
+        roles = [_role_json(book, s, r, enabled, counts) for s, r in book.all().items()]
+        roles.sort(key=lambda r: (not r["hr"], not r["enabled"], not r["builtin"], r["title"].lower()))
+        return {"roles": roles, "routing": load_routing(rec.db), "record_kinds": list(RECORD_KINDS),
+                "channels": sorted(set(rec.senders) | set(rec.role_senders) - {"simulator"}),
+                "max": MAX_ROLES}
+
+    @app.get("/api/roles/{slug}")
+    def role_get(slug: str, agent: Agent = Depends(agent_of)) -> dict:
+        book = agent.rec.roles
+        role = book.get(slug)
+        if role is None:
+            raise HTTPException(404, "not_found")
+        return {**_role_json(book, slug, role, set(book.enabled_slugs()), agent.rec.role_chats.counts()),
+                "yaml": to_yaml(role)}
+
+    @app.post("/api/roles")
+    def role_create(body: RoleSaveIn, agent: Agent = Depends(agent_of)) -> dict:
+        book = agent.rec.roles
+        try:
+            role = _role_in(body)
+            if book.get(role.slug) is not None:
+                raise RoleError("Bu slug band — boshqa nom tanlang")
+            book.save(role, enable=bool(body.enabled))
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "slug": role.slug}
+
+    @app.put("/api/roles/{slug}")
+    def role_update(slug: str, body: RoleSaveIn, agent: Agent = Depends(agent_of)) -> dict:
+        book = agent.rec.roles
+        cur = book.get(slug)
+        if cur is None:
+            raise HTTPException(404, "not_found")
+        try:
+            new = _role_in(body, slug)
+            if cur.hr:   # HR xulq-atvori Vakansiyalar/Sozlamalarda; bu yerda faqat yo'naltirish so'zlari
+                new = cur.model_copy(update={"keywords": new.keywords})
+            book.save(new)
+            if body.enabled is not None:
+                book.set_enabled(slug, body.enabled)
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.delete("/api/roles/{slug}")
+    def role_delete(slug: str, agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            how = agent.rec.roles.delete(slug)
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "result": how}
+
+    @app.post("/api/roles/{slug}/enabled")
+    def role_enable(slug: str, body: RoleEnableIn, agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            agent.rec.roles.set_enabled(slug, body.enabled)
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "enabled": agent.rec.roles.enabled_slugs()}
+
+    @app.post("/api/roles/{slug}/copy")
+    def role_copy(slug: str, me_: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+        try:
+            role = agent.rec.roles.copy(slug, me_.get("lang") or "uz")
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "slug": role.slug}
+
+    @app.post("/api/roles-generate")
+    async def role_generate(body: RoleGenIn, agent: Agent = Depends(agent_of)) -> dict:
+        """AI tavsifdan rol loyihasini tuzadi — saqlanmaydi, rahbar ko'rib chiqib saqlaydi."""
+        try:
+            role = await generate_role(agent.rec, body.description.strip())
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        return {"role": role.public(), "yaml": to_yaml(role)}
+
+    @app.post("/api/roles-yaml")
+    def role_yaml(body: RoleSaveIn, agent: Agent = Depends(agent_of)) -> dict:
+        """Tahrirlovchi uchun: forma ↔ YAML o'girish va tekshirish. Hech narsa saqlanmaydi."""
+        try:
+            role = _role_in(body)
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"role": role.public(), "yaml": to_yaml(role)}
+
+    @app.post("/api/roles-routing")
+    def role_routing(body: RoutingIn, agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        known = rec.roles.all()
+        data = body.model_dump(exclude_none=True)
+        for slug in [data.get("default", "")] + list((data.get("channels") or {}).values()):
+            if slug and slug not in known:
+                raise HTTPException(400, "unknown_role")
+        return {"ok": True, "routing": save_routing(rec.db, data)}
+
+    @app.post("/api/roles-test")
+    async def role_test(body: RoleTestIn, agent: Agent = Depends(agent_of)) -> dict:
+        """Sinov suhbati: hech narsa saqlanmaydi va hech kimga yuborilmaydi."""
+        rec = agent.rec
+        try:
+            role = _role_in(body) if body.role is not None else rec.roles.get(body.slug)
+        except RoleError as e:
+            raise HTTPException(400, str(e)) from e
+        if role is None:
+            raise HTTPException(404, "not_found")
+        if role.hr:
+            raise HTTPException(400, "hr_use_simulator")
+        dialog = [{"direction": "in" if d.get("direction") == "in" else "out", "text": str(d.get("text", ""))[:2000]}
+                  for d in body.dialog if str(d.get("text", "")).strip()]
+        if not dialog or dialog[-1]["direction"] != "in":
+            raise HTTPException(400, "empty")
+        try:
+            turn = await rec.role_agent.preview(role, dialog)
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        return turn.model_dump()
+
+    def role_chat_or_404(rec, chat_id: int) -> dict:
+        chat = rec.role_chats.get(chat_id)
+        if chat is None:
+            raise HTTPException(404, "not_found")
+        return chat
+
+    @app.get("/api/role-chats")
+    def role_chats(role: str = "", status: str = "", agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        st = status if status in CHAT_STATUSES else None
+        return {"chats": rec.role_chats.list(role=role or None, status=st), "counts": rec.role_chats.counts()}
+
+    @app.get("/api/role-chats/{chat_id}")
+    def role_chat(chat_id: int, agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        chat = role_chat_or_404(rec, chat_id)
+        role = rec.roles.get(chat["role"])
+        return {"chat": chat, "role_title": role.title() if role else chat["role"],
+                "messages": rec.role_chats.messages(chat_id, limit=500),
+                "items": rec.role_chats.items(chat_id=chat_id), "can_send": chat["channel"] in rec.role_senders}
+
+    @app.post("/api/role-chats/{chat_id}/pause")
+    def role_chat_pause(chat_id: int, body: RoleChatPauseIn, agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        chat = role_chat_or_404(rec, chat_id)
+        fields: dict = {"ai_paused": body.paused}
+        if not body.paused:   # AI qayta yoqildi — suhbat ochiq, uzatish va xato hisoblari nolga
+            fields.update(status="open", fails=0)
+            role = rec.roles.get(chat["role"])
+            if role and chat["turns"] >= role.max_turns:
+                fields["turns"] = 0
+        rec.role_chats.update(chat_id, **fields)
+        return {"ok": True}
+
+    @app.post("/api/role-chats/{chat_id}/message")
+    async def role_chat_message(chat_id: int, body: TextIn, agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        chat = role_chat_or_404(rec, chat_id)
+        if chat["channel"] not in rec.role_senders:
+            raise HTTPException(409, "telegram_off")
+        text = body.text.strip()
+        if not text:
+            raise HTTPException(400, "empty")
+        if not await rec.role_send_manual(chat_id, text):
+            raise HTTPException(502, "send_failed")
+        return {"ok": True}
+
+    @app.get("/api/role-chats/{chat_id}/export")
+    def role_chat_export(chat_id: int, agent: Agent = Depends(agent_of)) -> Response:
+        rec = agent.rec
+        role_chat_or_404(rec, chat_id)
+        body = json.dumps(rec.role_chats.export_chat(chat_id), ensure_ascii=False, indent=2)
+        return Response(body, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="suhbat-{chat_id}.json"'})
+
+    @app.delete("/api/role-chats/{chat_id}")
+    def role_chat_delete(chat_id: int, agent: Agent = Depends(agent_of)) -> dict:
+        rec = agent.rec
+        role_chat_or_404(rec, chat_id)
+        rec.role_chats.delete_chat(chat_id)
+        return {"ok": True}
+
+    @app.get("/api/role-items")
+    def role_items(status: str = "", role: str = "", agent: Agent = Depends(agent_of)) -> dict:
+        st = status if status in ITEM_STATUSES else None
+        return {"items": agent.rec.role_chats.items(status=st, role=role or None)}
+
+    @app.post("/api/role-items/{item_id}/status")
+    def role_item_status(item_id: int, body: RoleItemStatusIn, agent: Agent = Depends(agent_of)) -> dict:
+        if body.status not in ITEM_STATUSES:
+            raise HTTPException(400, "bad_status")
+        if not agent.rec.role_chats.set_item_status(item_id, body.status):
+            raise HTTPException(404, "not_found")
+        return {"ok": True}
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")

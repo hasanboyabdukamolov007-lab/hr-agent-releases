@@ -10,6 +10,7 @@ from typing import Awaitable, Callable
 
 from . import configio, discipline, interviews, prompts, reports, screening
 from .address import render as render_address
+from .agent import RoleAgent
 from .config import AppConfig, load_config
 from .db import DB, now_iso
 from .evaluator import Evaluator
@@ -17,6 +18,9 @@ from .intake import Intake, Proposal
 from .interviewer import Interviewer
 from .llm import AIPausedError, LLM, LLMError, LLMQuotaError, LLMSetupError
 from .playbooks import load_skills
+from .roles import RoleBook
+from .roles.chats import RoleChats
+from .router import Router
 from .settings import Settings, load_settings
 from .sourcer import Sourcer
 from .stages import EVALUATED
@@ -69,6 +73,14 @@ class Recruiter:
         self.pending: dict[str, Proposal] = {}       # tasdiq kutayotgan sozlama takliflari
         self.reload_hooks: list[Callable[[], Awaitable[None]]] = []  # masalan, Telegram kanallarini qayta topish
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # 2.8.0: rollar (savdo, kotib, nazoratchi …). HR — mavjud oqim; qolganlari RoleAgent orqali.
+        self.roles = RoleBook(db)
+        self.role_chats = RoleChats(db)
+        self.router = Router(self.roles, db, llm)
+        self.role_agent = RoleAgent(self)
+        # kanal -> rol suhbatiga yuborish: sender(tashqi_id, matn) → yetkazildimi
+        self.role_senders: dict[str, Callable[[str, str], Awaitable[bool]]] = {}
+        self._role_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.paused = False   # panel: "0" tugmasi — AI vaqtincha to'xtaydi (xabarlar saqlanadi, keyin javob beriladi)
         self._build()
 
@@ -128,6 +140,36 @@ class Recruiter:
             return
         for hook in self.reload_hooks:
             loop.create_task(hook())
+
+    # ------------------------------------------------------------ rollar (2.8.0)
+    async def route_new(self, channel: str, text: str) -> str:
+        """Yangi suhbat uchun rol slug'i (HR yoki boshqa rol)."""
+        slug, how = await self.router.route(channel, text)
+        log.info("Yangi suhbat (%s) → %s [%s]", channel, slug, how)
+        return slug
+
+    def is_hr_role(self, slug: str) -> bool:
+        role = self.roles.get(slug)
+        return role is None or role.hr
+
+    async def role_process(self, chat_id: int) -> str | None:
+        """Rol suhbatiga javob (bir suhbatga bir vaqtda bitta javob). Vakansiya shart emas — faqat HR uchun."""
+        async with self._role_locks[chat_id]:
+            return await self.role_agent.respond(chat_id)
+
+    async def role_send_manual(self, chat_id: int, text: str) -> bool:
+        """Rahbar paneldan rol suhbatiga o'zi yozadi. Telegram'dagidek: rahbar aralashdi — AI shu suhbatda to'xtaydi
+        (ikki javob bir-biriga qarshi chiqmasin); paneldagi «AI'ni yoqish» tugmasi bilan qaytariladi."""
+        chat = self.role_chats.get(chat_id)
+        text = text.strip()
+        if not chat or not text:
+            return False
+        if not await self.role_agent.send(chat, text):
+            return False
+        self.role_chats.add_message(chat_id, "manager", text)
+        if not chat["ai_paused"]:
+            self.role_chats.update(chat_id, ai_paused=True)
+        return True
 
     # ------------------------------------------------------------ xabarnoma
     async def notify(self, text: str, files: list[Path] | None = None) -> None:

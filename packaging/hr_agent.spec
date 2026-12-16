@@ -11,6 +11,7 @@ datas = [
     (str(pkg / "web" / "static"), "recruiter/web/static"),
     (str(pkg / "templates"), "recruiter/templates"),
     (str(pkg / "skills"), "recruiter/skills"),
+    (str(pkg / "roles" / "builtin"), "recruiter/roles/builtin"),   # 2.8.0: rol paketlari
 ]
 datas += collect_data_files("imageio_ffmpeg")          # ovozli xabarlar uchun ffmpeg
 datas += collect_data_files("telethon")

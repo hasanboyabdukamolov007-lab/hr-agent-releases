@@ -25,6 +25,7 @@ class Scheduler:
         self.rec = rec
         self.telegram = telegram
         self.interval = interval
+        self._role_recover_at: dict[int, datetime] = {}   # 2.8.0: rol suhbati → oxirgi fon urinishi
 
     async def run(self) -> None:
         try:
@@ -61,6 +62,7 @@ class Scheduler:
             log.exception("Rejalar bajarilishida xato")
         if self.telegram is not None:
             await self._recover_unanswered()
+            await self._recover_role_chats()
             c = self.rec.cfg.company
             if within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end):
                 await self._followups()
@@ -188,6 +190,26 @@ class Scheduler:
                     log.exception("Javobsiz xabarga javob berilmadi: nomzod #%s", c["id"])
                 if self.rec.llm.blocked():
                     return
+
+    async def _recover_role_chats(self) -> None:
+        """2.8.0: rol suhbatlarida (savdo, kotib …) javobsiz qolgan xabarlar — pauza tugagach yoki xatodan keyin."""
+        if self.rec.paused or self.rec.llm.blocked():
+            return
+        now = datetime.now(timezone.utc)
+        for chat in self.rec.role_chats.maybe_unanswered("telegram"):
+            last = parse_iso(chat.get("last_in_at"))
+            if not last or now - last < RECOVER_AFTER or self.telegram.is_role_busy(chat["id"]):  # type: ignore[union-attr]
+                continue
+            tried = self._role_recover_at.get(chat["id"])
+            if tried and now - tried < RECOVER_EVERY:
+                continue
+            self._role_recover_at[chat["id"]] = now
+            try:
+                await self.rec.role_process(chat["id"])
+            except Exception:  # noqa: BLE001
+                log.exception("Rol suhbati #%s: javobsiz xabarga javob berilmadi", chat["id"])
+            if self.rec.llm.blocked():
+                return
 
     async def _followups(self) -> None:
         f = self.rec.cfg.company.followup
