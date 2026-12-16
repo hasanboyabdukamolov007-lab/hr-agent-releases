@@ -1768,6 +1768,12 @@ async function setChannels(el, st) {
         <label class="f">${t("ch.report")}<span class="hint">${t("ch.report_hint")}</span><input class="input" id="c-report" value="${esc(ch.report_chat)}"></label></div>
       <div class="row"><button class="btn primary" id="c-save">${t("common.save")}</button></div>`) +
     cardSec(t("ch.find"), t("ch.find_sub"), `<div class="row"><input class="input" type="search" id="c-q" placeholder="${t("ch.find_ph")}"><button class="btn" id="c-go">${icon("search").replace("<svg", '<svg width="15" height="15"')} ${t("ch.search")}</button></div><div id="c-res"></div>`) +
+    cardSec(t("ad.title"), t("ad.sub"), `
+      ${sw("c-ad", ch.ad_placement, t("ad.enabled"), t("ad.enabled_hint"))}
+      <div class="grid3"><label class="f">${t("ad.daily")}<input class="input" id="c-addaily" type="number" min="0" max="20" value="${ch.ad_daily_contacts}"></label>
+        <label class="f">${t("ad.min_members")}<input class="input" id="c-admin" type="number" min="0" value="${ch.ad_min_members}"></label>
+        <label class="f">${t("ad.queries")}<span class="hint">${t("ad.queries_hint")}</span><input class="input" id="c-adq" value="${esc((ch.ad_queries || []).join(", "))}"></label></div>
+      <div id="c-ads"></div>`) +
     cardSec(t("ch.rank"), t("ch.rank_sub"), ch.ranking.length ? `<table class="t"><thead><tr><th>${t("ch.channel")}</th><th>${t("ch.posts")}</th><th>${t("ch.cands")}</th><th>${t("ch.short")}</th><th>${t("ch.quality")}</th></tr></thead><tbody>
       ${ch.ranking.map((r) => `<tr><td>${esc(r.chat)}</td><td>${r.posts}</td><td>${r.candidates}</td><td>${r.shortlisted}</td><td><div class="row"><div class="bar grow" style="max-width:120px"><i style="width:${r.quality}%"></i></div>${r.quality}%</div></td></tr>`).join("")}</tbody></table>` : `<div class="faint">${t("ch.rank_empty")}</div>`);
   const draw = (k) => {
@@ -1782,7 +1788,25 @@ async function setChannels(el, st) {
     inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(k, inp.value); inp.value = ""; } };
   });
   $("#c-save").onclick = (e) => act(e.currentTarget, () => api("/api/channels", {body: {post_chats: lists.post, monitor_chats: lists.monitor, keywords: lists.kw,
-    daily_outreach_limit: +$("#c-limit").value || 0, owner_ids: $("#c-owners").value, report_chat: $("#c-report").value}}), t("common.saved"));
+    daily_outreach_limit: +$("#c-limit").value || 0, owner_ids: $("#c-owners").value, report_chat: $("#c-report").value,
+    ad_placement: $("#c-ad").checked, ad_daily_contacts: +$("#c-addaily").value || 0, ad_min_members: +$("#c-admin").value || 0,
+    ad_queries: $("#c-adq").value.split(",").map((x) => x.trim()).filter(Boolean)}}), t("common.saved"));
+  const drawAds = (ads) => {
+    const btn = (a, act2, label) => `<button class="btn sm" data-ad="${a.id}" data-act="${act2}">${t(label)}</button>`;
+    $("#c-ads").innerHTML = ads.length ? `<table class="t"><thead><tr><th>${t("ch.channel")}</th><th>${t("ad.activity")}</th><th>${t("ad.status")}</th><th>${t("ch.cands")}</th><th>${t("ch.short")}</th><th></th></tr></thead><tbody>
+      ${ads.map((a) => `<tr><td><b>${esc(a.title || a.ref)}</b><div class="small muted">${esc(a.ref)} · ${esc(a.admin || t("ad.no_admin"))}</div></td>
+        <td class="small">${t("ch.members", {n: (a.members || 0).toLocaleString()})} · ${t("ad.per_day", {n: a.posts_per_day})} · ${Math.round((a.job_share || 0) * 100)}%</td>
+        <td class="small">${t("ad.st_" + a.status)}${a.price ? `<div class="muted">${esc(a.price)}</div>` : ""}</td><td>${a.candidates}</td><td>${a.shortlisted}${a.per_shortlisted ? `<div class="small muted">≈ ${a.per_shortlisted} ${esc(a.currency || "")}</div>` : ""}</td>
+        <td style="text-align:right;white-space:nowrap">${["found", "skipped", "no_admin", "declined"].includes(a.status) ? btn(a, "approve", "ad.approve") : ""}
+          ${["offer", "contacted"].includes(a.status) ? btn(a, "paid", "ad.paid") + " " + btn(a, "nopay", "ad.nopay") : ""}
+          ${a.status === "found" ? btn(a, "skip", "ad.skip") : ""}</td></tr>`).join("")}</tbody></table>
+      <div class="hint small">${t("ad.pay_note")}</div>` : `<div class="faint">${t("ad.empty")}</div>`;
+    $$("#c-ads [data-ad]").forEach((b) => b.onclick = async (e) => {
+      const r = await act(e.currentTarget, () => api(`/api/ads/${b.dataset.ad}/${b.dataset.act}`, {body: {}}));
+      if (r) { if (r.message) toast(r.message.split("\n")[0]); drawAds(r.ads); }
+    });
+  };
+  drawAds(ch.ads || []);
   const search = async (btn) => {
     const q = $("#c-q").value.trim(); if (q.length < 3) return;
     const r = await act(btn, () => api("/api/channels/search?q=" + encodeURIComponent(q)));
@@ -1969,6 +1993,18 @@ async function setScreening(el) {
       ${rowsHtml("scr-tests", TEST_F, R.tests, t("scr.test_add"))}
       <label class="f">${t("scr.tests_message")}<span class="hint">${t("scr.tests_message_hint")}</span>${ta("scr-tm", R.tests_message)}</label>`) +
     cardSec(t("scr.filters_title"), t("scr.filters_sub"), vac) +
+    cardSec(t("scr.hon_title"), t("scr.hon_sub"), `
+      ${sw("scr-hc", R.honesty_check, t("scr.hon_enabled"), t("scr.hon_hint"))}
+      <label class="f">${t("scr.hon_message")}<span class="hint">${t("scr.hon_message_hint")}</span>${ta("scr-hm", R.honesty_message, 2)}</label>
+      ${sw("scr-dl", R.deadlines, t("scr.dl_enabled"), t("scr.dl_hint"))}
+      <div class="grid2"><label class="f">${t("scr.dl_hours")}<input class="input" id="scr-dh" type="number" min="1" max="6" step="0.5" value="${R.deadline_hours}"></label>
+        <label class="f">${t("scr.dl_days")}<input class="input" id="scr-dd" type="number" min="1" max="3" step="1" value="${R.deadline_max_days}"></label></div>
+      <div class="grid2"><label class="f">${t("scr.dl_bonus")}<input class="input" id="scr-pb" type="number" min="0" max="10" step="0.5" value="${R.punctual_bonus}"></label>
+        <label class="f">${t("scr.dl_penalty")}<input class="input" id="scr-lp" type="number" min="0" max="20" step="0.5" value="${R.late_penalty}"></label></div>`) +
+    cardSec(t("scr.hr_title"), t("scr.hr_sub"), `
+      <div class="grid2"><label class="f">${t("scr.hr_name")}<input class="input" id="scr-hn" value="${esc(R.head_hr_name || "")}"></label>
+        <label class="f">${t("scr.hr_contact")}<span class="hint">${t("scr.hr_contact_hint")}</span><input class="input" id="scr-hk" value="${esc(R.head_hr_contact || "")}" placeholder="@username, +998…"></label></div>
+      ${sw("scr-ir", R.interview_reminder, t("scr.hr_remind"), t("scr.hr_remind_hint"))}`) +
     cardSec(t("scr.rem_title"), t("scr.rem_sub"), `
       ${sw("scr-re", R.reminder_call, t("scr.rem_enabled"))}
       ${R.live_calls ? "" : `<div class="notice warn small">${t("scr.rem_no_live")}</div>`}
@@ -2003,7 +2039,11 @@ async function setScreening(el) {
       form_enabled: $("#scr-fe", el).checked, form_message: v("scr-fm"),
       tests_enabled: $("#scr-te", el).checked, tests: readRows("scr-tests", el), tests_message: v("scr-tm"),
       reminder_call: $("#scr-re", el).checked, reminder_after_hours: num(v("scr-rh")),
-      reminder_stages: $$("[data-rs]", el).filter((c) => c.checked).map((c) => c.dataset.rs), filters};
+      reminder_stages: $$("[data-rs]", el).filter((c) => c.checked).map((c) => c.dataset.rs), filters,
+      honesty_check: $("#scr-hc", el).checked, honesty_message: v("scr-hm"), deadlines: $("#scr-dl", el).checked,
+      deadline_hours: num(v("scr-dh")), deadline_max_days: num(v("scr-dd")), punctual_bonus: num(v("scr-pb")),
+      late_penalty: num(v("scr-lp")), head_hr_name: v("scr-hn"), head_hr_contact: v("scr-hk"),
+      interview_reminder: $("#scr-ir", el).checked};
     if (await act(e.currentTarget, () => api("/api/screening", {body}), t("common.saved"))) setScreening(el);
   };
 }

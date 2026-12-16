@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import configio, prompts, reports, screening
+from . import configio, discipline, interviews, prompts, reports, screening
 from .address import render as render_address
 from .config import AppConfig, load_config
 from .db import DB, now_iso
@@ -62,6 +62,9 @@ class Recruiter:
         self.file_senders: dict[str, Callable[..., Awaitable]] = {}
         self.voice_channels: set[str] = {"simulator"}   # Telegram ulanganda qo'shiladi
         self.notifiers: list[Notifier] = []
+        # 2.6.0: bosh HR menejeriga yuborish (Telegram ulanganda o'rnatiladi) → yetkazildimi
+        self.head_hr_sender: Callable[[str], Awaitable[bool]] | None = None
+        self.ad_tg = None   # 2.6.0: e'lon kanallari uchun Telegram (search_chats, chat_info, send_admin, apply_link)
         self.pending: dict[str, Proposal] = {}       # tasdiq kutayotgan sozlama takliflari
         self.reload_hooks: list[Callable[[], Awaitable[None]]] = []  # masalan, Telegram kanallarini qayta topish
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -132,6 +135,21 @@ class Recruiter:
                 await n(text, files or [])
             except Exception:  # noqa: BLE001
                 log.exception("Xabarnoma yuborilmadi")
+
+    async def notify_head_hr(self, text: str) -> bool:
+        """Bosh HR'ga xabar (Sozlamalar → Saralash). Kontakt yo'q yoki yetkazilmasa — rahbar(lar)ga yuboriladi.
+        → bosh HR'ning o'ziga yetkazildimi."""
+        if interviews.head_hr_set(self.cfg) and self.head_hr_sender is not None:
+            try:
+                if await self.head_hr_sender(text):
+                    return True
+            except Exception:  # noqa: BLE001
+                log.exception("Bosh HR'ga xabar yuborilmadi")
+            await self.notify("⚠️ Bosh HR'ga xabar yetkazilmadi (kontaktni Sozlamalar → Saralash'da tekshiring). "
+                              "Xabar matni:\n\n" + text)
+            return False
+        await self.notify(text)
+        return False
 
     # --------------------------------------------------------- kiruvchi xabar
     def ingest(self, channel: str, external_id: str | int, text: str, *, kind: str = "text",
@@ -254,6 +272,10 @@ class Recruiter:
             await self.check_duplicate(cid)
             if result.attach is not None:
                 await self.send_file(cand, result.attach)
+            if result.alert in ("interview_confirmed", "interview_reschedule"):
+                c2 = self.db.get_candidate(cid) or cand
+                iv = (c2.get("progress") or {}).get("interview") or {}
+                await self.notify_head_hr(interviews.answer_message(self.cfg, c2, iv))
             if result.alert == "offtopic":
                 await self.notify(f"⚠️ {reports.display_name(cand)} (#{cid}) suhbatda qayta-qayta vakansiyaga aloqasiz "
                                   "mavzularga o'tmoqda (jiddiy ogohlantirilgan). Rad etish kerak bo'lsa: panel → "
@@ -352,6 +374,7 @@ class Recruiter:
             return "no_candidate"
         prog = dict(cand.get("progress") or {})
         prog.update(form="sent", form_sent_at=now_iso(), form_turns=0, form_manual=True)
+        discipline.open_item(prog, "form", self.cfg)   # 2.6.0: muddat (standart, nomzod keyin aniqlashtiradi)
         self.db.update_candidate(cid, progress=prog)
         msg = self.cfg.company.screening.form_message.strip()
         if msg:
@@ -406,16 +429,31 @@ class Recruiter:
             cand = self.db.get_candidate(cid)
             ev = self.db.latest_evaluation(cid)
             v = self.cfg.vacancy(res["vacancy"])
-            await self.notify(f"✅ Yangi mos nomzod — {v.title if v else res['vacancy']}\n\n"
-                              + reports.candidate_card(self.cfg, cand, ev))  # type: ignore[arg-type]
+            card = reports.candidate_card(self.cfg, cand, ev)  # type: ignore[arg-type]
+            await self.notify(f"✅ Yangi mos nomzod — {v.title if v else res['vacancy']}\n\n" + card
+                              + f"\n\nOflayn suhbatga taklif: /suhbat {cid} ertaga 15:00")
+            prog = dict((cand or {}).get("progress") or {})
+            if interviews.head_hr_set(self.cfg) and not prog.get("head_hr_sent"):
+                prog["head_hr_sent"] = now_iso()   # bir marta (qayta baholashda takrorlanmaydi)
+                self.db.update_candidate(cid, progress=prog)
+                await self.notify_head_hr(interviews.shortlist_message(self.cfg, cand, ev, card))  # type: ignore[arg-type]
         return res
 
     # --------------------------------------------------------- HR amallari
-    async def invite_to_interview(self, cid: int, when: str, extra: str = "") -> str:
+    async def invite_to_interview(self, cid: int, when: str, extra: str = "", *, by: str = "") -> str:
         cand = self.db.get_candidate(cid)
         if not cand:
             return f"Nomzod #{cid} topilmadi"
-        self.db.update_candidate(cid, interview_at=when)
+        # 2.6.0: vaqt aniq bo'lsa — saqlanadi va 1 kun oldin ikkala tomonga eslatma rejalashtiriladi
+        prog = dict(cand.get("progress") or {})
+        try:
+            at = interviews.parse(self.cfg, when)
+        except ValueError:
+            prog.pop("interview", None)
+            log.info("Suhbat vaqti aniq emas (%r) — eslatma rejalashtirilmadi #%s", when, cid)
+        else:
+            when = interviews.set_interview(self.cfg, prog, at, by=by)["label"]
+        self.db.update_candidate(cid, interview_at=when, progress=prog)
         self.db.set_stage(cid, "interview", when)
         cand = self.db.get_candidate(cid)
         i = self.view.company.interview

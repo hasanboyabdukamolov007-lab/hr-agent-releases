@@ -170,6 +170,10 @@ DEFAULT_TESTS_MESSAGE = (
     "Keyingi qadam — ikkita qisqa onlayn test. Ularda to'g'ri yoki noto'g'ri javob yo'q: fikrlash uslubingiz va "
     "shaxsiyat turingiz jamoamizga va siz tanlagan lavozimga qanchalik mos kelishini tushunishga yordam beradi. "
     "Testdan o'tgach, natija sahifasining skrinshotini yoki havolasini yuboring.")
+DEFAULT_HONESTY_MESSAGE = (
+    "Testlar va savollarga o'zingiz javob bering: boshqa odam yoki sun'iy intellekt (ChatGPT va shu kabilar) "
+    "yordamisiz. Natijalar yuzma-yuz suhbatda qayta tekshiriladi, noto'g'ri ma'lumot esa arizani ko'rib chiqmaslikka "
+    "sabab bo'ladi. Bu barcha nomzodlarni adolatli, bir xil sharoitda saralash uchun kerak.")
 DEFAULT_CALL_TEXT = ("Hozircha savollarni shu yerda, yozishmada davom ettiramiz. Kerak bo'lsa, o'zimiz qo'ng'iroq "
                      "qilamiz.")
 
@@ -193,6 +197,17 @@ class Screening(BaseModel):
     reminder_stages: list[str] = ["testing", "shortlisted", "reserve", "interview"]
     offtopic_limit: int = Field(default=2, ge=1, le=10)
     ignore_unsuitable: bool = True    # rad etilganlar xabari o'qilmaydi va javob berilmaydi
+    # 2.6.0: halol saralash — muddatlar, intizom belgilari, halollik nazorati, bosh HR bilan suhbat
+    deadlines: bool = True            # anketa va onlayn testlar uchun aniq muddat kelishiladi
+    deadline_hours: float = Field(default=6, ge=1, le=6)      # odatiy muddat (6 soatdan oshmaydi)
+    deadline_max_days: int = Field(default=3, ge=1, le=3)     # sababli hollarda eng uzoq muddat
+    punctual_bonus: float = Field(default=2, ge=0, le=10)     # muddatida bajargan nomzodga qo'shimcha ball
+    late_penalty: float = Field(default=5, ge=0, le=20)       # va'daga xilof (muddat o'tdi) — ayriladigan ball
+    honesty_check: bool = True        # AI bilan yechish va yolg'on ma'lumot belgilarini tekshirish
+    honesty_message: str = DEFAULT_HONESTY_MESSAGE
+    head_hr_name: str = ""            # bosh HR menejeri (oflayn suhbat uchun saralanganlar unga yuboriladi)
+    head_hr_contact: str = ""         # @username, +998... yoki Telegram ID; bo'sh — rahbar(lar)ga
+    interview_reminder: bool = True   # suhbatdan 1 kun oldin nomzod va bosh HR'ga eslatma
 
     @model_validator(mode="after")
     def _check(self) -> "Screening":
@@ -242,6 +257,11 @@ class Sources(BaseModel):
     allow_phone_outreach: bool = False
     post_chats: list[str | int] = []
     daily_report_time: str = "09:00"
+    # 2.6.0: faol e'lon kanallarini topish, adminlar bilan joylashni kelishish (har bir kanal — rahbar tasdig'idan keyin)
+    ad_placement: bool = True
+    ad_queries: list[str] = []          # bo'sh — vakansiya nomlaridan va "ish e'lonlari" so'zlaridan tuziladi
+    ad_min_members: int = Field(500, ge=0, le=10_000_000)
+    ad_daily_contacts: int = Field(5, ge=0, le=20)
 
 
 class AppConfig(BaseModel):

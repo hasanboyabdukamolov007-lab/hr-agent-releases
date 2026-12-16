@@ -84,6 +84,29 @@ Rad etilgan nomzodlar: agent ularning qoʻngʻirogʻini koʻtarmaydi, ularga oʻ
 - **Samaradorlik.** Bosh sahifada 30 kunlik voronka (kelgan → suhbatlashgan → baholangan → saralangan → ishga olingan), agent javobining oʻrtacha vaqti, baholashgacha vaqt va eng yaxshi manbalar. Kunlik hisobotga 7 kunlik qisqa xulosa qoʻshildi. AI ishlatilmaydi.
 - **Nazorat va zaxira.** Fon vazifasi 10 daqiqadan koʻp ishlamasa, bosh sahifada ogohlantirish chiqadi. Baza har kuni `data/backups` papkasiga nusxalanadi, oxirgi 7 kunlik nusxa saqlanadi.
 
+### Halol saralash, muddatlar va oflayn suhbat (2.6.0)
+
+Hammasi **Sozlamalar → Saralash** boʻlimida yoqiladi va tahrirlanadi («Halollik va muddatlar», «Oflayn suhbat va bosh HR»).
+
+- **Halollik.** Anketa va testlarni soʻraganda agent nomzodga samimiy tushuntiradi: testlarni oʻzi, AI yoki tashqi yordamsiz yechishi, maʼlumotlar rost boʻlishi kerak, notoʻgʻri maʼlumot rad etishga sabab boʻladi. Shubhali belgilar AIʼsiz kuzatiladi: IQ testi juda tez (10 daqiqadan kam) yechilgan, natija isbotsiz (skrinshot yoki havolasiz) yuborilgan, juda yuqori IQ, AI uslubidagi uzun javob, juda tez yozilgan uzun matn. Kuchli shubhada agent nomzodni ayblamaydi, bir marta muloyim tasdiqlash soʻraydi (masalan, testni qayta yechish yoki qisqa savolga oʻz soʻzi bilan javob). Tasdiqlanmagan IQ natijasi IQ filtridan oʻtgan deb hisoblanmaydi.
+- **Halol baholash.** Baholashda AI nomzod javoblari va natijalarning ishonchliligini «ishonchli / shubhali / halol emas» deb belgilaydi. «Shubhali» −5, «halol emas» −15 ball va bunday nomzod saralanganlarga kirmaydi (zaxirada qoladi). Kartochkada izoh koʻrinadi, HR yakuniy qarorni oʻzi chiqaradi.
+- **Muddatlar.** Anketa va testlarni soʻraganda agent nomzod bilan aniq muddat kelishadi: odatda 6 soatdan oshmaydi, sababli holda 1–3 kun. Kech kirgan soʻrov uchun muddat ertasi kuni ertalabga suriladi. Vaqtida yuborgan nomzod «punktual» (+2 ball). Muddat oʻtib ketsa va nomzod oldindan ogohlantirmagan boʻlsa, bitta minus «vaʼdaga xilof» (−5 ball) va ish vaqtida nomzodga muloyim eslatma (AIʼsiz). Muddat oʻtmasdan sababini aytib yangi muddat soʻragan nomzod «ogohlantirgan» deb hisobga olinadi va minus olmaydi.
+- **Bosh HRʼga xabar.** Saralangan nomzod kartochkasi (ball, intizom va halollik belgilari bilan) bosh HR menejeriga Telegramʼda yuboriladi. Kontakt kiritilmagan boʻlsa, xabar sizga keladi.
+- **Suhbat vaqtini kelishish.** Bosh HR yoki siz agentga `/suhbat 12 ertaga 15:00` deb yozasiz (12 — nomzod raqami). Agent nomzodni taklif qiladi va vaqt toʻgʻri kelishini soʻraydi. Nomzod tasdiqlasa yoki boshqa vaqt soʻrasa, bosh HRʼga darhol xabar boriladi. `/suhbatlar` — yaqin suhbatlar roʻyxati.
+- **Eslatmalar.** Suhbatdan 1 kun oldin nomzodga ham, bosh HRʼga ham eslatma yuboriladi (shablon matn, AI ishlatilmaydi). Suhbat 1 kundan kam vaqt qolganda belgilansa, 3 soat oldin eslatiladi. Tunda eslatma yuborilmaydi.
+- **API tejaladi.** Muddat, eslatma va halollik belgilarining hammasi kodda hisoblanadi, har daqiqada AI chaqirilmaydi.
+
+### Eʼlon kanallari va toʻlovlar (2.6.0)
+
+**Sozlamalar → Kanallar → «Pullik eʼlon kanallari»** boʻlimida yoqiladi.
+
+- **Faol kanallarni topish.** Ish vaqtida kuniga bir marta agent vakansiya nomlari (yoki siz yozgan soʻzlar) boʻyicha ochiq kanal va guruhlarni qidiradi, har birining aʼzolari, kuniga postlar soni va ish eʼlonlari ulushini hisoblaydi. Topilganlar roʻyxati sizga Telegramʼda va panelda koʻrinadi.
+- **Adminga faqat ruxsat bilan.** `/kanal_ok 5` (yoki paneldagi «Adminga yozish») — agent shu kanal adminiga muloyim yozib, vakansiya eʼloni narxi va shartlarini soʻraydi. `/kanal_yoq 5` — kerak emas. Kuniga nechta adminga yozish sozlanadi (standart 5, oraliq 10 daqiqa).
+- **Toʻlov HR menejerda.** Admin narx aytsa, agent bosh HR menejeriga (kiritilmagan boʻlsa sizga) toʻlov nima uchunligini (qaysi kanal, qaysi vakansiya, kanal statistikasi, adminning soʻzi) yozib, toʻlab berishni iltimos qiladi. Agent oʻzi hech qachon toʻlamaydi, karta raqamini soʻramaydi va bermaydi. Toʻlangach HR `/tolandi 5` yozadi: agent adminga eʼlon matnini ariza havolasi bilan yuboradi. `/tolamaymiz 5` — adminga muloyim rad javobi.
+- **Samaradorlik va tavsiya.** Har bir eʼlondagi havola orqali kelgan nomzodlar hisoblanadi: nechta nomzod, nechta saralangan, bitta saralangan nomzod necha pulga tushdi. Har dushanba rahbarga eng samarali va natija bermagan kanallar boʻyicha tavsiya keladi (AIʼsiz). `/reklama` — hozirgi hisobot, `/kanallar` — roʻyxat.
+- **Telegram cheklovlari.** Faqat ochiq (username bor) kanal va guruhlar topiladi, yopiq guruhlar qidiruvda chiqmaydi. Admin kontakti kanal tavsifidagi @username yoki guruhning koʻrinadigan adminlaridan olinadi, topilmasa sizga aytiladi. Notanish odamlarga koʻp yozish Telegram cheklovini keltirib chiqaradi, shuning uchun kunlik chegara bor va cheklov kelsa agent 24 soat toʻxtaydi.
+- **API.** AI faqat admin javobini tushunish uchun (tez model, bitta kanalga 8 tagacha javob) va eʼlon matni boʻlmasa uni yozish uchun ishlatiladi.
+
 ## 24/7 ishlash
 
 ### 1-variant: o‘z kompyuteringizda (Windows)

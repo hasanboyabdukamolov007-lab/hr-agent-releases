@@ -88,6 +88,13 @@ def candidate_card(cfg: AppConfig, c: dict, ev: dict | None, rank: int | None = 
             f"{x['title']} {x['score'] if x['score'] is not None else '—'}/5" for x in crit))
     if ev.get("test_score") is not None:
         lines.append(f"   Amaliy test: {ev['test_score']:.0f}%")
+    # 2.6.0: intizom (muddatlar) va halollik
+    from . import discipline
+    badge = discipline.badge(c.get("progress") or {})
+    integ = {"doubtful": "⚠️ halollik shubhali", "dishonest": "⛔ halollik buzilgan"}.get(d.get("integrity") or "", "")
+    if badge or integ:
+        lines.append("   Intizom/halollik: " + " · ".join(x for x in (badge, integ) if x)
+                     + (f" — {short(d.get('integrity_notes') or '', 120)}" if integ and d.get("integrity_notes") else ""))
     if full:
         for s in (d.get("strengths") or [])[:3]:
             lines.append(f"   ➕ {s}")

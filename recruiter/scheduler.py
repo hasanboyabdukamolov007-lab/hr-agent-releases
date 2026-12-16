@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from . import cleanup, hiring, planner, reports, screening, upkeep
+from . import adplace, cleanup, discipline, hiring, interviews, planner, reports, screening, upkeep
 from .db import parse_iso
 from .stages import IN_PROGRESS
 from .textutil import local_now, within_hours
@@ -41,6 +41,8 @@ class Scheduler:
 
     async def tick(self) -> None:
         await self._upkeep()
+        await self._interview_reminders()   # 2.6.0: AI'siz — limit tugagan bo'lsa ham ishlaydi
+        await self._deadlines()
         if self.rec.llm.blocked():          # AI limiti tugagan — faqat AI'siz hisobotlar
             await self._daily_report()
             return
@@ -70,6 +72,10 @@ class Scheduler:
                         log.exception("Eslatma qo'ng'iroqlari xatosi")
                 await self.telegram.outreach_step()
                 try:
+                    await adplace.tick(self.rec, self.telegram)   # 2.6.0: e'lon kanallari (AI'siz qidiruv va xabar)
+                except Exception:  # noqa: BLE001
+                    log.exception("E'lon kanallari vazifasi xatosi")
+                try:
                     await cleanup.propose(self.rec)      # yoqilgan bo'lsa: kuniga bir marta ro'yxat, rahbar tasdiqlaydi
                 except Exception:  # noqa: BLE001
                     log.exception("Chat tozalash ro'yxati tayyorlanmadi")
@@ -84,6 +90,50 @@ class Scheduler:
                 await asyncio.to_thread(upkeep.daily_backup, self.rec.db, data_dir)
         except Exception:  # noqa: BLE001 — xizmat ishi asosiy ishni to'xtatmasin
             log.exception("Xizmat ishlari (yurak urishi / zaxira nusxa) bajarilmadi")
+
+    async def _interview_reminders(self) -> None:
+        """2.6.0: oflayn suhbatdan 1 kun oldin nomzodga va bosh HR'ga eslatma (shablon, AI'siz)."""
+        try:
+            n = await interviews.send_reminders(self.rec)
+            if n:
+                log.info("Suhbat eslatmalari yuborildi: %s", n)
+        except Exception:  # noqa: BLE001
+            log.exception("Suhbat eslatmalari xatosi")
+
+    async def _deadlines(self, now: datetime | None = None) -> None:
+        """2.6.0: kelishilgan muddat o'tgan (anketa/testlar kelmagan) nomzodlar — "va'daga xilof" belgisi (bir marta)
+        va ish vaqtida nomzodga muloyim eslatma (shablon, AI'siz). Faqat muddati kelganlar SQL'da tanlanadi."""
+        if not discipline.enabled(self.rec.cfg):
+            return
+        n = now or datetime.now(timezone.utc)
+        c = self.rec.cfg.company
+        if not within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end, now=n):
+            return                         # tunda nomzodga yozilmaydi — ish vaqti boshlanganda belgilanadi
+        try:
+            due = self.rec.db.candidates_json_due("$.dl_next", n - discipline.GRACE)
+        except Exception:  # noqa: BLE001
+            log.exception("Muddatlarni o'qib bo'lmadi")
+            return
+        for cand in due:
+            prog = dict(cand.get("progress") or {})
+            items = discipline.overdue(prog, n)
+            if not items:
+                discipline._refresh_next(prog)
+                self.rec.db.update_candidate(cand["id"], progress=prog)
+                continue
+            dues = {i: (prog.get("deadlines") or {}).get(i, {}).get("due", "") for i in items}
+            for item in items:
+                discipline.mark_missed(prog, item, n)
+            self.rec.db.update_candidate(cand["id"], progress=prog)   # oldin yozamiz: ikki marta yuborilmasin
+            for item in items:
+                self.rec.db.log(cand["id"], "deadline_missed", item)
+                if cand.get("opted_out") or cand.get("ai_paused") or cand.get("stage") not in IN_PROGRESS:
+                    continue
+                try:
+                    await self.rec.deliver(cand, discipline.missed_text(self.rec.cfg, item, dues[item],
+                                                                        cand.get("language")), kind="followup")
+                except Exception:  # noqa: BLE001
+                    log.exception("Muddat eslatmasi yuborilmadi #%s", cand["id"])
 
     async def _retry_evaluations(self) -> None:
         """Xato yoki limit sababli chala qolgan baholashlarni qayta urinish (har biriga ko'pi bilan 5 marta)."""

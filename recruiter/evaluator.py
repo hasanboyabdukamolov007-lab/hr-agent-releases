@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from . import prompts, screening
+from . import discipline, integrity, prompts, screening
 from .config import AppConfig, Vacancy
 from .db import DB
 from .llm import LLM, LLMError
@@ -17,6 +17,8 @@ log = logging.getLogger("recruiter.evaluator")
 UNKNOWN_FACTOR = 0.4      # ma'lumot yo'q mezon → 5 dan 2 ball sifatida (va "aniqlash kerak" belgisi)
 LOW_CONFIDENCE_REASON = "AI ishonchi past — saralashdan oldin HR suhbatni o'zi ko'rib chiqsin"
 VERDICT_STAGE = {"shortlisted": "shortlisted", "reserve": "reserve", "rejected": "rejected"}
+DOUBTFUL_PENALTY = 5      # halollik shubhali — ball ayriladi, HR suhbatda tekshiradi
+DISHONEST_PENALTY = 15    # yolg'on / begona yordam aniq — ball ayriladi va ko'pi bilan "zaxira"
 
 
 @dataclass
@@ -137,12 +139,19 @@ class Evaluator:
         sc = compute_score(self.cfg, v, out)
         # Onlayn testlar bo'yicha vakansiya filtri (Mensa IQ, 16Personalities) — kodda, aniq qoida bilan
         fails, unknown = screening.filter_check(self.cfg, v, cand)
+        prog = cand.get("progress") or {}
+        unver = integrity.unverified_tests(prog)
+        if not fails and unver and v.ext_filter.min_iq and screening.find_result(
+                self.cfg, {k: val for k, val in screening.ext_results(cand).items() if k in unver}, "iq"):
+            unknown.append("IQ natijasi tasdiqlanmagan (so'ralgandan juda tez keldi) — suhbatda qayta tekshiring")
         if fails:
             if sc.verdict != "rejected":
                 sc.verdict = "rejected"
             sc.reasons.append("Onlayn test filtri: " + "; ".join(fails))
         elif unknown and sc.verdict != "rejected":
             sc.reasons.append("Aniqlash kerak (onlayn test): " + "; ".join(unknown))
+        base_total = sc.total
+        adjust = self._adjust(v, sc, out, prog, hard=bool(fails) or any(k["status"] == "fail" for k in sc.knockouts))
         if sc.verdict == "shortlisted" and out.confidence == "low":
             sc.reasons.append(LOW_CONFIDENCE_REASON)
         data = {
@@ -153,6 +162,10 @@ class Evaluator:
             "ai_recommendation": out.recommendation, "confidence": out.confidence,
             "thresholds": {"shortlist": v.thresholds.shortlist, "reserve": v.thresholds.reserve},
             "test_weight": v.test_weight,
+            "integrity": out.integrity, "integrity_notes": out.integrity_notes,
+            "integrity_flags": (prog.get("integrity") or {}).get("flags") or [],
+            "discipline": discipline.marks(prog), "discipline_text": discipline.summary(self.cfg, prog),
+            "base_total": base_total, "adjust": adjust,
         }
         self.db.add_evaluation(cid, v.slug, sc.total, sc.criteria_pct, sc.test_pct, sc.verdict, data, self.llm.model)
         self.db.update_candidate(cid, score=sc.total, verdict=sc.verdict)
@@ -162,3 +175,35 @@ class Evaluator:
         self.db.log(cid, "evaluated", f"{v.slug}: {sc.total:.1f} → {sc.verdict}")
         return {"total": sc.total, "criteria_score": sc.criteria_pct, "test_score": sc.test_pct,
                 "verdict": sc.verdict, "vacancy": v.slug, "data": data}
+
+    def _adjust(self, v: Vacancy, sc: Score, out: EvaluationOut, prog: dict, *, hard: bool) -> float:
+        """2.6.0: intizom (punktual +, va'daga xilof −) va halollik bahosi ballga va qarorga ta'siri.
+        hard — majburiy talab yoki onlayn test filtri bajarilmagan (rad qarori o'zgarmaydi)."""
+        delta, reasons = discipline.score_delta(self.cfg, prog)
+        notes = (out.integrity_notes or "").strip()
+        cap = None
+        if out.integrity == "doubtful":
+            delta -= DOUBTFUL_PENALTY
+            why = notes or "testlar yoki javoblar mustaqil bajarilganiga shubha bor"
+            reasons.append(f"Halollik shubhali (−{DOUBTFUL_PENALTY}): {why} — HR yuzma-yuz suhbatda tekshirsin")
+        elif out.integrity == "dishonest":
+            delta -= DISHONEST_PENALTY
+            cap = "reserve"
+            why = notes or "yolg'on ma'lumot yoki begona yordam"
+            reasons.append(f"Halollik buzilgan (−{DISHONEST_PENALTY}, ko'pi bilan zaxira): {why} — HR ko'rib chiqsin")
+        if not delta and cap is None:
+            return 0.0
+        sc.total = round(max(0.0, min(100.0, sc.total + delta)), 1)
+        if not hard:
+            sc.reasons[:] = [r for r in sc.reasons if not r.startswith("Umumiy ball ")]
+            if sc.total >= v.thresholds.shortlist:
+                sc.verdict = "shortlisted"
+            elif sc.total >= v.thresholds.reserve:
+                sc.verdict = "reserve"
+            else:
+                sc.verdict = "rejected"
+                sc.reasons.append(f"Umumiy ball {sc.total:.0f} < {v.thresholds.reserve:g} (zaxira chegarasi)")
+            if cap == "reserve" and sc.verdict == "shortlisted":
+                sc.verdict = "reserve"
+        sc.reasons.extend(reasons)
+        return round(delta, 1)

@@ -22,7 +22,7 @@ from telethon import TelegramClient, errors, events, functions, types
 from telethon.sessions import StringSession
 from telethon.tl.types import Channel, Chat, User
 
-from . import media, reports
+from . import adplace, interviews, media, reports
 from .admin import VOICE_FAILED, owner_wants_voice
 from .core import Recruiter
 from .db import now_iso, parse_iso
@@ -118,6 +118,8 @@ class TelegramAgent:
         self.me: User | None = None
         self.monitor_ids: set[int] = set()
         self.report_entity = None
+        self.head_hr = None              # 2.6.0: bosh HR menejeri (Sozlamalar → Saralash), oflayn suhbatlar uchun
+        self.head_hr_id: int | None = None
         self._tasks: dict[int, asyncio.Task] = {}
         self._running: set[int] = set()
         self._sending_until: dict[int, float] = {}
@@ -147,6 +149,8 @@ class TelegramAgent:
         self.rec.file_senders["telegram"] = self.send_file_to_candidate
         self.rec.voice_channels.add("telegram")
         self.rec.notifiers.append(self.notify)
+        self.rec.head_hr_sender = self.send_head_hr
+        self.rec.ad_tg = self                       # 2.6.0: e'lon kanallari (qidiruv, adminlarga yozish)
         self.rec.reload_hooks.append(self._resolve_chats)
         await self._start_calls()
         log.info("Telegram: @%s (%s) ulandi. Kuzatilayotgan kanallar: %d", self.me.username, self.me.id,
@@ -185,6 +189,64 @@ class TelegramAgent:
                 self.report_entity = await self.client.get_entity(int(rc) if rc.lstrip("-").isdigit() else rc)
             except Exception as e:  # noqa: BLE001
                 log.error("TG_REPORT_CHAT topilmadi: %s (%s)", rc, e)
+        await self._resolve_head_hr()
+
+    async def _resolve_head_hr(self) -> None:
+        """2.6.0: bosh HR kontakti (@username, telefon yoki Telegram ID) → Telegram foydalanuvchisi."""
+        ref = self.rec.cfg.company.screening.head_hr_contact.strip()
+        self.head_hr, self.head_hr_id = None, None
+        if not ref:
+            return
+        try:
+            if ref.lstrip("-").isdigit() and len(ref.lstrip("-")) < 11:
+                ent = await self.client.get_entity(int(ref))
+            else:
+                from .callsched import parse_contact
+                kind, val = parse_contact(ref)
+                if kind == "username":
+                    ent = await self.client.get_entity(val)
+                else:
+                    res = await self.client(functions.contacts.ImportContactsRequest([types.InputPhoneContact(
+                        client_id=random.randrange(1 << 30), phone=val,
+                        first_name=self.rec.cfg.company.screening.head_hr_name.strip() or "Bosh HR", last_name="")]))
+                    if not res.users:
+                        raise ValueError(f"{val} Telegram'da topilmadi")
+                    ent = res.users[0]
+            self.head_hr, self.head_hr_id = ent, int(ent.id)
+        except Exception as e:  # noqa: BLE001
+            log.error("Bosh HR kontakti topilmadi: %s (%s) — Sozlamalar → Saralash'da tekshiring", ref, e)
+
+    async def send_head_hr(self, text: str) -> bool:
+        """Bosh HR'ga xabar (shablon matn). → yetkazildimi."""
+        if self.head_hr is None:
+            await self._resolve_head_hr()
+        if self.head_hr is None:
+            return False
+        try:
+            await self._send_owner(self.head_hr, text, [])
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.error("Bosh HR'ga xabar yuborilmadi: %s", e)
+            return False
+
+    def _is_head_hr(self, sender: User) -> bool:
+        if self.head_hr_id is not None and sender.id == self.head_hr_id:
+            return True
+        ref = self.rec.cfg.company.screening.head_hr_contact.strip().lower()
+        return bool(ref and sender.username and ref.lstrip("@").split("/")[-1] == sender.username.lower())
+
+    async def _on_head_hr(self, event, sender: User) -> None:
+        """Bosh HR yozdi: /suhbat va /suhbatlar buyruqlari (AI'siz). Nomzod sifatida qabul qilinmaydi."""
+        text = (event.raw_text or "").strip()
+        out = await interviews.command(self.rec, text, by="head_hr") if text else None
+        if out is None and text:
+            out = await adplace.command(self.rec, text, by="head_hr")   # /tolandi, /tolamaymiz, /reklama
+        if out is None:
+            out = (f"Assalomu alaykum! Men {self.rec.cfg.company.name} HR agentiman: oflayn suhbatga saralangan "
+                   "nomzodlar va e'lon to'lovlari haqida shu yerga xabar beraman.\n\n" + interviews.USAGE +
+                   "\n/tolandi <id> — e'lon to'lovi qilindi · /tolamaymiz <id> — to'lamaymiz · /reklama — kanallar "
+                   "samaradorligi")
+        await event.respond(out, link_preview=False)
 
     async def run(self) -> None:
         await self.client.run_until_disconnected()
@@ -219,6 +281,13 @@ class TelegramAgent:
                 return
             if sender.id in self.rec.settings.tg_owner_ids:
                 await self._on_owner(event, sender)
+                return
+            if self._is_head_hr(sender):
+                await self._on_head_hr(event, sender)
+                return
+            ad = self.rec.db.find_ad_admin(sender.id, sender.username, adplace.ACTIVE)
+            if ad is not None and self.rec.db.find_candidate("telegram", sender.id) is None:
+                await self._on_ad_admin(event, sender, ad)     # 2.6.0: e'lon joylash bo'yicha kanal admini
                 return
             await self._on_candidate(event, sender)
         except Exception:  # noqa: BLE001
@@ -632,6 +701,40 @@ class TelegramAgent:
                                          or getattr(ch, "admin_rights", None))})
         out.sort(key=lambda d: -d["members"])
         return out
+
+    async def chat_info(self, ref: str, sample: int = 30) -> dict:
+        """2.6.0: kanal/guruh tavsifi, a'zolar soni, oxirgi postlar (faollikni AI'siz baholash uchun)."""
+        ent = await self.client.get_entity(ref)
+        about, members, admins = "", getattr(ent, "participants_count", None) or 0, []
+        if isinstance(ent, Channel):
+            full = await self.client(functions.channels.GetFullChannelRequest(ent))
+            about = full.full_chat.about or ""
+            members = full.full_chat.participants_count or members
+            if getattr(ent, "megagroup", False):
+                try:
+                    async for u in self.client.iter_participants(ent, limit=10,
+                                                                 filter=types.ChannelParticipantsAdmins()):
+                        if isinstance(u, User) and not u.bot and u.username:
+                            admins.append(f"@{u.username}")
+                except Exception:  # noqa: BLE001 — a'zo bo'lmasak adminlar ro'yxati yopiq bo'lishi mumkin
+                    pass
+        msgs = await self.client.get_messages(ent, limit=sample)
+        return {"about": about, "members": members, "admins": admins,
+                "texts": [m.message or "" for m in msgs if m], "dates": [m.date for m in msgs if m and m.date]}
+
+    async def send_admin(self, ref, text: str) -> int:
+        """2.6.0: kanal adminiga xabar. → adminning Telegram ID si."""
+        ent = await self.client.get_entity(int(ref) if str(ref).lstrip("-").isdigit() else ref)
+        await self.client.send_message(ent, text, link_preview=False)
+        return int(ent.id)
+
+    async def _on_ad_admin(self, event, sender: User, ch: dict) -> None:
+        text = (event.raw_text or "").strip()
+        if not text:
+            return
+        reply = await adplace.on_admin_message(self.rec, self, ch, text)
+        if reply:
+            await event.respond(reply, link_preview=False)
 
     async def outreach_step(self) -> None:
         """Topilgan va tasdiqlangan nomzodlarga birinchi xabar (kunlik limit, tasodifiy pauza bilan)."""
