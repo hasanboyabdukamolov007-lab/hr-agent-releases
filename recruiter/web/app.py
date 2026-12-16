@@ -27,7 +27,7 @@ from ..db import now_iso
 from ..llm import LLMError
 from ..runtime import Agent, Runtime
 from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL,
-                        LIVE_SILENCE_RANGE, create_workspace, get_store, list_templates, list_workspaces, live_settings, slugify,
+                        LIVE_SILENCE_RANGE, create_workspace, get_store, list_templates, list_workspaces, live_settings, parse_budget, slugify,
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
@@ -177,6 +177,7 @@ class AiIn(BaseModel):
     stt_model: str | None = None
     rpm: int | None = Field(default=None, ge=1, le=1000)
     report_lang: str | None = None
+    daily_budget: float | None = Field(default=None, ge=0, le=99999)   # kunlik AI chegarasi, USD; 0 — yo'q
 
 
 class AiTestIn(BaseModel):
@@ -641,7 +642,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                         "interview": totals.get("interview", 0), "hired": totals.get("hired", 0),
                         "approvals": len(leads) + len(drafts)},
                 "tasks": hiring.tasks_with_progress(rec, ("active", "ready")),
-                "attention": attention, "cost": reports.cost_summary(rec.db), "status": agent.status(),
+                "attention": attention, "cost": reports.cost_summary(rec.db, budget=rec.settings.daily_budget_usd), "status": agent.status(),
                 "has_vacancies": rec.has_config()}
 
     @app.get("/api/activity")
@@ -1201,6 +1202,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {
             "ai": {"has_key": bool(s.gemini_api_key), "model": s.model, "chat_model": s.fast_model,
                    "tts_model": s.tts_model, "stt_model": s.gemini_model, "rpm": s.gemini_rpm,
+                   "daily_budget": s.daily_budget_usd,
                    "report_lang": s.report_lang,
                    "defaults": {"model": DEFAULT_MODEL, "chat_model": DEFAULT_CHAT_MODEL,
                                 "tts_model": DEFAULT_TTS_MODEL, "stt_model": DEFAULT_STT_MODEL}},
@@ -1230,6 +1232,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 store.set(ws, field, val or None)
         if body.rpm is not None:
             store.set(ws, "gemini_rpm", str(body.rpm))
+        if body.daily_budget is not None:
+            store.set(ws, "daily_budget_usd", str(parse_budget(body.daily_budget)) if body.daily_budget > 0 else None)
         if body.report_lang in LANGS:
             store.set(ws, "report_lang", body.report_lang)
         await rt.restart(ws)

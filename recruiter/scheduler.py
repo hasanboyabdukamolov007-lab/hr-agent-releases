@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("recruiter.scheduler")
 RECOVER_AFTER = timedelta(minutes=3)
+RECOVER_EVERY = timedelta(minutes=30)   # bitta nomzodga fon javobi urinishlari orasidagi eng kam vaqt
 
 
 class Scheduler:
@@ -102,17 +103,29 @@ class Scheduler:
                 log.exception("Rad javobi yuborilmadi #%s", cand["id"])
 
     async def _recover_unanswered(self) -> None:
-        """Dastur qayta ishga tushganda yoki xato bo'lganda javobsiz qolgan nomzodlarga javob berish."""
+        """Dastur qayta ishga tushganda yoki xato bo'lganda javobsiz qolgan nomzodlarga javob berish.
+        Bitta nomzodga RECOVER_EVERY dan tez-tez qayta urinilmaydi (javob yetkazilmasa ham AI har daqiqada
+        qayta chaqirilmasin)."""
         now = datetime.now(timezone.utc)
         for c in self.rec.db.list_candidates(channel="telegram", limit=2000, order="updated"):
-            if not self.rec.should_reply(c) or (c.get("progress") or {}).get("fails", 0) >= 3:
+            prog = c.get("progress") or {}
+            if not self.rec.should_reply(c) or prog.get("fails", 0) >= 3:
                 continue
             last = parse_iso(c.get("last_candidate_at"))
             if not last or now - last < RECOVER_AFTER or self.telegram.is_busy(c["id"]):  # type: ignore[union-attr]
                 continue
-            if self.rec.has_unanswered(c["id"]):
+            tried = parse_iso(prog.get("recover_at"))
+            if tried and now - tried < RECOVER_EVERY:
+                continue
+            if self.rec.has_unanswered(c["id"], c):
                 log.info("Javobsiz xabar: nomzod #%s", c["id"])
-                await self.rec.process(c["id"])
+                self.rec.db.update_candidate(c["id"], progress={**prog, "recover_at": now.isoformat(timespec="seconds")})
+                try:
+                    await self.rec.process(c["id"])
+                except Exception:  # noqa: BLE001 — bitta nomzod xatosi boshqalarini to'xtatmasin
+                    log.exception("Javobsiz xabarga javob berilmadi: nomzod #%s", c["id"])
+                if self.rec.llm.blocked():
+                    return
 
     async def _followups(self) -> None:
         f = self.rec.cfg.company.followup

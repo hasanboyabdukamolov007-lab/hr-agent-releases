@@ -214,8 +214,27 @@ def test_wait_step_rechecks_later(rec):
     due = datetime.fromisoformat(s["wait_until"])
     assert due - NOW == timedelta(minutes=30)                          # 30 daqiqadan kam emas
     assert tick(rec, NOW + timedelta(minutes=20)) == 0
+    c = rec.db.create_candidate("telegram", 501, name="Ali")              # yangi javob keldi
+    rec.db.add_message(c["id"], "candidate", "salom")
     rec.fake.scripts.append([("step_done", {"summary": "6 ta saralandi"})])
     tick(rec, NOW + timedelta(minutes=31))
+    assert rec.db.get_plan(p["id"])["steps"][0]["status"] == "done"
+
+
+def test_wait_step_skips_ai_when_nothing_changed(rec):
+    """Kutish qadamida hech narsa o'zgarmagan bo'lsa AI chaqirilmaydi; 3 soatda bir baribir tekshiriladi."""
+    p = make(rec, [step("Javoblarni kutish", ["list_candidates"], kind="wait"), step("Hisobot", ["shortlist_report"])])
+    rec.fake.scripts.append([("step_wait", {"recheck_minutes": 30, "reason": "hozircha 2 ta"})])
+    tick(rec)
+    n = len(rec.fake.calls)
+    tick(rec, NOW + timedelta(minutes=31))                                # o'zgarish yo'q — so'rov yo'q
+    assert len(rec.fake.calls) == n
+    s = rec.db.get_plan(p["id"])["steps"][0]
+    assert s["status"] == "waiting" and s["skips"] == 1
+    assert datetime.fromisoformat(s["wait_until"]) == NOW + timedelta(minutes=61)
+    rec.fake.scripts.append([("step_done", {"summary": "tayyor"})])
+    tick(rec, NOW + timedelta(hours=3, minutes=5))                        # majburiy qayta tekshiruv
+    assert len(rec.fake.calls) > n
     assert rec.db.get_plan(p["id"])["steps"][0]["status"] == "done"
 
 

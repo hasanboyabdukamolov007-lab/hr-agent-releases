@@ -90,7 +90,8 @@ class Recruiter:
         cfg = load_config(settings.config_dir, allow_empty=True)
         db = DB(settings.db_path)
         llm = LLM(settings.model, settings.fast_model, db, gemini_key=settings.gemini_api_key,
-                  gemini_rpm=settings.gemini_rpm, key_loader=settings.refresh_gemini_key)
+                  gemini_rpm=settings.gemini_rpm, key_loader=settings.refresh_gemini_key,
+                  daily_budget=settings.daily_budget_usd)
         return cls(settings, cfg, db, llm)
 
     def set_report_lang(self, lang: str) -> None:
@@ -182,9 +183,15 @@ class Recruiter:
             return "store"
         return "digest"
 
-    def has_unanswered(self, cid: int) -> bool:
+    def has_unanswered(self, cid: int, cand: dict | None = None) -> bool:
+        """Nomzodning oxirgi xabari javobsizmi. AI javobsiz qoldirishni tanlagan xabar (handled_msg) — javobsiz
+        hisoblanmaydi: aks holda fon vazifasi uni har daqiqada qayta AI'ga yuborib, kreditni behuda sarflaydi."""
         last = self.db.last_message(cid)
-        return bool(last and last["role"] == "candidate")
+        if not (last and last["role"] == "candidate"):
+            return False
+        cand = cand if cand is not None else self.db.get_candidate(cid)
+        handled = (cand or {}).get("progress") or {}
+        return int(handled.get("handled_msg") or 0) != int(last["id"])
 
     def wants_voice(self, cand: dict) -> bool:
         """Ovozli javob kerakmi: kompaniya sozlamasi (mirror — nomzod ovoz yuborgan bo'lsa; always; never)."""
@@ -210,6 +217,7 @@ class Recruiter:
                 return None
             if voice is None:
                 voice = self.wants_voice(cand)
+            answering = self.db.last_message(cid)
             try:
                 result = await self.interviewer.respond(cand, voice=voice)
             except LLMQuotaError as e:
@@ -219,8 +227,12 @@ class Recruiter:
                 await self._on_failure(cand, e)
                 return None
             prog = dict(self.db.get_candidate(cid)["progress"])  # type: ignore[index]
-            if prog.get("fails"):
-                prog["fails"] = 0
+            changed = bool(prog.get("fails"))
+            prog["fails"] = 0
+            if not result.reply and answering:
+                prog["handled_msg"] = int(answering["id"])   # AI javob bermaslikni tanladi — qayta so'ralmaydi
+                changed = True
+            if changed:
                 self.db.update_candidate(cid, progress=prog)
             if result.reply:
                 await self.deliver(cand, result.reply, voice=voice)

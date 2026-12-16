@@ -279,6 +279,9 @@ class CallLoop:
         calls = self.get_calls()
         if calls is None or not getattr(calls, "ready", False):
             return       # jonli qo'ng'iroqlar o'chiq / kutubxonalar yo'q — kutib turadi (pending)
+        over = getattr(getattr(self.rec, "llm", None), "over_budget", None)
+        if callable(over) and over():
+            return       # kunlik AI xarajati chegarasi to'lgan — qo'ng'iroqlar ertaga (pending holatda kutadi)
         now = now or datetime.now(timezone.utc)
         db, c = self.rec.db, self.rec.cfg.company
         for row in db.due_scheduled_calls(to_iso(now)):
@@ -334,7 +337,7 @@ class CallLoop:
         db = self.rec.db
         if res == "done":
             db.update_scheduled_call(row["id"], status="done", last_result=res)
-        elif res in ("busy_local", "disabled"):
+        elif res in ("busy_local", "disabled", "budget"):
             # band yoki sozlama shu payt o'chirilgan — urinish hisoblanmaydi, keyinroq qayta
             db.update_scheduled_call(row["id"], status="pending", attempts=attempts - 1, last_result=res)
         elif res in ("no_answer", "busy") and attempts < MAX_ATTEMPTS:

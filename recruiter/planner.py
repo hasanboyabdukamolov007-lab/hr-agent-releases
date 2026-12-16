@@ -39,6 +39,7 @@ MAX_WAITS = 200                 # kutish qadami ko'pi bilan shuncha marta qayta 
 MAX_SENDS_PER_STEP = 15         # bitta qadamda odamlarga ko'pi bilan shuncha xabar/qo'ng'iroq
 STEPS_PER_TICK = 4              # bir daqiqada jami ko'pi bilan shuncha qadam (AI xarajati va tezlik uchun)
 MIN_SOURCING_HOURS = 48         # yangi nomzod topish (e'lon → javob → saralash) bundan tez bo'lmaydi
+WAIT_FORCE_HOURS = 3           # holat o'zgarmasa ham kutish qadami AI bilan shuncha soatda bir tekshiriladi
 GOAL_RECHECK_MINUTES = 60       # natija mezoni bajarilmagan "bajarildi" — shuncha daqiqadan keyin qayta tekshiriladi
 DEADLINE_MARK = "⏱"             # muddat savolining belgisi (rahbar javob bergach qayta so'ralmaydi)
 
@@ -464,6 +465,7 @@ def resume(rec: "Recruiter", pid: int) -> dict:
         raise ValueError(f"Reja #{pid} hali tasdiqlanmagan: /reja_ok {pid}")
     steps = plan["steps"]
     for s in steps:
+        s.pop("fp", None)            # davom ettirilganda kutish sharti AI bilan albatta qayta tekshiriladi
         if s["status"] in ("failed", "running"):
             s.update(status="pending", attempts=0, wait_until=None)
     meta = dict(plan.get("meta") or {})
@@ -732,6 +734,16 @@ async def run_plan_step(rec: "Recruiter", plan: dict, *, apply_link: Callable | 
         c = rec.cfg.company
         if not within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end, now):
             return False            # odamlarga faqat ish vaqtida yozamiz/qo'ng'iroq qilamiz
+    fp = rec.db.activity_fingerprint() if step["kind"] == "wait" else ""
+    if fp and fp == step.get("fp"):
+        checked = parse_iso(step.get("checked_at"))
+        if checked and now - checked < timedelta(hours=WAIT_FORCE_HOURS):
+            # oxirgi AI tekshiruvidan beri nomzodlar/topshiriqlar/e'lonlarda hech narsa o'zgarmagan — AI chaqirilmaydi
+            minutes = max(30, min(1440, int(step.get("wait_minutes") or 60)))
+            step.update(skips=int(step.get("skips", 0)) + 1,
+                        wait_until=(now + timedelta(minutes=minutes)).isoformat(timespec="seconds"))
+            rec.db.update_plan(plan["id"], steps=steps)
+            return False
     step.update(status="running", attempts=int(step.get("attempts", 0)) + 1, started_at=step.get("started_at") or now_iso())
     rec.db.update_plan(plan["id"], steps=steps)
     try:
@@ -775,6 +787,8 @@ async def run_plan_step(rec: "Recruiter", plan: dict, *, apply_link: Callable | 
         minutes = max(30, min(1440, out.minutes or 60))
         step.update(status="waiting", attempts=0, result=f"Kutilmoqda: {out.text}",
                     wait_until=(now + timedelta(minutes=minutes)).isoformat(timespec="seconds"))
+        if fp:      # shu holat AI bilan tekshirildi — o'zgarmaguncha qayta tekshirilmaydi (WAIT_FORCE_HOURS gacha)
+            step.update(fp=fp, checked_at=now.isoformat(timespec="seconds"), wait_minutes=minutes)
     else:
         reason = f"{step['n']}-qadam ({step['title']}) bajarilmadi: {out.text}"
         step.update(status="failed", result=reason)
