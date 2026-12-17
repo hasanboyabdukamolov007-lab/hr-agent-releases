@@ -435,6 +435,37 @@ class SkillBook:
             raise SkillError("Bunday skill yo'q")
         return zip_folder(sk.path, f"{slug}/")
 
+    # ------------------------------------------------------------------ 2.10.0: tahrirlash
+    def files(self, slug: str) -> dict:
+        """SKILL.md va template.yaml matni (paneldagi tahrirlash oynasi uchun)."""
+        sk = self.get(slug)
+        if sk is None:
+            raise SkillError("Bunday skill yo'q")
+        tp = sk.template_path()
+        return {"skill_md": (sk.path / "SKILL.md").read_text(encoding="utf-8", errors="replace"),
+                "template_yaml": tp.read_text(encoding="utf-8", errors="replace") if tp else "",
+                "editable": sk.source != "builtin"}
+
+    def update_files(self, slug: str, skill_md: str, template_yaml: str | None) -> Skill:
+        """SKILL.md va template.yaml ni almashtiradi (boshqa fayllar qoladi). Tekshiruvdan o'tmasa — hech narsa
+        o'zgarmaydi. Tahrirdan keyin skill qayta tasdiq kutadi va o'chiq bo'ladi (o'zgargan matnni rahbar ko'rsin)."""
+        sk = self.get(slug)
+        if sk is None:
+            raise SkillError("Bunday skill yo'q")
+        if sk.source == "builtin":
+            raise SkillError("Tayyor skillni tahrirlab bo'lmaydi — nusxasini yuklab, o'zgartirib, qayta yuklang")
+        files = {p.relative_to(sk.path).as_posix(): p.read_bytes()
+                 for p in sk.path.rglob("*") if p.is_file() and not p.is_symlink()}
+        files.pop("template.yml", None)
+        files["SKILL.md"] = skill_md.encode("utf-8")
+        if template_yaml and template_yaml.strip():
+            files["template.yaml"] = template_yaml.encode("utf-8")
+        else:
+            files.pop("template.yaml", None)
+        if sum(len(b) for b in files.values()) > MAX_UNPACKED_BYTES:
+            raise SkillError("Skill juda katta")
+        return self.install(Unpacked(files=files), source=sk.source, slug=slug, replace=True)
+
 
 def skills_block(skills: list[Skill]) -> str:
     """Rol ko'rsatmasiga qo'shiladigan «Skillar» bo'limi (API rejimi)."""

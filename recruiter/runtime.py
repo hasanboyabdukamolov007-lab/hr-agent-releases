@@ -14,6 +14,8 @@ log = logging.getLogger("recruiter.runtime")
 
 
 class Agent:
+    hub = None                          # 2.11.0: kanallar markazi
+
     def __init__(self, workspace: str):
         self.workspace = workspace
         self.rec = Recruiter.create(load_settings(workspace))
@@ -29,8 +31,19 @@ class Agent:
     async def start(self) -> None:
         if self.rec.settings.telegram_enabled:
             await self._start_telegram()
-        sched = Scheduler(self.rec, self.telegram)
+        await self._start_channels()
+        sched = Scheduler(self.rec, self.telegram, hub=self.hub)
         self._tasks.append(asyncio.create_task(sched.run(), name=f"sched:{self.workspace}"))
+
+    async def _start_channels(self) -> None:
+        """2.11.0: yoqilgan kanallar. Bittasi ulanmasa ham qolganlari va Telegram ishlayveradi."""
+        from .channels.hub import ChannelHub
+        try:
+            if self.hub is None:
+                self.hub = ChannelHub(self.rec)
+            await self.hub.start()
+        except Exception:  # noqa: BLE001
+            log.exception("[%s] Kanallar ishga tushmadi", self.workspace)
 
     async def _start_telegram(self) -> None:
         from .telegram_agent import TelegramAgent
@@ -69,6 +82,11 @@ class Agent:
                 await self.telegram.stop()
             except Exception:  # noqa: BLE001
                 pass
+        if self.hub is not None:
+            try:
+                await self.hub.stop()
+            except Exception:  # noqa: BLE001
+                pass
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:
@@ -94,7 +112,8 @@ class Agent:
         return {"ai": ai, "ai_blocked": self.rec.llm.blocked(), "paused": self.rec.paused,
                 "scheduler_ok": sched["ok"], "scheduler_last": sched["last"],
                 "telegram": self.tg_state, "telegram_error": self.tg_error, "telegram_me": self.tg_me,
-                "model": s.model, "chat_model": s.fast_model}
+                "model": s.model, "chat_model": s.fast_model,
+                "channels": self.hub.active_kinds() if self.hub is not None else []}
 
 
 RECONNECT_MINUTES = (1, 2, 5, 10, 15, 30)   # Telegram qayta ulanish oralig'i (oxirgisi takrorlanadi)

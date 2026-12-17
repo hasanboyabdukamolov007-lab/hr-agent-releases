@@ -70,6 +70,7 @@ class Interviewer:
         self.all_aliases = {v.slug: [v.title, *v.aliases] for v in cfg.vacancies.values()}
         self.form_file: Path | None = None   # yuklangan anketa (Recruiter._build o'rnatadi)
         self.cfg_rev: str = ""                # sozlamalar oxirgi o'zgargan vaqt (Recruiter._build o'rnatadi)
+        self.file_ok = lambda channel: True   # 2.11.0: kanal fayl yubora oladimi (Recruiter._build o'rnatadi)
 
     # ------------------------------------------------------------------ reja
     @staticmethod
@@ -79,8 +80,10 @@ class Interviewer:
         Amaliy test savollari boshlangan eski suhbat buzilmaydi."""
         return bool(prog.get("flow2") or not prog.get("agent_turns") or not prog.get("test_asked"))
 
-    def form_due(self, prog: dict) -> bool:
+    def form_due(self, prog: dict, channel: str | None = None) -> bool:
         s = self.cfg.company.screening
+        if channel is not None and not self.file_ok(channel):   # 2.11.0: kanal fayl yubora olmaydi — anketa bosqichi yo'q
+            return False
         if prog.get("form_manual") and prog.get("form") == "sent":   # rahbar o'zi yubordi — javobini kutamiz
             return self.form_file is not None and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT
         return (self.new_flow(prog) and s.form_enabled and self.form_file is not None
@@ -118,10 +121,10 @@ class Interviewer:
             pend = self.ext_pending(prog)
             if pend:
                 return Plan(vacancy=v, phase="ext_tests", ext_pending=pend)
-            if self.form_due(prog):
+            if self.form_due(prog, str(cand.get("channel") or "")):
                 return Plan(vacancy=v, phase="form")
         else:
-            if self.form_due(prog):
+            if self.form_due(prog, str(cand.get("channel") or "")):
                 return Plan(vacancy=v, phase="form")
             pend = self.ext_pending(prog)
             if pend:
@@ -193,7 +196,7 @@ class Interviewer:
                         "aytmaguncha vacancy=null. ")
             if self.filters_first():
                 pass   # vakansiya aniqlangach — darhol birlamchi savollar (pastdagi umumiy ko'rsatma)
-            elif self.form_due(prog):
+            elif self.form_due(prog, str(cand.get("channel") or "")):
                 return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, vakansiyani "
                               "1–2 gapda tanishtir va anketa bosqichini boshla: " + self._form_send_text())
             elif self.ext_pending(prog):
@@ -541,7 +544,7 @@ class Interviewer:
         else:
             form_step = plan.phase == "form" or (plan.phase == "identify" and vac is not None)
         send_form = (not custom and replied and turn.status == "continue" and self.form_file is not None and prog.get("form") is None
-                     and form_step and self.form_due(prog))
+                     and form_step and self.form_due(prog, str(cand.get("channel") or "")))
         opened: set[str] = set()
         if send_form:
             prog["form"] = "sent"
@@ -556,7 +559,7 @@ class Interviewer:
                 prog["ext_asked"] = True
             elif not ff and plan.phase == "form" and prog.get("form") in ("received", "refused"):
                 prog["ext_asked"] = True          # anketadan keyin shu xabarda testlar so'raldi
-            elif not ff and plan.phase == "identify" and vac is not None and not send_form and not self.form_due(prog):
+            elif not ff and plan.phase == "identify" and vac is not None and not send_form and not self.form_due(prog, str(cand.get("channel") or "")):
                 prog["ext_asked"] = True
         if prog.get("ext_asked") and not was_ext_asked and replied:
             prog["ext_asked_at"] = now_iso()

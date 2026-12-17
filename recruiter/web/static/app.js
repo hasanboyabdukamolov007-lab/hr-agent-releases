@@ -168,6 +168,8 @@ const IC = {
   back: '<path d="M15 18 9 12l6-6"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  inbox: '<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -249,7 +251,7 @@ function renderAuth() {
 
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
-  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
+  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["inbox", "inbox", "nav.inbox"],
   ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"],
 ];
 async function startShell() {
@@ -326,7 +328,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -1877,7 +1879,7 @@ async function roleItemsTab() {
 const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "screening", "interface", "users", "account"];
 // ------------------------------------------------------------------ skillar (2.9.0)
 // Skill = rolga qo'shimcha ish usuli (Claude formati: SKILL.md). Shablonli skill AI'siz ham ishlaydi.
-const SK_TABS = ["skills", "runs", "plugins", "check"];
+const SK_TABS = ["skills", "runs", "plugins", "connectors", "check"];
 const isAdmin = () => ((S.me && S.me.user) || S.user || {}).role === "admin";
 const fileB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
 function pickFile(accept) {
@@ -1919,7 +1921,7 @@ async function pageSkills() {
   $$("[data-sk]", c).forEach((b) => b.onclick = () => go(b.dataset.sk === "skills" ? "#/skills" : "#/skills/" + b.dataset.sk));
   try {
     S.sk = await api("/api/skillpacks?lang=" + S.lang);
-    await ({skills: skillsTab, runs: runsTab, plugins: pluginsTab, check: checkTab})[tab]();
+    await ({skills: skillsTab, runs: runsTab, plugins: pluginsTab, connectors: connectorsTab, check: checkTab})[tab]();
   } catch (e) { if (e.status !== 401) $("#sk-body").innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; }
 }
 
@@ -1931,8 +1933,13 @@ function skillsTab() {
     ${D.ai ? "" : `<div class="notice warn small">${t("sk.no_ai")}</div>`}
     <div class="row between wrap"><div class="row wrap"><button class="btn primary" id="sk-up">${ic15("plus")} ${t("sk.upload")}</button>
       <span class="hint small faint">${t("sk.upload_hint")}</span></div><span class="faint small">${t("sk.count", {n: D.skills.length})}</span></div>
+    ${isAdmin() ? `<div class="card sk-video"><div class="card-b col gap">
+      <div class="row between wrap"><div class="col grow"><b>${ic15("film")} ${t("sk.video_title")}</b><span class="small muted">${t("sk.video_line")}</span></div>
+        <button class="btn" id="sk-vid">${ic15("film")} ${t("sk.video_btn")}</button></div>
+      <div id="sk-video" class="col"></div></div></div>` : ""}
     <div class="vacs roles-grid">${D.skills.map(skillCard).join("") || `<div class="empty">${t("sk.none")}</div>`}</div></div>`;
   $("#sk-up").onclick = (e) => skillUpload(e.currentTarget);
+  if ($("#sk-vid")) { $("#sk-vid").onclick = (e) => skillVideo(e.currentTarget); S.skVideoWasActive = false; skVideoLoad(); }
   $$(".sk-card").forEach((el) => {
     const s = D.skills.find((x) => x.slug === el.dataset.slug);
     const sw = $("[data-on]", el);
@@ -1962,6 +1969,7 @@ function skillCard(s) {
       <button class="btn sm" data-sa="view">${t("sk.view")}</button>
       <button class="btn sm" data-sa="roles">${t("sk.roles_btn")}</button>
       <a class="btn sm ghost" href="/api/skillpacks/${encodeURIComponent(s.slug)}/export" download>${t("sk.export")}</a>
+      ${admin && s.source !== "builtin" ? `<button class="btn sm" data-sa="edit">${t("sk.edit")}</button>` : ""}
       ${!s.approved && admin ? `<button class="btn sm primary" data-sa="approve">${t("sk.approve")}</button>` : ""}
       ${admin ? (s.source === "builtin" ? `<button class="btn sm ghost" data-sa="reset">${t("roles.reset")}</button>` : `<button class="btn sm ghost bad" data-sa="delete">${t("common.delete")}</button>`) : ""}
     </div></div></div>`;
@@ -1971,6 +1979,7 @@ async function skillAction(s, a, btn) {
   if (a === "view") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillViewer(full); return; }
   if (a === "fill") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillForm(full); return; }
   if (a === "roles") return skillRoles(s);
+  if (a === "edit") return skillEdit(s, btn);
   if (a === "approve") {
     if (!await confirmBox(esc(t("sk.approve_q", {name: s.name})) + (s.scripts.length ? `<br><br><span class="small">${esc(t("sk.scripts", {n: s.scripts.length}))}</span>` : ""), t("sk.approve"))) return;
     if (await act(btn, () => api(`/api/skillpacks/${slug}/approve`, {body: {}}), t("sk.approved"))) pageSkills();
@@ -1991,6 +2000,79 @@ async function skillUpload(btn) {
   if (res.skipped?.length) notes.push(t("sk.skipped", {n: res.skipped.length, files: res.skipped.slice(0, 5).join(", ")}));
   toast(t("sk.uploaded", {name: res.skill.name}) + (notes.length ? " " + notes.join(" ") : ""), "ok");
   pageSkills();
+}
+// ---- videodan skill (2.10.0): video → kadrlar + ovoz → AI → tasdiq kutayotgan qoralama
+const VIDEO_ACCEPT = ".mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.mpeg,.mpg,.wmv,video/*";
+const skvActive = (j) => j.status === "queued" || j.status === "working";
+const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
+function skVideoJob(j) {
+  let head;
+  if (skvActive(j)) head = `<span class="spin"></span> <span>${t("sk.video_stage_" + j.stage)}</span>`;
+  else if (j.status === "done") head = `<span class="badge ok">${t("sk.video_done")}</span> <b>${esc(j.skill_name || j.slug || "")}</b> <span class="small muted">${t("sk.video_done_hint")}</span>`;
+  else head = `<span class="badge bad">${t("sk.video_failed")}</span> <span class="small">${esc(j.error === "restart" ? t("sk.video_restart") : errText({detail: j.error || ""}))}</span>`;
+  const meta = [esc(j.filename), j.seconds ? mmss(j.seconds) : "", j.cost_usd ? "$" + j.cost_usd.toFixed(4) : ""].filter(Boolean).join(" · ");
+  const notes = j.status === "done" && j.notes.length ? `<div class="small muted">${j.notes.map(skVideoNote).join("<br>")}</div>` : "";
+  return `<div class="skv-job col"><div class="row wrap">${head}</div><div class="small faint">${meta}</div>${notes}</div>`;
+}
+function skVideoNote(n) {   // server izohni kod bilan yuboradi: "no_audio", "uncertain:3"
+  const [code, x] = n.split(":"), k = "sk.video_note_" + code, txt = t(k, {n: x});
+  return esc(txt === k ? n : txt);
+}
+async function skVideoLoad() {
+  if (!$("#sk-video")) return;
+  let D;
+  try { D = await api("/api/skill-video"); } catch { return; }
+  const box = $("#sk-video");
+  if (!box) return;   // foydalanuvchi boshqa sahifaga o'tib ketgan
+  S.skVideo = D;
+  box.innerHTML = D.jobs.slice(0, 5).map(skVideoJob).join("");
+  const active = D.jobs.some(skvActive);
+  if (S.skVideoWasActive && !active) { S.skVideoWasActive = false; return pageSkills(); }   // yangi qoralama skill ro'yxatda ko'rinsin
+  S.skVideoWasActive = active;
+  if (active) S.timers.push(setTimeout(skVideoLoad, 3000));
+}
+async function skillVideo(btn) {
+  const D = await act(btn, () => api("/api/skill-video"));
+  if (!D) return;
+  const m = modal(t("sk.video_title"), `<div class="col gap">
+    ${D.ai ? "" : `<div class="notice bad small">${t("sk.video_need_ai")}</div>`}
+    <div class="small">${t("sk.video_how")}</div>
+    <ol class="small sk-steps"><li>${t("sk.video_s1")}</li><li>${t("sk.video_s2")}</li><li>${t("sk.video_s3")}</li></ol>
+    <div class="notice warn small">${t("sk.video_privacy")}</div>
+    <div class="small faint">${esc(t("sk.video_limits", {mb: D.max_mb, min: D.max_minutes}))}</div>
+    <div id="skv-prog" class="small muted"></div></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="skv-pick" ${D.ai ? "" : "disabled"}>${t("sk.video_pick")}</button>`);
+  $("#skv-pick", m).onclick = async (e) => {
+    const f = await pickFile(VIDEO_ACCEPT);
+    if (!f) return;
+    const ext = (/\.[^.]+$/.exec(f.name)?.[0] || "").toLowerCase();
+    if (!D.ext.includes(ext)) return toast(t("err.video_type"), "bad");
+    if (f.size > D.max_mb * 1024 * 1024) return toast(t("err.video_too_big"), "bad");
+    $("#skv-prog", m).textContent = t("sk.video_sending", {name: f.name});
+    const res = await act(e.currentTarget, () => api(`/api/skill-video?name=${encodeURIComponent(f.name)}&lang=${S.lang}`, {raw: f, type: f.type || "application/octet-stream"}), t("sk.video_started"));
+    if (!res) { $("#skv-prog", m).textContent = ""; return; }
+    closeModal();
+    S.skVideoWasActive = true;
+    skVideoLoad();
+  };
+}
+// ---- SKILL.md / template.yaml tahriri (o'zgarsa — qayta tasdiq kerak)
+async function skillEdit(s, btn) {
+  const slug = encodeURIComponent(s.slug);
+  const f = await act(btn, () => api(`/api/skillpacks/${slug}/files`));
+  if (!f) return;
+  const m = modal(esc(t("sk.edit_title", {name: s.name})), `<div class="col gap">
+    <div class="notice warn small">${t("sk.edit_note")}</div>
+    <label class="col"><b class="small">SKILL.md</b><textarea class="input mono" rows="14" id="ske-md" spellcheck="false"></textarea></label>
+    <label class="col"><b class="small">template.yaml</b><span class="hint">${t("sk.edit_tpl_hint")}</span><textarea class="input mono" rows="10" id="ske-tpl" spellcheck="false"></textarea></label></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ske-save">${t("common.save")}</button>`, "wide");
+  $("#ske-md", m).value = f.skill_md;
+  $("#ske-tpl", m).value = f.template_yaml;
+  $("#ske-save", m).onclick = async (e) => {
+    const tpl = $("#ske-tpl", m).value;
+    const body = {skill_md: $("#ske-md", m).value, template_yaml: tpl.trim() ? tpl : null};
+    if (await act(e.currentTarget, () => api(`/api/skillpacks/${slug}/files`, {method: "PUT", body}), t("sk.edit_saved"))) { closeModal(); pageSkills(); }
+  };
 }
 function skillViewer(s) {
   const files = s.files.map((f) => `<span class="chip">${esc(f)}</span>`).join("");
@@ -2218,6 +2300,166 @@ function imgResult(r, name) {
     <div class="cost-rows">${facts.map(([k, v]) => `<div class="cost-row"><span class="grow">${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>
     ${r.issues.length ? `<ul class="sk-issues">${r.issues.map(issue).join("")}</ul>` : ""}
     <div class="small faint">${t("img.note")}</div></div>`;
+}
+
+// ---- 5) Konnektorlar (2.10.0): MCP orqali tashqi xizmatlar (CRM, Notion, Google Sheets…), rollar va rahbar tasdig'i
+// Havola matni: domen va yo'l (bir saytdagi ikki havola bir xil ko'rinmasin), uzun bo'lsa qisqartiriladi.
+const linkLabel = (u) => { const s = u.replace(/^https?:\/\//, "").replace(/\/$/, ""); return s.length > 48 ? s.slice(0, 47) + "…" : s; };
+const CONN_AUTH = ["oauth", "oauth_client", "token", "header", "none"];
+async function connectorsTab() {
+  if (!isAdmin()) { $("#sk-body").innerHTML = `<div class="notice">${t("cn.need_admin")}</div>`; return; }
+  S.cn = await api("/api/connectors?lang=" + S.lang);
+  const [calls, recent] = await Promise.all([api("/api/connector-calls?status=pending"), api("/api/connector-calls")]);
+  const D = S.cn;
+  const tplCard = (tp) => `<div class="card cn-tpl"><div class="card-b col gap">
+      <div class="row between"><b>${esc(tp.name || t("cn.custom"))}</b><span class="badge">${t("cn.auth_" + tp.auth)}</span></div>
+      <div class="small">${esc(tp.price)}</div>
+      <details class="more"><summary>${t("cn.steps")}</summary><ol class="small cn-steps">${tp.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+        ${tp.note ? `<div class="notice warn small">${esc(tp.note)}</div>` : ""}
+        <div class="small">${tp.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(l))}</a>`).join(" · ")}</div></details>
+      <div class="row between"><span class="faint small">${t("cn.checked", {d: tp.checked})}</span><button class="btn primary sm" data-add="${esc(tp.slug)}">${ic15("plus")} ${t("cn.add")}</button></div></div></div>`;
+  $("#sk-body").innerHTML = `<div class="col gap-lg">
+    <div class="notice small">${t("cn.explain")}</div>
+    ${calls.calls.length ? `<div class="card"><div class="card-h"><h2 class="grow">${t("cn.pending", {n: calls.calls.length})}</h2></div><div class="card-b col gap">${calls.calls.map(callRow).join("")}</div></div>` : ""}
+    <div class="card"><div class="card-h"><h2 class="grow">${t("cn.mine")}</h2><span class="faint small">${D.connectors.length}</span></div>
+      <div class="card-b col gap">${D.connectors.map(connRow).join("") || `<div class="empty">${t("cn.none")}</div>`}</div></div>
+    <div><h3 class="sk-h">${t("cn.templates")}</h3><div class="vacs roles-grid">${D.templates.map(tplCard).join("")}</div></div>
+    ${recent.calls.filter((c) => c.status !== "pending").length ? `<details class="more card"><summary class="card-b">${t("cn.history")}</summary><div class="card-b cost-rows">${recent.calls.filter((c) => c.status !== "pending").slice(0, 30).map((c) => `<div class="cost-row small"><span class="grow">№${c.id} · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code> · ${esc(skRole(c.role))}</span><span class="badge ${{done: "ok", failed: "bad", denied: "warn", expired: ""}[c.status] || ""}">${t("cn.st_" + c.status)}</span></div>`).join("")}</div></details>` : ""}
+  </div>`;
+  $$("[data-add]").forEach((b) => b.onclick = () => connForm(D.templates.find((x) => x.slug === b.dataset.add)));
+  $$("[data-call]").forEach((b) => b.onclick = async (e) => {
+    const [id, how] = b.dataset.call.split(":");
+    if (how === "approve" && !(await confirmBox(t("cn.approve_q"), t("cn.approve")))) return;
+    const r = await act(e.currentTarget, () => api(`/api/connector-calls/${id}/${how}`, {body: {}}));
+    if (r) { toast(t(how === "approve" ? (r.status === "done" ? "cn.approved" : "cn.approved_fail") : "cn.denied"), r.status === "failed" ? "bad" : "ok"); connectorsTab(); }
+  });
+  $$(".cn-row").forEach((el) => connRowBind(el, D.connectors.find((c) => String(c.id) === el.dataset.id)));
+  if (!S.cnMsg) {
+    S.cnMsg = true;
+    window.addEventListener("message", (e) => {
+      if (e.origin === location.origin && e.data === "hr-connector-done" && location.hash.startsWith("#/skills/connectors")) connectorsTab().catch(() => {});
+    });
+  }
+}
+function callRow(c) {
+  return `<div class="cn-call"><div class="row between wrap"><div><b>№${c.id}</b> · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code></div>
+      <span class="faint small">${esc(skRole(c.role))} · ${esc(fmtTime(c.requested_at))}</span></div>
+    <pre class="cn-args">${esc(JSON.stringify(c.args, null, 2).slice(0, 2000))}</pre>
+    <div class="row"><button class="btn primary sm" data-call="${c.id}:approve">${t("cn.approve")}</button><button class="btn sm" data-call="${c.id}:deny">${t("cn.deny")}</button>
+      <span class="hint small faint">${t("cn.pending_hint")}</span></div></div>`;
+}
+function connRow(c) {
+  const st = c.connected ? `<span class="badge ok">${t("cn.connected")}</span>` : `<span class="badge warn">${t("cn.not_connected")}</span>`;
+  const on = c.tools.filter((x) => x.on).length;
+  const oauth = c.auth === "oauth" || c.auth === "oauth_client";
+  return `<div class="cn-row" data-id="${c.id}"><div class="row between wrap">
+      <div class="col"><div class="row wrap"><b>${esc(c.name)}</b>${st}${c.enabled ? "" : `<span class="badge">${t("cn.off")}</span>`}</div>
+        <span class="faint small">${esc(c.url)} · ${t("cn.auth_" + c.auth)}${c.secret.set && c.secret.last4 ? ` · …${esc(c.secret.last4)}` : ""}</span>
+        ${c.last_error ? `<span class="small bad-t">${esc(errText({detail: "conn_" + c.last_error}))}</span>` : ""}</div>
+      <label class="switch" title="${t("cn.enabled")}"><input type="checkbox" data-en ${c.enabled ? "checked" : ""}><span></span></label></div>
+    <div class="row wrap">
+      ${oauth ? `<button class="btn ${c.connected ? "" : "primary"} sm" data-do="oauth">${t(c.connected ? "cn.reconnect" : "cn.connect")}</button>` : ""}
+      <button class="btn sm" data-do="sync">${ic15("refresh")} ${t("cn.sync")}</button>
+      <button class="btn sm" data-do="tools">${t("cn.tools", {on, n: c.tools.length})}</button>
+      <button class="btn sm" data-do="edit">${t("cn.edit")}</button>
+      ${c.connected || c.secret.set ? `<button class="btn sm" data-do="disconnect">${t("cn.disconnect")}</button>` : ""}
+      <button class="btn ghost sm" data-do="delete">${t("common.delete")}</button></div>
+    <div class="cn-tools hidden"></div></div>`;
+}
+function connRowBind(el, c) {
+  const reload = () => connectorsTab();
+  $("[data-en]", el).onchange = async (e) => { if (await act(null, () => api(`/api/connectors/${c.id}`, {method: "PUT", body: {enabled: e.target.checked}}))) reload(); };
+  $$("[data-do]", el).forEach((b) => b.onclick = async (e) => {
+    const btn = e.currentTarget, what = b.dataset.do;
+    if (what === "oauth") {
+      const w = window.open("about:blank", "hr_connector", "width=560,height=720");
+      const r = await act(btn, () => api(`/api/connectors/${c.id}/oauth`, {body: {}}));
+      if (!r) { if (w) w.close(); return; }
+      if (w) { w.location.href = r.url; toast(t("cn.oauth_opened")); } else { location.href = r.url; }
+    } else if (what === "sync") {
+      if (await act(btn, () => api(`/api/connectors/${c.id}/sync`, {body: {}}), t("cn.synced"))) reload();
+    } else if (what === "tools") {
+      const box = $(".cn-tools", el);
+      box.classList.toggle("hidden");
+      if (!box.classList.contains("hidden")) toolsEditor(box, c);
+    } else if (what === "edit") {
+      connForm(S.cn.templates.find((x) => x.slug === c.template) || S.cn.templates.find((x) => x.slug === "custom"), c);
+    } else if (what === "disconnect") {
+      if (await confirmBox(t("cn.disconnect_q", {name: esc(c.name)}), t("cn.disconnect"), true) &&
+          await act(btn, () => api(`/api/connectors/${c.id}/disconnect`, {body: {}}), t("cn.disconnected"))) reload();
+    } else if (what === "delete") {
+      if (await confirmBox(t("cn.delete_q", {name: esc(c.name)}), t("common.delete"), true) &&
+          await act(btn, () => api(`/api/connectors/${c.id}`, {method: "DELETE"}), t("cn.deleted"))) reload();
+    }
+  });
+}
+function toolsEditor(box, c) {
+  const roles = S.cn.roles.filter((r) => !r.hr);
+  if (!c.tools.length) { box.innerHTML = `<div class="notice small">${t(c.connected || c.auth === "none" || c.secret.set ? "cn.no_tools_sync" : "cn.no_tools_connect")}</div>`; return; }
+  box.innerHTML = `<div class="col gap"><div class="notice small">${t("cn.tools_explain")}</div>
+    ${roles.length ? "" : `<div class="notice warn small">${t("cn.no_roles")}</div>`}
+    <div class="cn-tool-list">${c.tools.map((x) => `<div class="cn-tool" data-tool="${esc(x.name)}">
+      <label class="row"><input type="checkbox" data-t-on ${x.on ? "checked" : ""}> <code>${esc(x.name)}</code>
+        <span class="badge ${x.write ? "warn" : "ok"}">${t(x.write ? "cn.write" : "cn.read")}</span></label>
+      ${x.description ? `<div class="small faint">${esc(x.description.slice(0, 240))}</div>` : ""}
+      <div class="row wrap small"><span class="faint">${t("cn.who")}:</span>
+        <label class="row"><input type="checkbox" data-t-all ${x.roles.includes("*") ? "checked" : ""}> ${t("sk.all_roles")}</label>
+        ${roles.map((r) => `<label class="row"><input type="checkbox" data-t-role="${esc(r.slug)}" ${x.roles.includes(r.slug) ? "checked" : ""}> ${esc(r.title)}</label>`).join("")}</div>
+      <label class="row small"><input type="checkbox" data-t-ap ${x.approval ? "checked" : ""} ${x.write ? "disabled" : ""}> ${t(x.write ? "cn.approval_locked" : "cn.approval")}</label></div>`).join("")}</div>
+    <div class="row"><button class="btn primary sm" data-t-save>${t("common.save")}</button></div></div>`;
+  $$(".cn-tool", box).forEach((row) => {
+    const all = $("[data-t-all]", row), each = $$("[data-t-role]", row);
+    const sync = () => each.forEach((r) => { r.disabled = all.checked; });
+    all.onchange = sync; sync();
+  });
+  $("[data-t-save]", box).onclick = async (e) => {
+    const rules = {};
+    $$(".cn-tool", box).forEach((row) => {
+      const all = $("[data-t-all]", row).checked;
+      rules[row.dataset.tool] = {on: $("[data-t-on]", row).checked, approval: $("[data-t-ap]", row).checked,
+        roles: all ? ["*"] : $$("[data-t-role]", row).filter((r) => r.checked).map((r) => r.dataset.tRole)};
+    });
+    const r = await act(e.currentTarget, () => api(`/api/connectors/${c.id}/rules`, {method: "PUT", body: {rules}}), t("cn.rules_saved"));
+    if (r) { Object.assign(c, r); toolsEditor(box, c); }
+  };
+}
+function connForm(tp, cur = null) {
+  const custom = !tp || tp.slug === "custom";
+  const auth0 = cur ? cur.auth : tp.auth;
+  const urlFixed = !custom && tp.url;
+  const m = modal(cur ? esc(cur.name) : t("cn.add_title", {name: esc(tp.name || t("cn.custom"))}), `<div class="col gap">
+    <label class="f">${t("cn.name")}<input class="input" id="cf-name" maxlength="80" value="${esc(cur ? cur.name : tp.name || "")}"></label>
+    <label class="f">${t("cn.url")}<input class="input" id="cf-url" maxlength="2000" spellcheck="false" placeholder="https://…" value="${esc(cur ? cur.url : tp.url || "")}" ${urlFixed ? "readonly" : ""}>
+      <span class="hint">${t(urlFixed ? "cn.url_fixed" : "cn.url_hint")}</span></label>
+    <label class="f">${t("cn.auth")}<select class="input" id="cf-auth" ${custom ? "" : "disabled"}>${CONN_AUTH.map((a) => opt(a, t("cn.auth_" + a), a === auth0)).join("")}</select></label>
+    <div id="cf-extra"></div>
+    <div class="small faint">${t("cn.secret_note")}</div></div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="cf-save">${t("common.save")}</button>`);
+  const extra = () => {
+    const a = $("#cf-auth", m).value;
+    const keep = cur && cur.secret.set ? t("cn.keep_secret") : "";
+    $("#cf-extra", m).innerHTML =
+      a === "token" ? `<label class="f">${t("cn.token")}<input class="input" id="cf-secret" type="password" autocomplete="off" spellcheck="false" placeholder="${keep}"></label>`
+      : a === "header" ? `<div class="grid2"><label class="f">${t("cn.header_name")}<input class="input" id="cf-hname" maxlength="64" spellcheck="false" placeholder="x-api-key" value="${esc(cur?.header_name || "")}"></label>
+          <label class="f">${t("cn.header_value")}<input class="input" id="cf-secret" type="password" autocomplete="off" spellcheck="false" placeholder="${keep}"></label></div>`
+      : a === "oauth_client" ? `<div class="notice small">${t("cn.redirect_hint")}<br><code class="cn-copy">${esc(S.cn.redirect_uri)}</code></div>
+          <label class="f">${t("cn.client_id")}<input class="input" id="cf-cid" spellcheck="false" placeholder="${cur?.client?.own ? t("cn.keep_secret") : ""}"></label>
+          <label class="f">${t("cn.client_secret")}<input class="input" id="cf-csec" type="password" autocomplete="off" spellcheck="false" placeholder="${cur?.client?.own ? t("cn.keep_secret") : ""}"></label>`
+      : a === "oauth" ? `<div class="notice small">${t("cn.oauth_hint")}</div>`
+      : `<div class="notice warn small">${t("cn.none_hint")}</div>`;
+  };
+  $("#cf-auth", m).onchange = extra; extra();
+  $("#cf-save", m).onclick = async (e) => {
+    const v = (id) => ($(id, m)?.value || "").trim();
+    const body = {name: v("#cf-name"), url: v("#cf-url"), auth: $("#cf-auth", m).value, header_name: v("#cf-hname"),
+      secret: v("#cf-secret"), client_id: v("#cf-cid"), client_secret: v("#cf-csec")};
+    const r = await act(e.currentTarget, () => cur ? api(`/api/connectors/${cur.id}`, {method: "PUT", body})
+      : api("/api/connectors", {body: {...body, template: tp.slug}}), t("cn.saved"));
+    if (!r) return;
+    closeModal();
+    if (!cur && r.auth !== "oauth" && r.auth !== "oauth_client") await act(null, () => api(`/api/connectors/${r.id}/sync`, {body: {}}));
+    connectorsTab();
+  };
 }
 
 async function pageSettings() {
@@ -3023,6 +3265,292 @@ function waitForRestart(box, latest, current) {
     setTimeout(tick, 3000);
   };
   setTimeout(tick, 3000);
+}
+
+// ------------------------------------------------------------------ aloqa kanallari (2.11.0)
+// Nomzodlar istalgan kanaldan yozadi: Telegram bot, WhatsApp, Instagram, Messenger, YouTube izohlari, e-pochta, sayt chati.
+// Hammasi bitta agentga tushadi. Yo'riqnoma, narx va havolalar serverdan keladi (channels/guides.py, 4 tilda).
+const CH_FIELDS = {
+  tgbot: [["token", "secret"]],
+  whatsapp: [["phone_number_id"], ["waba_id"], ["access_token", "secret"], ["app_secret", "secret"]],
+  instagram: [["ig_user_id"], ["access_token", "secret"], ["app_secret", "secret"]],
+  messenger: [["page_id"], ["page_token", "secret"], ["app_secret", "secret"]],
+  youtube: [["client_id"], ["client_secret", "secret"], ["mode", "select", ["approve", "auto"]], ["reply_cap", "num", 0, 200, 30],
+    ["poll_minutes", "num", 5, 1440, 10], ["keywords"], ["reply_text", "area"]],
+  email: [["address"], ["username"], ["password", "secret"], ["imap_host"], ["imap_port", "num", 1, 65535, 993],
+    ["smtp_host"], ["smtp_port", "num", 1, 65535, 465], ["from_name"], ["window_hours", "num", 1, 720, 72]],
+  webchat: [["origins", "area"], ["title"], ["greeting", "area"], ["color", "color"], ["lang", "select", ["", "uz", "ru", "en"]],
+    ["window_hours", "num", 1, 168, 24]],
+};
+const CH_LANGS = {uz: "O'zbekcha", ru: "Русский", en: "English"};
+const chLabel = (f) => { const k = "ib.f_" + f; const v = t(k); return v === k ? f : v; };
+
+// Kanal xatosi: «kod: tafsilot» → tushunarli matn; maydon nomlari o'z tilida, yuborish xatosining sababi ham ko'rinadi.
+function chErrText(raw) {
+  const d = String(raw || "").replace(/^ch_/, "");
+  if (!d) return "";
+  const i = d.indexOf(":");
+  const code = (i < 0 ? d : d.slice(0, i)).trim(), det = i < 0 ? "" : d.slice(i + 1).trim();
+  const k = "err.ch_" + code, known = t(k);
+  if (known === k) return d.length > 220 ? d.slice(0, 220) + "…" : d;
+  if (!det) return known;
+  if (["missing_fields", "bad_field"].includes(code)) return `${known}: ${det.split(",").map((f) => chLabel(f.trim())).join(", ")}`;
+  if (["bad_origin", "send_failed", "check_failed", "network", "no_permission", "not_found", "rate_limited"].includes(code))
+    return `${known} (${det.length > 140 ? det.slice(0, 140) + "…" : det})`;
+  return known;
+}
+async function chAct(btn, fn, okMsg) {
+  const old = btn ? btn.innerHTML : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="spin"></i>${old}`; }
+  try { const r = await fn(); if (okMsg) toast(okMsg, "ok"); return r; }
+  catch (e) { if (e.status !== 401) toast(String(e.detail || "").startsWith("ch_") ? chErrText(e.detail) : errText(e), "bad"); return undefined; }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; } }
+}
+const chCopy = (text) => `<div class="ib-copy"><code class="cn-copy">${esc(text)}</code><button class="btn ghost sm" data-copy="${esc(text)}">${t("ib.copy")}</button></div>`;
+function chBindCopy(root) {
+  $$("[data-copy]", root).forEach((b) => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast(t("ib.copied"), "ok"); } catch (e) { toast(t("ib.copy_fail"), "bad"); }
+  });
+}
+const chLinks = (links) => links.length ? `<div class="small">${links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(l))}</a>`).join(" · ")}</div>` : "";
+function chGuide(g, open) {
+  return `<details class="more ib-guide" ${open ? "open" : ""}><summary>${t("ib.guide")}</summary>
+    <ol class="small cn-steps">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    ${g.note ? `<div class="notice warn small">${esc(g.note)}</div>` : ""}
+    ${chLinks(g.links)}
+    <div class="small"><b>${t("ib.price")}:</b> ${esc(g.price)} <span class="faint">· ${t("cn.checked", {d: g.checked})}</span></div></details>`;
+}
+
+async function pageInbox() {
+  const c = $("#content");
+  if (!isAdmin()) { c.innerHTML = `<div class="notice">${t("ib.need_admin")}</div>`; return; }
+  if (!S.ib) c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  try { S.ib = await api("/api/inbox?lang=" + S.lang); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "inbox") return;
+  const D = S.ib, G = D.guides;
+  c.innerHTML = `<div class="col gap-lg ib">
+    <div class="notice small">${t("ib.explain")}</div>
+    <div class="vacs roles-grid">${D.channels.map(chCard).join("")}</div>
+    ${D.youtube ? `<div class="card" id="ib-yt"><div class="card-h"><h2 class="grow">${t("ib.yt_title")}</h2>
+      <button class="btn sm" id="ib-yt-poll">${ic15("refresh")} ${t("ib.yt_poll")}</button></div><div class="card-b col gap" id="ib-yt-b"><div class="empty">${t("common.loading")}</div></div></div>` : ""}
+    ${tunnelCard(D)}
+    <div class="card"><div class="card-h"><div class="grow"><h2>${t("ib.unavailable")}</h2></div></div><div class="card-b col gap">
+      ${G.unavailable.map((u) => `<div class="small"><b>${esc(u.name)}</b> — ${esc(u.why)}</div>`).join("")}</div></div>
+    <div class="card"><div class="card-h"><div class="grow"><h2>${t("ib.address")}</h2><div class="sub">${t("ib.rotate_hint")}</div></div>
+      <button class="btn sm" id="ib-rotate">${ic15("refresh")} ${t("ib.rotate")}</button></div></div>
+  </div>`;
+  $$(".ib-ch", c).forEach((el) => chCardBind(el, el.dataset.kind));
+  tunnelBind();
+  $("#ib-rotate").onclick = async (e) => {
+    if (await confirmBox(t("ib.rotate_q"), t("ib.rotate"), true) &&
+        await chAct(e.currentTarget, () => api("/api/inbox/rotate-token", {body: {}}), t("ib.rotated"))) pageInbox();
+  };
+  if (D.youtube) { ytComments(); $("#ib-yt-poll").onclick = async (e) => {
+    const r = await chAct(e.currentTarget, () => api("/api/inbox/youtube/poll", {body: {}}));
+    if (r) { toast(t("ib.yt_polled", {n: r.new}), "ok"); ytComments(); }
+  }; }
+  if (!S.ibMsg) {
+    S.ibMsg = true;
+    window.addEventListener("message", (e) => {
+      if (e.origin === location.origin && e.data === "hr-connector-done" && S.page === "inbox") pageInbox().catch(() => {});
+    });
+  }
+}
+
+const chTitle = (kind) => t("ib.k_" + kind);
+
+function chBadge(ch) {
+  if (ch.enabled && ch.status === "error") return `<span class="badge bad">${t("ib.st_error")}</span>`;
+  if (ch.enabled && ch.running) return `<span class="badge ok">${t("ib.st_on")}</span>`;
+  if (ch.enabled) return `<span class="badge warn">${t("ib.st_wait")}</span>`;
+  if (ch.missing.length) return `<span class="badge">${t("ib.st_setup")}</span>`;
+  return `<span class="badge info">${t("ib.st_ready")}</span>`;
+}
+function chCard(ch) {
+  const D = S.ib, c = ch.config || {}, g = D.guides.channels[ch.kind];
+  const who = c.bot_username ? "@" + c.bot_username : c.ig_username ? "@" + c.ig_username : c.page_name || c.channel_title || c.address || "";
+  const onlyOauth = ch.kind === "youtube" && ch.missing.length && ch.missing.every((f) => f === "oauth");
+  const anySecret = Object.values(ch.secret || {}).some((s) => s.set);
+  return `<div class="card ib-ch" data-kind="${esc(ch.kind)}"><div class="card-b col gap">
+    <div class="row between"><div class="row wrap"><b>${chTitle(ch.kind)}</b>${chBadge(ch)}</div>
+      <label class="switch" title="${t("ib.enabled")}"><input type="checkbox" data-en ${ch.enabled ? "checked" : ""}><span></span></label></div>
+    <div class="small">${t("ib.d_" + ch.kind)}</div>
+    ${who ? `<div class="small"><span class="faint">${t("ib.account")}:</span> ${esc(who)}</div>` : ""}
+    <div class="small faint">${esc(g.price)}</div>
+    ${ch.enabled && ch.last_error ? `<div class="small bad-t">${esc(chErrText(ch.last_error))}</div>` : ""}
+    ${ch.needs_public && !D.urls.public ? `<div class="notice warn small">${t("ib.need_tunnel")}</div>` : ""}
+    <div class="row wrap">
+      <button class="btn ${ch.missing.length && !onlyOauth ? "primary" : ""} sm" data-do="setup">${t(ch.missing.length ? "ib.setup" : "ib.settings")}</button>
+      ${ch.kind === "youtube" && (onlyOauth || c.channel_id) ? `<button class="btn ${onlyOauth ? "primary" : ""} sm" data-do="oauth">${t(c.channel_id ? "ib.yt_relogin" : "ib.yt_login")}</button>` : ""}
+      ${ch.missing.length ? "" : `<button class="btn sm" data-do="test">${t("ib.test")}</button>`}
+      ${anySecret || ch.enabled || c.channel_id ? `<button class="btn ghost sm" data-do="disconnect">${t("ib.disconnect")}</button>` : ""}</div>
+  </div></div>`;
+}
+async function ytLogin(btn) {
+  const w = window.open("about:blank", "hr_connector", "width=560,height=720");
+  const r = await chAct(btn, () => api("/api/inbox/youtube/oauth", {body: {}}));
+  if (!r) { if (w) w.close(); return; }
+  if (w) { w.location.href = r.url; toast(t("cn.oauth_opened")); } else { location.href = r.url; }
+}
+function chCardBind(el, kind) {
+  $("[data-en]", el).onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await chAct(null, () => api(`/api/inbox/${kind}/enable`, {body: {enabled: on}}), t(on ? "ib.turned_on" : "ib.turned_off"));
+    if (!r) e.target.checked = !on;
+    pageInbox();
+  };
+  $$("[data-do]", el).forEach((b) => b.onclick = async (e) => {
+    const btn = e.currentTarget, what = b.dataset.do;
+    if (what === "setup") chSetup(kind);
+    else if (what === "oauth") ytLogin(btn);
+    else if (what === "test") {
+      const r = await chAct(btn, () => api(`/api/inbox/${kind}/test`, {body: {}}));
+      if (r) { const info = Object.values(r.info || {}).filter((v) => typeof v === "string" && v).slice(0, 3).join(" · ");
+        toast(t("ib.test_ok") + (info ? ` · ${info}` : ""), "ok"); }
+    } else if (what === "disconnect") {
+      if (await confirmBox(t("ib.disconnect_q", {name: chTitle(kind)}), t("ib.disconnect"), true) &&
+          await chAct(btn, () => api(`/api/inbox/${kind}/disconnect`, {body: {}}), t("ib.disconnected"))) pageInbox();
+    }
+  });
+}
+
+function chSetup(kind) {
+  const D = S.ib, ch = D.channels.find((x) => x.kind === kind), g = D.guides.channels[kind], c = ch.config || {};
+  const hint = (name) => { const k = "ib.h_" + name, v = t(k); return v === k ? "" : `<span class="hint">${v}</span>`; };
+  const fld = ([name, type, a, b, def]) => {
+    const lab = chLabel(name) + hint(name);
+    if (type === "secret") {
+      const s = ch.secret[name] || {};
+      return `<label class="f">${lab}<input class="input" type="password" autocomplete="new-password" spellcheck="false" data-f="${name}" data-secret
+        placeholder="${s.set ? esc(t("ib.saved", {l: s.last4 ? "…" + s.last4 : ""})) : ""}"></label>`;
+    }
+    const v = name === "window_hours" ? ch.window_hours : c[name];
+    if (type === "area") return `<label class="f">${lab}<textarea class="input" rows="3" data-f="${name}">${esc(Array.isArray(v) ? v.join("\n") : v ?? "")}</textarea></label>`;
+    if (type === "select") {
+      const cur = v ?? a[0];
+      return `<label class="f">${lab}<select class="input" data-f="${name}">${a.map((o) => opt(o, name === "lang" && o ? CH_LANGS[o] : t(`ib.o_${name}_${o || "auto"}`), cur === o)).join("")}</select></label>`;
+    }
+    if (type === "num") return `<label class="f">${lab}<input class="input" type="number" min="${a}" max="${b}" data-f="${name}" data-num value="${esc(v ?? "")}" placeholder="${def}"></label>`;
+    return `<label class="f">${lab}<input class="input" data-f="${name}" spellcheck="false" value="${esc(v ?? "")}" ${type === "color" ? 'placeholder="#0f766e" maxlength="7"' : ""}></label>`;
+  };
+  let place = "";
+  if (["whatsapp", "instagram", "messenger"].includes(kind)) {
+    place = `<div class="col gap"><b class="small">${t("ib.meta_hook")}</b>
+      ${D.urls.public ? "" : `<div class="notice warn small">${t("ib.need_tunnel")}</div>`}
+      <div class="small faint">${t("ib.hook_url")}</div>${chCopy(D.urls.hooks[kind])}
+      <div class="small faint">${t("ib.verify_token")}</div>${chCopy(c.verify_token || "")}
+      <div class="small faint">${t("ib.meta_fields_" + kind)}</div></div>`;
+  } else if (kind === "webchat") {
+    place = `<div class="col gap"><b class="small">${t("ib.widget_code")}</b>
+      ${D.urls.public ? "" : `<div class="notice warn small">${t("ib.need_tunnel")}</div>`}
+      ${chCopy(D.urls.widget)}<div class="small faint">${t("ib.widget_hint")}</div></div>`;
+  } else if (kind === "youtube") {
+    place = `<div class="col gap"><b class="small">${t("ib.yt_redirect")}</b>${chCopy(D.urls.youtube_redirect)}
+      <div class="small faint">${t("ib.yt_redirect_hint")}</div>
+      <div class="row wrap">${c.channel_title ? `<span class="badge ok">${esc(c.channel_title)}</span>` : `<span class="badge warn">${t("ib.yt_not_logged")}</span>`}
+        <button class="btn sm" id="ch-oauth">${t(c.channel_id ? "ib.yt_relogin" : "ib.yt_login")}</button></div></div>`;
+  }
+  const m = modal(chTitle(kind), `<div class="col gap-lg">
+      <div class="small">${t("ib.d_" + kind)}</div>
+      ${chGuide(g, ch.missing.length > 0)}
+      <div class="grid2">${CH_FIELDS[kind].map(fld).join("")}</div>
+      ${Object.keys(ch.secret || {}).length ? `<div class="small faint">${t("ib.secret_hint")}</div>` : ""}
+      ${place}</div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button>
+     ${ch.enabled ? "" : `<button class="btn" id="ch-save">${t("ib.save_only")}</button>`}
+     <button class="btn primary" id="ch-save-on">${t(ch.enabled ? "common.save" : "ib.save_on")}</button>`, "wide");
+  chBindCopy(m);
+  if ($("#ch-oauth", m)) $("#ch-oauth", m).onclick = (e) => ytLogin(e.currentTarget);
+  const save = async (btn, enable) => {
+    const fields = {};
+    $$("[data-f]", m).forEach((el) => {
+      const v = el.value.trim();
+      if (el.hasAttribute("data-secret")) { if (v) fields[el.dataset.f] = v; }
+      else if (el.hasAttribute("data-num")) { if (v !== "") fields[el.dataset.f] = Number(v); }
+      else fields[el.dataset.f] = v;
+    });
+    const r = await chAct(btn, () => api(`/api/inbox/${kind}`, {method: "PUT", body: {fields}}));
+    if (!r) return;
+    if (enable && !r.enabled) {
+      if (r.missing.length) { toast(chErrText("missing_fields: " + r.missing.join(", ")), "bad"); await pageInbox(); chSetup(kind); return; }
+      if (!(await chAct(btn, () => api(`/api/inbox/${kind}/enable`, {body: {enabled: true}})))) { await pageInbox(); chSetup(kind); return; }
+    }
+    toast(t(enable && !ch.enabled ? "ib.saved_on" : "ib.saved_ok"), "ok");
+    closeModal();
+    pageInbox();
+  };
+  if ($("#ch-save", m)) $("#ch-save", m).onclick = (e) => save(e.currentTarget, false);
+  $("#ch-save-on", m).onclick = (e) => save(e.currentTarget, !ch.enabled);
+}
+
+function tunnelCard(D) {
+  const T = D.tunnel, g = D.guides.tunnel;
+  const st = T.running ? (T.public_base ? ["ok", "ib.tn_on"] : ["warn", "ib.tn_starting"])
+    : T.mode === "manual" && T.public_url ? ["info", "ib.tn_manual_on"] : ["", "ib.tn_off"];
+  const needs = D.channels.some((ch) => ch.needs_public && ch.enabled);
+  return `<div class="card" id="ib-tn"><div class="card-h"><div class="grow"><h2>${t("ib.tn_title")}</h2><div class="sub">${t("ib.tn_sub")}</div></div>
+      <span class="badge ${st[0]}">${t(st[1])}</span></div>
+    <div class="card-b col gap">
+      ${needs && !D.urls.public ? `<div class="notice warn small">${t("ib.tn_needed")}</div>` : ""}
+      ${D.urls.public ? `<div class="small faint">${t("ib.tn_addr")}</div>${chCopy(D.urls.base)}` : ""}
+      ${T.error ? `<div class="small bad-t">${esc(chErrText(T.error))}</div>` : ""}
+      ${!T.installed && T.mode !== "manual" ? `<div class="notice warn small">${t("ib.tn_install")}</div>` : ""}
+      <div class="grid2">
+        <label class="f">${t("ib.tn_mode")}<select class="input" id="tn-mode">${["quick", "token", "manual"].map((m) => opt(m, t("ib.tn_m_" + m), T.mode === m)).join("")}</select>
+          <span class="hint" id="tn-mode-h">${t("ib.tn_mh_" + T.mode)}</span></label>
+        <label class="f tn-tok">${t("ib.tn_token")}<input class="input" type="password" autocomplete="new-password" spellcheck="false" id="tn-token"
+          placeholder="${T.token_set ? esc(t("ib.saved", {l: ""})) : ""}"></label>
+        <label class="f tn-url">${t("ib.tn_url")}<input class="input" id="tn-url" spellcheck="false" placeholder="https://hr.example.com" value="${esc(T.public_url || "")}"></label>
+      </div>
+      <div class="row wrap">
+        <button class="btn sm" id="tn-save">${t("common.save")}</button>
+        <button class="btn primary sm tn-run" id="tn-start">${ic15("play")} ${t(T.running ? "ib.tn_restart" : "ib.tn_start")}</button>
+        ${T.running ? `<button class="btn sm" id="tn-stop">${ic15("stop")} ${t("ib.tn_stop")}</button>` : ""}</div>
+      ${chGuide(g, false)}
+      ${T.log && T.log.length ? `<details class="more"><summary>${t("ib.tn_log")}</summary><pre class="cn-args">${esc(T.log.join("\n"))}</pre></details>` : ""}
+    </div></div>`;
+}
+function tunnelBind() {
+  const mode = $("#tn-mode");
+  if (!mode) return;
+  const sync = () => {
+    const m = mode.value;
+    $(".tn-tok").classList.toggle("hidden", m !== "token");
+    $(".tn-url").classList.toggle("hidden", m === "quick");
+    $(".tn-run").classList.toggle("hidden", m === "manual");
+    $("#tn-mode-h").textContent = t("ib.tn_mh_" + m);
+  };
+  mode.onchange = sync; sync();
+  const body = () => ({mode: mode.value, public_url: $("#tn-url").value.trim(), token: $("#tn-token").value.trim() || null});
+  $("#tn-save").onclick = async (e) => { if (await chAct(e.currentTarget, () => api("/api/tunnel", {method: "PUT", body: body()}), t("ib.saved_ok"))) pageInbox(); };
+  $("#tn-start").onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!(await chAct(btn, () => api("/api/tunnel", {method: "PUT", body: body()})))) return;
+    if (await chAct(btn, () => api("/api/tunnel/start", {body: {}}), t("ib.tn_started"))) pageInbox();
+  };
+  if ($("#tn-stop")) $("#tn-stop").onclick = async (e) => { if (await chAct(e.currentTarget, () => api("/api/tunnel/stop", {body: {}}), t("ib.tn_stopped"))) pageInbox(); };
+}
+
+async function ytComments() {
+  const box = $("#ib-yt-b");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/inbox/youtube/comments"); } catch (e) { box.innerHTML = `<div class="notice bad small">${esc(chErrText(e.detail) || errText(e))}</div>`; return; }
+  const pend = r.items.filter((x) => x.status === "pending"), rest = r.items.filter((x) => x.status !== "pending");
+  const item = (x, btns) => `<div class="ib-cm" data-cid="${esc(x.id)}"><div class="row between wrap"><b class="small">${esc(x.author || "—")}</b>
+      <span class="faint small">${esc(fmtTime(x.at))}${x.video_id ? ` · <a href="https://www.youtube.com/watch?v=${encodeURIComponent(x.video_id)}" target="_blank" rel="noopener noreferrer">${t("ib.yt_video")}</a>` : ""}</span></div>
+    <div class="small">${esc(x.text)}</div>
+    ${btns ? `<div class="row"><button class="btn primary sm" data-yt="reply">${t("ib.yt_reply")}</button><button class="btn ghost sm" data-yt="dismiss">${t("ib.yt_dismiss")}</button></div>`
+      : `<span class="badge ${x.status === "replied" ? "ok" : ""}">${t("ib.yt_st_" + x.status)}${x.reason ? " · " + t("ib.yt_r_" + x.reason) : ""}</span>`}</div>`;
+  box.innerHTML = `<div class="small faint">${t("ib.yt_quota", {u: r.units, n: r.replies})}</div>
+    <div class="small"><span class="faint">${t("ib.yt_reply_text")}:</span> ${esc(r.reply_text)}</div>
+    ${pend.length ? pend.map((x) => item(x, true)).join("") : `<div class="empty">${t("ib.yt_none")}</div>`}
+    ${rest.length ? `<details class="more"><summary>${t("ib.yt_history", {n: rest.length})}</summary><div class="col gap">${rest.slice(0, 30).map((x) => item(x, false)).join("")}</div></details>` : ""}`;
+  $$("[data-yt]", box).forEach((b) => b.onclick = async (e) => {
+    const cid = b.closest(".ib-cm").dataset.cid, how = b.dataset.yt;
+    if (how === "reply" && !(await confirmBox(t("ib.yt_reply_q"), t("ib.yt_reply")))) return;
+    if (await chAct(e.currentTarget, () => api(`/api/inbox/youtube/comments/${encodeURIComponent(cid)}/${how}`, {body: {}}), t(how === "reply" ? "ib.yt_replied" : "ib.yt_dismissed"))) ytComments();
+  });
 }
 
 boot();

@@ -498,3 +498,30 @@ textarea.mono{line-height:1.5}
 .sk-issues li.fail{border-left-color:var(--bad);background:var(--bad-bg)}
 .sk-issues li.warn{border-left-color:var(--warn);background:var(--warn-bg)}
 .sk-run .card-b{gap:6px}
+
+/* 2.10.0 konnektorlar */
+.sk-h{margin:0 0 10px;font-size:15px}
+.cn-tpl .cn-steps{margin:6px 0;padding-left:20px}
+.cn-tpl .cn-steps li{margin:3px 0}
+.cn-row{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.cn-call{border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.cn-args{margin:0;max-height:180px;overflow:auto;background:var(--panel-2);padding:8px;border-radius:8px;font-size:12px;white-space:pre-wrap;word-break:break-word}
+.cn-tool-list{display:flex;flex-direction:column;gap:8px}
+.cn-tool{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:4px}
+.cn-tool label.row{gap:6px}
+.cn-copy{user-select:all;word-break:break-all}
+.bad-t{color:var(--bad)}
+/* 2.10.0: videodan skill */
+.sk-video .card-b{gap:10px}
+.sk-steps{margin:0;padding-left:20px;line-height:1.6}
+.skv-job{gap:2px;padding:8px 0;border-top:1px solid var(--line)}
+.skv-job .row{gap:6px;align-items:center}
+.skv-job .spin{width:13px;height:13px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;display:inline-block}
+/* 2.11.0: aloqa kanallari */
+.ib-ch .card-b{gap:9px}
+.ib-copy{display:flex;gap:8px;align-items:center;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.ib-copy code{flex:1;font-size:12.5px;min-width:0}
+.ib-guide{display:flex;flex-direction:column;gap:8px}
+.ib-guide[open]>summary{margin-bottom:6px}
+.ib-cm{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-direction:column;gap:6px}
+@media (max-width:700px){.ib .grid2,.modal .grid2{grid-template-columns:1fr}}

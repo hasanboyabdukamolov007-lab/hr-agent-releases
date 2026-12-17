@@ -479,12 +479,16 @@ class AdminAgent:
             if blocked:
                 out.append(f"#{cid}: rad etilgan — yuborilmadi")
                 continue
+            if not rec.can_send_file(cand["channel"]):
+                out.append(f"#{cid}: bu kanal ({cand['channel']}) fayl qabul qilmaydi — yuborilmadi")
+                continue
             if cand["channel"] not in rec.file_senders and cand["channel"] != "simulator":
-                out.append(f"#{cid}: Telegram ulanmagan — yuborilmadi")
+                out.append(f"#{cid}: {cand['channel']} kanali ulanmagan — yuborilmadi")
                 continue
             res = await rec.send_form(cid)
             out.append(f"#{cid} {reports.display_name(cand)}: " + {"sent": "anketa yuborildi",
-                                                                   "failed": "yuborishda xato (Telegram)"}.get(res, res))
+                                                                   "failed": "yuborishda xato",
+                                                                   "no_file_channel": "bu kanal fayl qabul qilmaydi"}.get(res, res))
         return "\n".join(out)
 
     def _owner_tg_id(self) -> int | None:

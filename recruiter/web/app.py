@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
                providers, reports, screening, updater)
 from ..agent import generate_role
+from ..channels.tunnel import TUNNEL
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
@@ -36,7 +37,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import skills_api
+from . import channels_api, connectors_api, skills_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -579,7 +580,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             upd_task = asyncio.create_task(app.state.updater.run(), name="updater")
         if rt.autostart:   # Telegram uzilsa yoki ulanmasa — o'zi qayta ulanadi
             rt.start_watchdog()
+        if rt.autostart:   # 2.11.0: ochiq manzil (oldin yoqilgan bo'lsa) — WhatsApp/Instagram xabarlari uchun
+            await TUNNEL.autostart()
         yield
+        try:
+            await TUNNEL.stop(remember=False)
+        except Exception:  # noqa: BLE001
+            log.exception("Tunnel to'xtatilmadi")
         if upd_task is not None:
             upd_task.cancel()
         try:   # yopilish osilib qolsa yangilanish o'rnatuvchisi band fayllarni almashtira olmaydi
@@ -640,6 +647,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if request.url.path.startswith("/static/") and not request.url.path.startswith("/static/fonts/"):
             resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    @app.middleware("http")
+    async def public_gate(request: Request, call_next):
+        # 2.11.0: tunnel (internet) orqali faqat webhook va sayt chati ochiq — panel, API, fayllar yopiq
+        if channels_api.is_public(request) and not channels_api.public_allowed(request.url.path):
+            return Response("Not found", status_code=404, media_type="text/plain")
+        return await call_next(request)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -1200,6 +1214,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True}
 
     skills_api.register(app, agent_of=agent_of, current_user=current_user, admin_only=admin_only)
+    connectors_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get)
+    channels_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
+                          workspaces=list_workspaces)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")

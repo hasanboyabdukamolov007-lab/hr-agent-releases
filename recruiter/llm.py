@@ -12,10 +12,11 @@ to'lsa ertangi kungacha to'xtaydi, limit yoki kalit xatosida agent kutib turadi.
 from __future__ import annotations
 
 import contextvars
+from contextlib import contextmanager
 import logging
 import os
 import time
-from typing import Awaitable, Callable, TypeVar
+from typing import Awaitable, Callable, Iterator, TypeVar
 
 from pydantic import BaseModel
 
@@ -34,6 +35,16 @@ T = TypeVar("T", bound=BaseModel)
 
 # run_tools davomida shu vazifaga ketgan pul (vositali ish bir necha so'rovdan iborat)
 _task_spent: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar("task_spent", default=None)
+
+
+@contextmanager
+def spend_meter() -> Iterator[list[float]]:
+    """Shu blok ichidagi AI so'rovlari narxini hisoblaydi (taxminiy, $): `with spend_meter() as spent: ...; spent[0]`."""
+    token = _task_spent.set([0.0])
+    try:
+        yield _task_spent.get()  # type: ignore[misc]
+    finally:
+        _task_spent.reset(token)
 
 CAP_REACHED_NOTE = ("Vazifa narxi chegarasiga yetildi. Boshqa vosita chaqirmang — shu paytgacha bilganlaringiz "
                     "asosida ishni yakunlang va natijani qisqa yozing.")

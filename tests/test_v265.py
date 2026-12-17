@@ -184,6 +184,7 @@ def test_ad_admin_reply_waits_until_resume(rec, monkeypatch):
 # ================================================================== 4. fon vazifalari va qo'ng'iroqlar
 def test_scheduler_does_nothing_but_owner_report_while_paused(rec, monkeypatch):
     from recruiter import hiring, planner
+    from recruiter import scheduler as scheduler_mod
     from recruiter.scheduler import Scheduler
     calls = []
     s = Scheduler(rec, telegram=SimpleNamespace(apply_link=None))
@@ -197,6 +198,8 @@ def test_scheduler_does_nothing_but_owner_report_while_paused(rec, monkeypatch):
         monkeypatch.setattr(s, name, rec_call(name))
     monkeypatch.setattr(hiring, "tick", rec_call("hiring"))
     monkeypatch.setattr(planner, "tick", rec_call("planner"))
+    # ish vaqti tekshiruvi soatga bog'liq: test kun vaqtidan qat'i nazar bir xil o'tishi uchun ish vaqtidan tashqari deb olinadi
+    monkeypatch.setattr(scheduler_mod, "within_hours", lambda *_a, **_k: False)
     rec.paused = True
     run(s.tick())
     assert calls == ["_upkeep", "_daily_report"]
