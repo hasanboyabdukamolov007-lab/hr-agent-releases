@@ -1,3 +1,3 @@
 """HR-Agent — kompaniya uchun mos kadrlarni topadi, ular bilan gaplashadi, baholaydi va eng saralarini HR rahbariga topshiradi."""
 
-__version__ = "2.14.0"
+__version__ = "3.0.0"

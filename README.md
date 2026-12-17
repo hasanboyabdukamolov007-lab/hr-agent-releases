@@ -1,14 +1,28 @@
-# HR-Agent 2.0 — istalgan kompaniya uchun HR-rekruter yordamchisi
+# HR-Agent 3.0 — istalgan kompaniya uchun universal AI xodim
 
-HR-Agent kerakli kadrlarni topadi, ular bilan Telegramda yozishadi (matn va ovoz), ballar bilan baholaydi, filtrlardan o‘tkazadi va eng saralarini barcha ma’lumotlari va fayllari bilan HR rahbariga tayyor ro‘yxat qilib topshiradi. HR rahbari hammasini panel orqali boshqaradi.
+HR-Agent kompaniya nomidan mijozlar va nomzodlar bilan gaplashadi: kadr topadi va saralaydi (HR roli), savdo, kotib, qo‘llab-quvvatlash, nazoratchi va boshqa rollarda ishlaydi. Telegram, WhatsApp, Instagram, Messenger, YouTube izohlari, e-pochta, sayt chati va oddiy telefon qo‘ng‘irog‘i orqali yozishadi, natijani panelda bir joyga yig‘adi. Rahbar hammasini panel orqali boshqaradi.
 
-Agent hamma ishni o‘zi hal qilmaydi: kanalga e’lon qo‘yish va notanish odamga birinchi bo‘lib yozish faqat panelda tasdiqlangandan keyin bo‘ladi.
+Agent hamma ishni o‘zi hal qilmaydi: e’lon qo‘yish, notanish odamga birinchi bo‘lib yozish, CRM’ga yozish va chiquvchi qo‘ng‘iroq faqat panelda tasdiqlangandan keyin bo‘ladi.
+
+## 3.0 da nima yangi
+
+To‘liq ro‘yxat — [CHANGELOG.md](CHANGELOG.md). Qisqasi:
+
+- **«Ustoz»** — birinchi kuni agentni 5 qadamda ishga tushiradi: kompaniya → rollar → AI kaliti → kanal → sinov xabari. Har qadam ma’lumot haqiqatan saqlangandagina ✓ bo‘ladi.
+- **Kontaktlar** — bitta odamning barcha kanallardagi yozishmalari, rol suhbatlari va qo‘ng‘iroqlari bitta kartada (telefon raqami bo‘yicha birlashadi).
+- **Istalgan AI provayder** — Gemini, OpenAI, Claude, DeepSeek, Mistral, xAI, Groq, OpenRouter yoki o‘z serveringiz; agent har ish uchun eng arzon mos modelni tanlaydi, xarajat chegarasi bor, kalitlar shifrlangan.
+- **Cheksiz rollar**, **skillar** (API’siz shablon rejimi bilan), **videodan skill**, **plaginlar**, **MCP konnektorlar** (yozish rahbar tasdig‘i bilan).
+- **Aloqa kanallari** va **haqiqiy telefon qo‘ng‘iroqlari** — har biriga qadamma-qadam yo‘riqnoma, rasmiy narx va manba havolasi.
+- **«Qo‘llanma»** — 41 ta oddiy yo‘riqnoma 4 tilda, ovozli va video variant bilan.
+- **Tarif va litsenziya** — tahrirlanadigan tariflar, oflayn imzoli litsenziya, Payme va Click to‘lov havolasi.
+
+2.x dan yangilansa barcha ma’lumotlar (foydalanuvchilar, nomzodlar, yozishmalar, sozlamalar) saqlanadi; buni haqiqiy 2.6.5 ma’lumot papkasi ustidagi test tekshiradi.
 
 ## O‘rnatish (Windows)
 
-1. `HR-Agent-Setup-2.0.0.exe` ni ishga tushiring. Administrator huquqi kerak emas.
+1. `HR-Agent-Setup-3.0.0.exe` ni ishga tushiring. Administrator huquqi kerak emas.
 2. Birinchi ochilishda hisob yarating: ism, login, parol, kompaniya nomi. Shablon ixtiyoriy: bo‘sh profil yoki tayyor namuna (masalan, poligrafiya uchun **alcana**).
-3. **Sozlamalar → AI (Gemini)**: Google AI Studio saytidan olingan API kalitni kiriting va «Saqlash va tekshirish»ni bosing. Panel kalitni Google'ning modellar ro'yxati orqali sinaydi va har bir tanlangan model kalitingizda bor-yo'qligini ko'rsatadi. Xato bo'lsa, sababi (noto'g'ri kalit, hudud, limit, proksi/SSL, internet) va Google'ning asl javobi chiqadi.
+3. Bosh sahifada **«Ustoz bilan sozlash»** ni bosing — u keyingi qadamlarni birma-bir ochadi. Yoki qo‘lda: **Sozlamalar → AI**: tanlagan AI xizmatingizdan olingan API kalitni kiriting (Gemini uchun Google AI Studio) va «Saqlash va tekshirish»ni bosing. Panel kalitni Google'ning modellar ro'yxati orqali sinaydi va har bir tanlangan model kalitingizda bor-yo'qligini ko'rsatadi. Xato bo'lsa, sababi (noto'g'ri kalit, hudud, limit, proksi/SSL, internet) va Google'ning asl javobi chiqadi.
 4. **Sozlamalar → Telegram akkaunt**: agent uchun alohida Telegram raqam oching, `my.telegram.org → API development tools` dan API ID va API Hash oling, raqamni kiriting, Telegram yuborgan kodni va (bo‘lsa) ikki bosqichli parolni kiriting.
 5. **Sozlamalar → Kanallar**: e’lonlar qo‘yiladigan Telegram kanal/guruhlarni qo‘shing.
 
@@ -206,7 +220,7 @@ Modellarni Sozlamalarda almashtirish mumkin. Xarajat bosh sahifada ko‘rinadi.
 1. Zipni istalgan joyga oching. Google Drive yoki OneDrive papkasi ham bo‘ladi: fayl yig‘ishni o‘zi `%LOCALAPPDATA%\HR-Agent-build` papkasida qiladi.
 2. `packaging` papkasidagi `build_windows.bat` ni ikki marta bosing.
 3. Kuting: Python 3.12 va Inno Setup kompyuterda bo‘lmasa, fayl ularni winget orqali o‘zi o‘rnatadi. Birinchi marta 10–15 daqiqa oladi, internet kerak.
-4. Tayyor bo‘lgach papka o‘zi ochiladi: `HR-Agent-Setup-2.0.0.exe`. Nusxasi loyihaning `dist` papkasiga ham qo‘yiladi.
+4. Tayyor bo‘lgach papka o‘zi ochiladi: `HR-Agent-Setup-X.Y.Z.exe` (versiya `recruiter/__init__.py` dan). Nusxasi loyihaning `dist` papkasiga ham qo‘yiladi.
 
 Xato bo‘lsa oyna yopilmaydi: oxirgi qatorlarni nusxalab yuboring.
 
@@ -223,6 +237,8 @@ Dasturchilar uchun: `python -m recruiter` — ish stoli oynasi (`--background` �
 - Namunaviy shablondagi manzil, ish vaqti va maosh matnlari namunaviy. Sozlamalar → Kompaniya va Vakansiyalar bo‘limida to‘g‘rilang.
 - Setup.exe Windows kompyuterda yig‘iladi va hali haqiqiy Windows’da sinalmagan (Linux’da xuddi shu sozlama bilan yig‘ilgan ilova ishladi).
 - Haqiqiy Telegram akkaunt va Gemini kalit bilan jonli sinov o‘tkazilmagan.
+- 3.0 ning yangi qismlari (boshqa AI provayderlar, WhatsApp/Instagram/Messenger/YouTube/e-pochta, Twilio/SIP qo‘ng‘iroqlari, ElevenLabs ovozi, MCP konnektorlar, Payme/Click to‘lovi) haqiqiy akkauntlar bilan sinalmagan — faqat avtomatik testlar va rasmiy hujjatlar bo‘yicha.
+- Maxfiylik siyosati va foydalanuvchi bilan kelishuv matnini yurist bilan tasdiqlash — kompaniyaning qadami.
 
 ## Litsenziyalar
 

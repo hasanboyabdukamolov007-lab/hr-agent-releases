@@ -295,6 +295,16 @@ kompaniya → rol tanlash → AI kaliti → kanal ulash → sinov xabari. 5 daqi
 - To'lov avtomatik tasdiqlanmaydi (ofis kompyuteri Payme/Click so'rovini qabul qila olmaydi): sotuvchi to'lovni o'z kabinetida ko'rib, «To'landi» bosadi va kalit chiqaradi. Payme/Click shartnomasi va merchant ID — sotuvchining qadami.
 - Oflayn litsenziyaning chegarasi: kompyuter sanasini orqaga surish yoki dastur fayllarini o'zgartirish bilan aylanib o'tish mumkin. Bu halol mijozlar uchun tartib, qattiq himoya emas; qattiq himoya uchun onlayn tekshiruv serveri kerak (keyingi bosqich).
 
+**Amalda qanday qilindi (7b → 3.0.0) va nega rejadan farq qiladi:**
+- «Ustoz» alohida sahifa (`#/ustoz`, faqat admin), ustasi yo'q: holat har safar haqiqiy ma'lumotdan hisoblanadi (kompaniya nomi, sohasi va manzili; yoqilgan rollar; AI holati; Telegram yoki yoqilgan kanal; sinov xabari). Shuning uchun «bajarildi» belgisini qo'lda qo'yib bo'lmaydi. Faqat ikkita belgi saqlanadi: rollar ko'rib chiqildi va sinov xabari o'tdi.
+- Rol qadamida faqat HR yoqilgan bo'lsa ham admin «Davom etish» ni bosishi kerak — HR sukut bo'yicha yoqilgani uchun aks holda qadam o'zicha ✓ bo'lib qolardi.
+- AI qadamida «o'z serveringiz» (custom) yo'q — u manzil ham so'raydi; uni Sozlamalar → AI dan ulash yo'riqnomada aytilgan.
+- Kanal qadami kanal sozlamalarini takrorlamaydi: kerakli sahifani ochadi (Telegram akkaunt, Aloqa kanallari, Qo'ng'iroqlar).
+- Sinov xabari HR roli uchun simulyator nomzodi orqali o'tadi (Kontaktlar va hisobotlarda ko'rinmaydi), boshqa rollar uchun saqlanmaydigan sinov suhbati.
+- Kontaktlar uchun yangi jadval yo'q: mavjud nomzodlar, rol suhbatlari va qo'ng'iroqlar o'qilib, telefonning oxirgi 9 raqami, kanal + tashqi ID va qo'ng'iroqning nomzodi bo'yicha birlashtiriladi. Migratsiya kerak emas, eski ma'lumot darhol ko'rinadi. Qo'ng'iroqlar faqat adminga.
+- 2.6.5 → 3.0 tekshiruvi: 2.6.5 kodi (main'dagi #15 birlashmasi) bilan yaratilgan haqiqiy ma'lumot papkasi `tests/fixtures/data_265.zip` da (sessiyalar o'chirilgan, parol test paroli). Test uni nusxalab, yangi panelni ochadi va login, kompaniya, nomzodlar, yozishmalar, rollar, «Ustoz» va Kontaktlarni tekshiradi; ikkinchi ishga tushirish ham sinaladi.
+- Xavfsizlik ko'rigi: webhook tokenlari va imzolari `hmac.compare_digest` bilan; yuklashlarda hajm chegarasi (fayl 10 MB, video 200 MB, sozlama paketi 512 KB); kalitlar javoblarda faqat yashirilgan ko'rinishda; Kontaktlar javobida tashqi ID yo'q, sinov xabari 1000 belgigacha.
+
 ---
 
 ## 5. Grafik dizayn — shablon rejimi nimani qila oladi (API'siz)
