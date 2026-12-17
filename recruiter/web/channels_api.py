@@ -29,7 +29,7 @@ log = logging.getLogger("recruiter.web.channels")
 YT_CALLBACK = "/api/inbox/youtube/callback"
 _YT_STATES: dict[str, tuple[str, float]] = {}       # OAuth state → (ish joyi, muddati)
 _BG: set[asyncio.Task] = set()                      # fondagi ishlov (GC yig'ib ketmasin)
-PUBLIC_PREFIXES = ("/hook/", "/w/")
+PUBLIC_PREFIXES = ("/hook/", "/w/", "/phone-hook/")
 MAX_HOOK_BODY = 1_000_000
 
 

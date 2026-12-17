@@ -30,6 +30,21 @@ class Scheduler:
         self.hub = hub                                   # 2.11.0: boshqa kanallar (WhatsApp, Instagram, bot …)
         self.interval = interval
         self._role_recover_at: dict[int, datetime] = {}   # 2.8.0: rol suhbati → oxirgi fon urinishi
+        self._phone_task: asyncio.Task | None = None       # 2.12.0: telefon (ElevenLabs) fon ishi
+
+    def _phone(self) -> None:
+        """Telefon ishini fonda boshlaydi: tarmoq sekin bo'lsa ham boshqa rejalashtirilgan ishlar kutib qolmaydi."""
+        if self._phone_task is not None and not self._phone_task.done():
+            return
+        from . import phone
+
+        async def run() -> None:
+            try:
+                await phone.service(self.rec).tick()
+            except Exception:  # noqa: BLE001
+                log.exception("Telefon fon ishida xato")
+
+        self._phone_task = asyncio.create_task(run())
 
     async def run(self) -> None:
         try:
@@ -46,6 +61,7 @@ class Scheduler:
 
     async def tick(self) -> None:
         await self._upkeep()
+        self._phone()                       # 2.12.0: pauzani o'zi tekshiradi (raqamni agentdan uzadi)
         if self.rec.paused:   # 2.6.5: umumiy pauza — agent o'zi hech kimga yozmaydi va AI ishlatmaydi
             await self._daily_report()          # rahbarga AI'siz kunlik hisobot qoladi
             return
