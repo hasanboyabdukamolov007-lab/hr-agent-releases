@@ -1,0 +1,97 @@
+title:
+  uz: Dizayn buyurtmasi (TZ)
+  ru: Заказ на дизайн (ТЗ)
+  en: Design order (brief)
+audience: client
+use_in_chat: no_ai
+record: order
+intro:
+  uz: "Dizayn buyurtmasini qabul qilaman. Bir nechta qisqa savol beraman — javoblaringiz asosida dizaynerga aniq topshiriq tayyorlayman. To'xtatish uchun «bekor» deb yozing."
+  ru: "Принимаю заказ на дизайн. Задам несколько коротких вопросов — по ответам подготовлю для дизайнера точное ТЗ. Чтобы остановить, напишите «отмена»."
+  en: "I'll take your design order. I'll ask a few short questions and turn your answers into a clear brief for the designer. Type «cancel» to stop."
+outro:
+  uz: "Rahmat! Topshiriq tayyor va menejerga yuborildi. Narx va muddatni menejer tez orada aytadi."
+  ru: "Спасибо! ТЗ готово и передано менеджеру. Цену и срок менеджер скоро сообщит."
+  en: "Thank you! The brief is ready and has been sent to our manager, who will confirm the price and timing soon."
+questions:
+  - id: product
+    type: choice
+    ask: {uz: "Qanday dizayn kerak?", ru: "Какой дизайн нужен?", en: "What do you need designed?"}
+    options:
+      - {value: vizitka, label: {uz: Vizitka, ru: Визитка, en: Business card}}
+      - {value: flayer, label: {uz: Flayer yoki buklet, ru: Флаер или буклет, en: Flyer or brochure}}
+      - {value: banner, label: {uz: Banner yoki plakat, ru: Баннер или плакат, en: Banner or poster}}
+      - {value: logo, label: {uz: Logotip, ru: Логотип, en: Logo}}
+      - {value: post, label: {uz: Ijtimoiy tarmoq uchun post, ru: Пост для соцсетей, en: Social media post}}
+      - {value: boshqa, label: {uz: Boshqa, ru: Другое, en: Other}}
+  - id: other
+    type: text
+    when: {product: boshqa}
+    ask: {uz: "Nima kerakligini qisqa yozing.", ru: "Коротко опишите, что нужно.", en: "Briefly describe what you need."}
+  - id: use
+    type: choice
+    when: {product: [vizitka, flayer, banner, boshqa]}
+    ask: {uz: "Qayerda ishlatiladi?", ru: "Где будет использоваться?", en: "Where will it be used?"}
+    options:
+      - {value: print, label: {uz: Chop etiladi, ru: Будет напечатан, en: Printed}}
+      - {value: web, label: {uz: Internetda, ru: В интернете, en: Online}}
+      - {value: both, label: {uz: Ikkalasida ham, ru: "И там, и там", en: Both}}
+  - id: size
+    type: text
+    required: false
+    when: {product: [vizitka, flayer, banner, post, boshqa]}
+    ask: {uz: "O'lchami qancha? (eni×bo'yi)", ru: "Какой размер? (ширина×высота)", en: "What size? (width×height)"}
+    hint: {uz: "Masalan: 90x50 mm, 6x3 m yoki post uchun 1080x1350 px. Bilmasangiz «-» deb yozing.", ru: "Например: 90x50 мм, 6x3 м или для поста 1080x1350 px. Если не знаете, напишите «-».", en: "For example: 90x50 mm, 6x3 m, or 1080x1350 px for a post. Type «-» if you're not sure."}
+  - id: text
+    type: long
+    ask: {uz: "Dizaynda qanday matn bo'lsin? (sarlavha, telefon, manzil, shior)", ru: "Какой текст должен быть? (заголовок, телефон, адрес, слоган)", en: "What text should it include? (headline, phone, address, slogan)"}
+  - id: colors
+    type: text
+    required: false
+    ask: {uz: "Ranglar yoki uslub bo'yicha istak bormi?", ru: "Есть пожелания по цветам или стилю?", en: "Any wishes for colours or style?"}
+  - id: brand
+    type: yesno
+    ask: {uz: "Tayyor logotip yoki brend fayllaringiz bormi?", ru: "Есть готовый логотип или файлы бренда?", en: "Do you already have a logo or brand files?"}
+  - id: refs
+    type: text
+    required: false
+    ask: {uz: "Yoqqan namuna bo'lsa, havolasini yuboring.", ru: "Если есть понравившийся пример, пришлите ссылку.", en: "If you have an example you like, send a link."}
+  - id: deadline
+    type: date
+    required: false
+    ask: {uz: "Qachongacha kerak? (kun.oy.yil)", ru: "К какому числу нужно? (день.месяц.год)", en: "When do you need it by? (day.month.year)"}
+  - id: name
+    type: text
+    ask: {uz: "Ismingiz?", ru: "Как вас зовут?", en: "What's your name?"}
+  - id: phone
+    type: phone
+    ask: {uz: "Siz bilan bog'lanish uchun telefon raqamingiz?", ru: "Ваш номер телефона для связи?", en: "Your phone number so we can reach you?"}
+document:
+  format: docx
+  filename: "TZ-{name}-{date}"
+  title: {uz: "Dizayn uchun texnik topshiriq", ru: "Техническое задание на дизайн", en: "Design brief"}
+  sections:
+    - heading: {uz: Buyurtma, ru: Заказ, en: Order}
+      rows:
+        - [{uz: Mahsulot, ru: Продукт, en: Product}, "{product}"]
+        - [{uz: Tavsif, ru: Описание, en: Description}, "{other}"]
+        - [{uz: Qayerda ishlatiladi, ru: Где используется, en: Used for}, "{use}"]
+        - [{uz: O'lcham, ru: Размер, en: Size}, "{size}"]
+        - [{uz: Muddat, ru: Срок, en: Deadline}, "{deadline}"]
+    - heading: {uz: Mazmun va uslub, ru: Содержание и стиль, en: Content and style}
+      rows:
+        - [{uz: Matn, ru: Текст, en: Text}, "{text}"]
+        - [{uz: Ranglar va uslub, ru: Цвета и стиль, en: Colours and style}, "{colors}"]
+        - [{uz: Brend fayllari bor, ru: Есть файлы бренда, en: Has brand files}, "{brand}"]
+        - [{uz: Namuna, ru: Пример, en: Reference}, "{refs}"]
+    - heading: {uz: Mijoz, ru: Клиент, en: Client}
+      rows:
+        - [{uz: Ism, ru: Имя, en: Name}, "{name}"]
+        - [{uz: Telefon, ru: Телефон, en: Phone}, "{phone}"]
+    - heading: {uz: Chop etish uchun eslatma, ru: Памятка для печати, en: Print notes}
+      when: {use: [print, both]}
+      text: {uz: "Maket CMYK, kichik formatda 300 DPI, katta formatda 72-150 DPI. Vylet 2-5 mm, muhim matn chetdan kamida 3-5 mm ichkarida.", ru: "Макет в CMYK, малый формат 300 DPI, большой 72-150 DPI. Вылеты 2-5 мм, важный текст не ближе 3-5 мм к краю.", en: "Artwork in CMYK, 300 DPI for small formats, 72-150 DPI for large ones. Bleed 2-5 mm, key text at least 3-5 mm from the edge."}
+prompt:
+  uz: "Sen tajribali grafik dizaynersan. {company} kompaniyasi uchun quyidagi buyurtma bo'yicha 3 xil dizayn g'oyasini taklif qil (kompozitsiya, ranglar, shrift), keyin eng yaxshisini batafsil tasvirla.\nMahsulot: {product}\nIzoh: {other}\nQayerda: {use}\nO'lcham: {size}\nMatn: {text}\nRanglar va uslub: {colors}\nNamuna: {refs}\nMuddat: {deadline}"
+  ru: "Ты опытный графический дизайнер. Для компании {company} предложи 3 идеи дизайна (композиция, цвета, шрифт) по заказу ниже, затем подробно опиши лучшую.\nПродукт: {product}\nПояснение: {other}\nГде: {use}\nРазмер: {size}\nТекст: {text}\nЦвета и стиль: {colors}\nПример: {refs}\nСрок: {deadline}"
+  en: "You are an experienced graphic designer. For {company}, suggest 3 design ideas (layout, colours, fonts) for the order below, then describe the best one in detail.\nProduct: {product}\nNotes: {other}\nUsed for: {use}\nSize: {size}\nText: {text}\nColours and style: {colors}\nReference: {refs}\nDeadline: {deadline}"

@@ -19,6 +19,7 @@ from . import prompts
 from .llm_errors import LLMQuotaError
 from .roles import COMMON_LIMITS, Role
 from .schemas import Language, _all_required
+from .skillpacks import skills_block
 
 if TYPE_CHECKING:
     from .core import Recruiter
@@ -88,6 +89,9 @@ def role_system(rec: "Recruiter", role: Role) -> str:
         parts.append(f"\n# Rolga xos savol-javoblar\n{role.faq.strip()}")
     if role.greeting.strip():
         parts.append(f"\n# Birinchi xabar\nSuhbatning birinchi javobida shu salomlashishga tayan: {role.greeting}")
+    packs = getattr(rec, "skillpacks", None)
+    if packs is not None:
+        parts.append(skills_block(packs.for_role(role.slug)))
     parts += [
         "\n# Qat'iy qoidalar\n" + _bullets(list(COMMON_LIMITS)),
         "- Suhbatdosh qaysi tilda va yozuvda yozsa (o'zbek lotin/kirill, rus, ingliz …), shu tilda javob ber.",
@@ -159,6 +163,11 @@ class RoleAgent:
             await self._handoff(chat, role, f"Suhbat uzun bo'ldi ({chat['turns']} ta javob) — davomini xodim olib "
                                             "borgani ma'qul")
             return None
+        # 2.9.0: APIsiz shablon (AI ishlamasa yoki shablon «always» bo'lsa) — savollarni birma-bir beradi
+        dialog = getattr(self.rec, "template_dialog", None)
+        if dialog is not None and await dialog.step(chat, role):
+            out = [m["text"] for m in rc.messages(chat_id, limit=3) if m["direction"] == "out"]
+            return out[-1] if out else None
         done = [i["title"] for i in rc.items(chat_id=chat_id)]
         others = self._others(role) if _hop == 0 else []
         state = (f"Javoblar soni: {chat['turns']} / {role.max_turns}. "

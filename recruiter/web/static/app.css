@@ -485,3 +485,16 @@ table.pv-t code{font-family:var(--mono);font-size:12.5px}
 .seg.sm button{padding:4px 9px;font-size:12.5px}
 textarea.mono{line-height:1.5}
 @media (max-width:980px){.role-split{grid-template-columns:300px 1fr}}
+
+/* ---- Skillar (3.0 faza 3a) ---- */
+.sk-tabs{flex-wrap:wrap;align-self:flex-start;max-width:100%}
+.sk-text{white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto;margin:0;padding:12px 14px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r);font-family:var(--mono);font-size:12.5px;line-height:1.55}
+.sk-form{max-height:min(66vh,640px);overflow:auto;padding-right:4px}
+.sk-q .req{color:var(--bad);margin-left:2px}
+.sk-err{color:var(--bad);font-size:12.5px}
+.sk-q.has-err input,.sk-q.has-err select,.sk-q.has-err textarea{border-color:var(--bad)}
+.sk-issues{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.sk-issues li{padding:8px 12px;border-radius:var(--r);background:var(--panel-2);border-left:3px solid var(--line-2)}
+.sk-issues li.fail{border-left-color:var(--bad);background:var(--bad-bg)}
+.sk-issues li.warn{border-left-color:var(--warn);background:var(--warn-bg)}
+.sk-run .card-b{gap:6px}

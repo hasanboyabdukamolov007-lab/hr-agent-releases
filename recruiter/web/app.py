@@ -36,6 +36,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
+from . import skills_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -1181,6 +1182,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     def role_chat_delete(chat_id: int, agent: Agent = Depends(agent_of)) -> dict:
         rec = agent.rec
         role_chat_or_404(rec, chat_id)
+        rec.skillpacks_runs.delete_for_chat(chat_id)   # shablon natijalari (shaxsiy ma'lumot) ham
         rec.role_chats.delete_chat(chat_id)
         return {"ok": True}
 
@@ -1196,6 +1198,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if not agent.rec.role_chats.set_item_status(item_id, body.status):
             raise HTTPException(404, "not_found")
         return {"ok": True}
+
+    skills_api.register(app, agent_of=agent_of, current_user=current_user, admin_only=admin_only)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")

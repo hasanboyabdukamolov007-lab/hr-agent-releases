@@ -250,7 +250,7 @@ function renderAuth() {
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
   ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
-  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["settings", "gear", "nav.settings"],
+  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"],
 ];
 async function startShell() {
   try { S.me = await api("/api/me"); } catch (e) {
@@ -326,7 +326,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, settings: pageSettings})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -1875,6 +1875,351 @@ async function roleItemsTab() {
 
 // ------------------------------------------------------------------ sozlamalar
 const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "screening", "interface", "users", "account"];
+// ------------------------------------------------------------------ skillar (2.9.0)
+// Skill = rolga qo'shimcha ish usuli (Claude formati: SKILL.md). Shablonli skill AI'siz ham ishlaydi.
+const SK_TABS = ["skills", "runs", "plugins", "check"];
+const isAdmin = () => ((S.me && S.me.user) || S.user || {}).role === "admin";
+const fileB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+function pickFile(accept) {
+  return new Promise((res) => {
+    const i = document.createElement("input");
+    i.type = "file"; i.accept = accept;
+    i.onchange = () => res(i.files[0] || null);
+    i.click();
+  });
+}
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+async function postDownload(path, body, fallback) {
+  let r;
+  try {
+    r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, credentials: "same-origin", body: JSON.stringify(body)});
+  } catch (e) { throw new ApiError(0, "network"); }
+  if (!r.ok) {
+    let d = "";
+    try { d = (await r.json()).detail; } catch (e) { d = String(r.status); }
+    throw new ApiError(r.status, d);
+  }
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(r.headers.get("content-disposition") || "");
+  saveBlob(await r.blob(), m ? decodeURIComponent(m[1]) : fallback);
+}
+const skRole = (slug) => slug === "*" ? t("sk.all_roles") : ((S.sk?.roles || []).find((r) => r.slug === slug)?.title || slug);
+const skSrc = (s) => { const k = "sk.src_" + s; return t(k) === k ? s : t(k); };
+const ic15 = (n) => icon(n).replace("<svg", '<svg width="15" height="15"');
+
+async function pageSkills() {
+  const tab = SK_TABS.includes(S.param) ? S.param : "skills";
+  const c = $("#content");
+  c.innerHTML = `<div class="col gap-lg"><div class="seg sk-tabs">${SK_TABS.map((k) => `<button data-sk="${k}" class="${k === tab ? "on" : ""}">${t("sk.tab_" + k)}</button>`).join("")}</div>
+    <div id="sk-body"><div class="empty">${t("common.loading")}</div></div></div>`;
+  $$("[data-sk]", c).forEach((b) => b.onclick = () => go(b.dataset.sk === "skills" ? "#/skills" : "#/skills/" + b.dataset.sk));
+  try {
+    S.sk = await api("/api/skillpacks?lang=" + S.lang);
+    await ({skills: skillsTab, runs: runsTab, plugins: pluginsTab, check: checkTab})[tab]();
+  } catch (e) { if (e.status !== 401) $("#sk-body").innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; }
+}
+
+// ---- 1) Skillar ro'yxati
+function skillsTab() {
+  const D = S.sk;
+  $("#sk-body").innerHTML = `<div class="col gap-lg">
+    <div class="notice small">${t("sk.explain")}</div>
+    ${D.ai ? "" : `<div class="notice warn small">${t("sk.no_ai")}</div>`}
+    <div class="row between wrap"><div class="row wrap"><button class="btn primary" id="sk-up">${ic15("plus")} ${t("sk.upload")}</button>
+      <span class="hint small faint">${t("sk.upload_hint")}</span></div><span class="faint small">${t("sk.count", {n: D.skills.length})}</span></div>
+    <div class="vacs roles-grid">${D.skills.map(skillCard).join("") || `<div class="empty">${t("sk.none")}</div>`}</div></div>`;
+  $("#sk-up").onclick = (e) => skillUpload(e.currentTarget);
+  $$(".sk-card").forEach((el) => {
+    const s = D.skills.find((x) => x.slug === el.dataset.slug);
+    const sw = $("[data-on]", el);
+    if (sw) sw.onchange = async (e) => {
+      const want = e.target.checked;
+      if (!await act(null, () => api(`/api/skillpacks/${encodeURIComponent(s.slug)}/enabled`, {body: {enabled: want}}), t(want ? "sk.enabled_toast" : "sk.disabled_toast"))) e.target.checked = !want;
+      else s.enabled = want;
+    };
+    $$("[data-sa]", el).forEach((b) => b.onclick = (e) => skillAction(s, b.dataset.sa, e.currentTarget));
+  });
+}
+function skillCard(s) {
+  const tpl = s.template;
+  const badges = `<span class="badge ${s.source === "builtin" ? "info" : ""}">${esc(skSrc(s.source))}</span>`
+    + (tpl ? `<span class="badge acc">${t("sk.mode_template")}</span>` : `<span class="badge">${t("sk.mode_api")}</span>`);
+  const roles = s.roles.length ? s.roles.map(skRole).join(", ") : t("sk.no_roles");
+  const admin = isAdmin();
+  return `<div class="card role-card sk-card ${s.enabled ? "" : "off"}" data-slug="${esc(s.slug)}"><div class="card-b col">
+    <div class="row between"><b class="grow ellipsis" title="${esc(s.name)}">${esc(s.name)}</b>${badges}
+      ${s.approved ? `<span class="switch" title="${t(s.enabled ? "sk.turn_off" : "sk.turn_on")}"><input type="checkbox" data-on ${s.enabled ? "checked" : ""}><span></span></span>` : ""}</div>
+    <div class="small muted role-goal">${esc(s.description || "—")}</div>
+    ${s.approved ? "" : `<div class="notice warn small">${t(admin ? "sk.pending_admin" : "sk.pending")}${s.scripts.length ? " " + t("sk.scripts", {n: s.scripts.length}) : ""}</div>`}
+    ${tpl ? `<div class="small">${esc(t("sk.tpl_line", {n: tpl.questions, fmt: tpl.format.toUpperCase()}))} · <span class="muted">${t("sk.chat_" + tpl.use_in_chat)}</span></div>` : ""}
+    <div class="small"><span class="muted">${t("sk.roles")}:</span> ${esc(roles)}</div>
+    <div class="row wrap">
+      ${tpl && s.approved ? `<button class="btn sm primary" data-sa="fill">${t("sk.fill")}</button>` : ""}
+      <button class="btn sm" data-sa="view">${t("sk.view")}</button>
+      <button class="btn sm" data-sa="roles">${t("sk.roles_btn")}</button>
+      <a class="btn sm ghost" href="/api/skillpacks/${encodeURIComponent(s.slug)}/export" download>${t("sk.export")}</a>
+      ${!s.approved && admin ? `<button class="btn sm primary" data-sa="approve">${t("sk.approve")}</button>` : ""}
+      ${admin ? (s.source === "builtin" ? `<button class="btn sm ghost" data-sa="reset">${t("roles.reset")}</button>` : `<button class="btn sm ghost bad" data-sa="delete">${t("common.delete")}</button>`) : ""}
+    </div></div></div>`;
+}
+async function skillAction(s, a, btn) {
+  const slug = encodeURIComponent(s.slug);
+  if (a === "view") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillViewer(full); return; }
+  if (a === "fill") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillForm(full); return; }
+  if (a === "roles") return skillRoles(s);
+  if (a === "approve") {
+    if (!await confirmBox(esc(t("sk.approve_q", {name: s.name})) + (s.scripts.length ? `<br><br><span class="small">${esc(t("sk.scripts", {n: s.scripts.length}))}</span>` : ""), t("sk.approve"))) return;
+    if (await act(btn, () => api(`/api/skillpacks/${slug}/approve`, {body: {}}), t("sk.approved"))) pageSkills();
+    return;
+  }
+  const reset = a === "reset";
+  if (!await confirmBox(esc(t(reset ? "sk.reset_q" : "sk.delete_q", {name: s.name})), reset ? t("roles.reset") : t("common.delete"), !reset)) return;
+  if (await act(btn, () => api(`/api/skillpacks/${slug}`, {method: "DELETE"}), t(reset ? "roles.reset_done" : "sk.deleted"))) pageSkills();
+}
+async function skillUpload(btn) {
+  const f = await pickFile(".zip,application/zip");
+  if (!f) return;
+  if (f.size > 20 * 1024 * 1024) return toast(t("sk.too_big"), "bad");
+  const res = await act(btn, async () => api("/api/skillpacks", {body: {name: f.name, data_b64: await fileB64(f)}}));
+  if (!res) return;
+  const notes = [];
+  if (res.renamed?.length) notes.push(t("sk.renamed", {n: res.renamed.length}));
+  if (res.skipped?.length) notes.push(t("sk.skipped", {n: res.skipped.length, files: res.skipped.slice(0, 5).join(", ")}));
+  toast(t("sk.uploaded", {name: res.skill.name}) + (notes.length ? " " + notes.join(" ") : ""), "ok");
+  pageSkills();
+}
+function skillViewer(s) {
+  const files = s.files.map((f) => `<span class="chip">${esc(f)}</span>`).join("");
+  modal(esc(s.name), `<div class="col gap">
+    ${s.template_error ? `<div class="notice bad small">${t("sk.tpl_broken")}</div>` : ""}
+    ${s.scripts.length ? `<div class="notice warn small">${esc(t("sk.scripts", {n: s.scripts.length}))}</div>` : ""}
+    <div class="small muted">${esc(s.description || "")}</div>
+    <pre class="sk-text">${esc(s.body || "")}</pre>
+    <div class="small"><b>${t("sk.files")}</b></div><div class="chips">${files || "—"}</div></div>`,
+  `<button class="btn" data-close>${t("common.close")}</button>`, "wide");
+}
+function skillRoles(s) {
+  const roles = (S.sk.roles || []).filter((r) => !r.hr);
+  const all = s.roles.includes("*");
+  const m = modal(esc(t("sk.roles_title", {name: s.name})), `<div class="col gap">
+    <div class="small muted">${t("sk.roles_hint")}</div>
+    <label class="row"><input type="checkbox" id="skr-all" ${all ? "checked" : ""}> <b>${t("sk.all_roles")}</b></label>
+    <div class="col" id="skr-list">${roles.map((r) => `<label class="row"><input type="checkbox" data-r="${esc(r.slug)}" ${all || s.roles.includes(r.slug) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(r.title)}${r.enabled ? "" : ` <span class="faint small">(${t("sk.role_off")})</span>`}</label>`).join("") || `<div class="empty">${t("sk.no_roles")}</div>`}</div></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="skr-save">${t("common.save")}</button>`);
+  $("#skr-all", m).onchange = (e) => $$("[data-r]", m).forEach((c) => { c.disabled = e.target.checked; if (e.target.checked) c.checked = true; });
+  $("#skr-save", m).onclick = async (e) => {
+    const picked = $("#skr-all", m).checked ? ["*"] : $$("[data-r]", m).filter((c) => c.checked).map((c) => c.dataset.r);
+    if (await act(e.currentTarget, () => api(`/api/skillpacks/${encodeURIComponent(s.slug)}/roles`, {body: {roles: picked}}), t("common.saved"))) { closeModal(); pageSkills(); }
+  };
+}
+
+// ---- shablon formasi (AI'siz hujjat)
+function skWhen(q, vals) {
+  return Object.entries(q.when || {}).every(([k, want]) => (Array.isArray(want) ? want : [want]).map(String).includes(String(vals[k] ?? "")));
+}
+function skField(q) {
+  const id = `skq-${q.id}`, req = q.required ? ' <span class="req">*</span>' : "";
+  const hint = q.hint ? `<span class="hint">${esc(q.hint)}</span>` : "";
+  let input;
+  if (q.type === "choice") input = `<select class="input" id="${id}" data-q="${q.id}"><option value="">${t("sk.pick")}</option>${q.options.map((o) => opt(o.value, o.label)).join("")}</select>`;
+  else if (q.type === "yesno") input = `<select class="input" id="${id}" data-q="${q.id}"><option value="">${t("sk.pick")}</option>${opt("yes", t("common.yes"))}${opt("no", t("common.no"))}</select>`;
+  else if (q.type === "long") input = `<textarea class="input" rows="3" id="${id}" data-q="${q.id}"></textarea>`;
+  else {
+    const type = {number: "number", email: "email", date: "date", phone: "tel"}[q.type] || "text";
+    const lim = q.type === "number" ? `${q.min != null ? ` min="${q.min}"` : ""}${q.max != null ? ` max="${q.max}"` : ""} step="any"` : "";
+    input = `<input class="input" type="${type}" id="${id}" data-q="${q.id}"${lim}>`;
+  }
+  const unit = q.unit ? ` <span class="faint">(${esc(q.unit)})</span>` : "";
+  return `<label class="f sk-q" data-wrap="${q.id}">${esc(q.ask)}${unit}${req}${input}${hint}<span class="sk-err hidden" data-err="${q.id}"></span></label>`;
+}
+function skillForm(s) {
+  const F = s.form;
+  if (!F) return toast(t("err.no_template"), "bad");
+  const m = modal(esc(F.title || s.name), `<div class="col gap sk-form">
+    ${F.intro ? `<div class="notice small">${nl2br(F.intro)}</div>` : ""}
+    ${F.questions.map(skField).join("")}</div>`,
+  `<span class="grow faint small">${t("sk.form_fmt", {fmt: (F.format || "").toUpperCase()})}</span><button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="skf-go">${t("sk.make_doc")}</button>`, "wide");
+  const vals = () => Object.fromEntries($$("[data-q]", m).filter((el) => !el.closest(".hidden")).map((el) => [el.dataset.q, el.value.trim()]));
+  const sync = () => {   // shartli savollar: oldingi javobga qarab ko'rinadi
+    const v = Object.fromEntries($$("[data-q]", m).map((el) => [el.dataset.q, el.value.trim()]));
+    F.questions.forEach((q) => { const w = $(`[data-wrap="${q.id}"]`, m); if (w) w.classList.toggle("hidden", !skWhen(q, v)); });
+  };
+  $$("[data-q]", m).forEach((el) => { el.addEventListener("change", sync); el.addEventListener("input", sync); });
+  sync();
+  $("#skf-go", m).onclick = async (e) => {
+    $$("[data-err]", m).forEach((x) => { x.classList.add("hidden"); x.textContent = ""; x.closest("label").classList.remove("has-err"); });
+    const r = await act(e.currentTarget, () => api("/api/skill-runs", {body: {skill: s.slug, answers: vals(), lang: S.lang}}));
+    if (!r) return;
+    if (!r.ok) {
+      let first = null;
+      Object.entries(r.errors || {}).forEach(([k, msg]) => {
+        const x = $(`[data-err="${k}"]`, m);
+        if (x) { x.textContent = msg; x.classList.remove("hidden"); x.closest("label").classList.add("has-err"); first = first || x; }
+      });
+      if (first) first.closest("label").scrollIntoView({block: "center", behavior: "smooth"});
+      return toast(t("sk.fix_errors"), "bad");
+    }
+    closeModal();
+    runResult(r.run);
+  };
+}
+function handoffBtns(run) {
+  return (S.sk?.handoff || []).map((h) => `<button class="btn sm" data-ho="${esc(h.target)}">${ic15("send")} ${esc(h.name)}</button>`).join("");
+}
+function bindHandoff(root, run) {
+  $$("[data-ho]", root).forEach((b) => b.onclick = async (e) => {
+    const w = window.open("about:blank", "_blank");   // brauzer bloklamasligi uchun oyna bosish paytida ochiladi
+    const r = await act(e.currentTarget, () => api(`/api/skill-runs/${run.id}/handoff`, {body: {target: b.dataset.ho}}));
+    if (!r) { if (w) w.close(); return; }
+    if (r.copy) {
+      let ok = false;
+      try { await navigator.clipboard.writeText(r.prompt); ok = true; } catch (err) { ok = false; }
+      toast(ok ? t("sk.copied_paste", {name: r.name}) : t("sk.copy_failed"), ok ? "ok" : "bad");
+      if (!ok) skPromptBox(r.prompt);
+    } else toast(t("sk.opened_send", {name: r.name}), "ok");
+    if (w) { w.opener = null; w.location.href = r.url; } else window.open(r.url, "_blank", "noopener");
+  });
+}
+function skPromptBox(prompt) {
+  const m = modal(t("sk.prompt"), `<textarea class="input" rows="12" readonly id="skp">${esc(prompt)}</textarea>`, `<button class="btn primary" data-close>${t("common.close")}</button>`, "wide");
+  const ta = $("#skp", m); ta.focus(); ta.select();
+}
+function runResult(run) {
+  const m = modal(t("sk.result_title"), `<div class="col gap">
+    <div class="notice ok small">${esc(t("sk.doc_ready", {name: run.title || run.skill_name}))}</div>
+    ${run.summary ? `<pre class="sk-text">${esc(run.summary)}</pre>` : ""}
+    <div class="row wrap">${run.has_file ? `<a class="btn primary sm" href="/api/skill-runs/${run.id}/download" download>${ic15("dl")} ${t("sk.download")}</a>` : ""}</div>
+    ${run.prompt ? `<div class="small"><b>${t("sk.handoff")}</b><div class="hint">${t("sk.handoff_hint")}</div></div><div class="row wrap">${handoffBtns(run)}</div>` : ""}</div>`,
+  `<a class="btn" href="#/skills/runs" data-close>${t("sk.all_results")}</a><button class="btn primary" data-close>${t("common.close")}</button>`);
+  bindHandoff(m, run);
+}
+
+// ---- 2) Natijalar
+async function runsTab() {
+  const {runs} = await api("/api/skill-runs");
+  const stat = (s) => `<span class="badge ${s === "done" ? "ok" : s === "active" ? "info" : ""}">${t("sk.st_" + s) === "sk.st_" + s ? esc(s) : t("sk.st_" + s)}</span>`;
+  $("#sk-body").innerHTML = `<div class="col gap-lg"><div class="notice small">${t("sk.runs_explain")}</div>
+    ${runs.length ? `<div class="col gap">${runs.map((r) => `<div class="card sk-run" data-id="${r.id}"><div class="card-b col">
+      <div class="row between wrap"><b class="grow">${esc(r.title || r.skill_name)}</b>${stat(r.status)}<span class="faint small">${fmtFull(r.created_at)}</span></div>
+      <div class="small muted">${esc(r.skill_name)}${r.chat_id ? " · " + t("sk.from_chat") : " · " + t("sk.from_panel")}</div>
+      ${r.summary ? `<details class="more"><summary class="small">${t("sk.summary")}</summary><pre class="sk-text">${esc(r.summary)}</pre></details>` : ""}
+      <div class="row wrap">${r.has_file ? `<a class="btn sm primary" href="/api/skill-runs/${r.id}/download" download>${ic15("dl")} ${t("sk.download")}</a>` : ""}
+        ${r.prompt ? handoffBtns(r) : ""}<button class="btn sm ghost bad" data-del>${t("common.delete")}</button></div></div></div>`).join("")}</div>`
+      : `<div class="empty">${t("sk.no_runs")}</div>`}</div>`;
+  $$(".sk-run").forEach((el) => {
+    const r = runs.find((x) => String(x.id) === el.dataset.id);
+    bindHandoff(el, r);
+    $("[data-del]", el).onclick = async (e) => {
+      if (!await confirmBox(esc(t("sk.run_delete_q")), t("common.delete"), true)) return;
+      if (await act(e.currentTarget, () => api(`/api/skill-runs/${r.id}`, {method: "DELETE"}), t("sk.deleted"))) runsTab();
+    };
+  });
+}
+
+// ---- 3) Plaginlar (rollar + skillar bitta faylda)
+function pluginsTab() {
+  const D = S.sk;
+  const roles = D.roles.filter((r) => !r.hr), skills = D.skills.filter((s) => s.approved);
+  $("#sk-body").innerHTML = `<div class="col gap-lg"><div class="notice small">${t("pl.explain", {ext: D.plugin_ext})}</div>
+    <div class="card"><div class="card-h"><h2 class="grow">${t("pl.import")}</h2></div><div class="card-b col">
+      <div class="row wrap"><button class="btn primary" id="pl-pick">${ic15("plus")} ${t("pl.pick")}</button><span class="hint small faint">${t("pl.import_hint")}</span></div>
+      <div id="pl-report"></div></div></div>
+    <div class="card"><div class="card-h"><h2 class="grow">${t("pl.export")}</h2></div><div class="card-b col">
+      <div class="grid2"><label class="f">${t("pl.name")}<input class="input" id="pl-name" maxlength="80" placeholder="${t("pl.name_ph")}"></label>
+        <label class="f">${t("pl.author")}<input class="input" id="pl-author" maxlength="120" value="${esc(S.me?.company || "")}"></label></div>
+      <label class="f">${t("pl.desc")}<input class="input" id="pl-desc" maxlength="500"></label>
+      <div class="grid2"><div class="col"><b class="small">${t("pl.roles")}</b>${roles.map((r) => `<label class="row small"><input type="checkbox" data-pr="${esc(r.slug)}"> ${esc(r.title)}</label>`).join("") || `<span class="faint small">—</span>`}</div>
+        <div class="col"><b class="small">${t("pl.skills")}</b>${skills.map((s) => `<label class="row small"><input type="checkbox" data-ps="${esc(s.slug)}"> ${esc(s.name)}</label>`).join("") || `<span class="faint small">—</span>`}</div></div>
+      <div class="row"><button class="btn primary sm" id="pl-make">${ic15("dl")} ${t("pl.make")}</button></div></div></div></div>`;
+  $("#pl-make").onclick = (e) => act(e.currentTarget, () => postDownload("/api/plugins/export", {
+    name: $("#pl-name").value.trim(), author: $("#pl-author").value.trim(), description: $("#pl-desc").value.trim(),
+    roles: $$("[data-pr]").filter((c) => c.checked).map((c) => c.dataset.pr), skills: $$("[data-ps]").filter((c) => c.checked).map((c) => c.dataset.ps),
+  }, "plagin" + D.plugin_ext), t("pl.made"));
+  $("#pl-pick").onclick = async (e) => {
+    const f = await pickFile(D.plugin_ext + ",.zip");
+    if (!f) return;
+    const btn = e.currentTarget;
+    const body = {name: f.name, data_b64: await fileB64(f)};
+    const rep = await act(btn, () => api("/api/plugins/import", {body}));
+    if (rep) pluginReport(rep, body);
+  };
+}
+function pluginReport(rep, body) {
+  const p = rep.plugin || {};
+  const line = (x, kind) => `<li>${esc(kind === "role" ? x.title || x.slug : x.slug)}${x.renamed ? ` <span class="faint">→ ${esc(x.as)}</span>` : ""}${x.skipped ? ` <span class="badge warn">${t("pl.skipped")}</span>` : ""}${x.template ? ` <span class="badge acc">${t("sk.mode_template")}</span>` : ""}${x.scripts?.length ? ` <span class="badge warn">${esc(t("sk.scripts", {n: x.scripts.length}))}</span>` : ""}</li>`;
+  const warn = (rep.warnings || []).map((w) => `<li>${esc(t("pl.w_" + w) === "pl.w_" + w ? w : t("pl.w_" + w))}</li>`).join("");
+  $("#pl-report").innerHTML = `<div class="col gap">
+    <div class="${rep.applied ? "notice ok" : "notice"} small"><b>${esc(p.name || "")}</b> ${esc(p.version || "")}${p.author ? " · " + esc(p.author) : ""}${p.description ? `<br>${esc(p.description)}` : ""}</div>
+    <div class="grid2"><div><b class="small">${t("pl.roles")}</b><ul class="small">${(rep.roles || []).map((x) => line(x, "role")).join("") || "<li>—</li>"}</ul></div>
+      <div><b class="small">${t("pl.skills")}</b><ul class="small">${(rep.skills || []).map((x) => line(x, "skill")).join("") || "<li>—</li>"}</ul></div></div>
+    ${warn ? `<div class="notice warn small"><ul>${warn}</ul></div>` : ""}
+    ${rep.applied ? `<div class="notice ok small">${t("pl.applied")}</div>` : isAdmin() ? `<div class="row"><button class="btn primary sm" id="pl-apply">${t("pl.install")}</button><span class="hint small faint">${t("pl.install_hint")}</span></div>` : `<div class="notice small">${t("pl.need_admin")}</div>`}</div>`;
+  const ap = $("#pl-apply");
+  if (ap) ap.onclick = async (e) => {
+    const r = await act(e.currentTarget, () => api("/api/plugins/import", {body: {...body, apply: true}}), t("pl.applied_toast"));
+    if (r) { S.sk = await api("/api/skillpacks?lang=" + S.lang); pluginReport(r, body); }
+  };
+}
+
+// ---- 4) Fayl tekshirish (maket chop etishga yoki internetga yaroqlimi)
+const IMG_PRESETS = [
+  ["vizitka", "mm", 90, 50, 2], ["a4", "mm", 210, 297, 3], ["a5", "mm", 148, 210, 3], ["a3", "mm", 297, 420, 3],
+  ["flayer", "mm", 100, 210, 2], ["banner", "mm", 3000, 6000, 0], ["post", "px", 1080, 1350], ["story", "px", 1080, 1920], ["square", "px", 1080, 1080],
+];
+function checkTab() {
+  $("#sk-body").innerHTML = `<div class="col gap-lg"><div class="notice small">${t("img.explain")}</div>
+    <div class="card"><div class="card-b col">
+      <label class="f">${t("img.preset")}<select class="input" id="ic-pre">${opt("", t("img.custom"))}${IMG_PRESETS.map((p) => opt(p[0], t("img.p_" + p[0]))).join("")}</select></label>
+      <div class="seg sm" id="ic-mode"><button data-m="mm" class="on">${t("img.print")}</button><button data-m="px">${t("img.screen")}</button></div>
+      <div class="grid2" id="ic-mm"><label class="f">${t("img.w_mm")}<input class="input" type="number" min="1" id="ic-wmm"></label><label class="f">${t("img.h_mm")}<input class="input" type="number" min="1" id="ic-hmm"></label>
+        <label class="f">${t("img.bleed")}<input class="input" type="number" min="0" max="50" value="0" id="ic-bleed"><span class="hint">${t("img.bleed_hint")}</span></label>
+        <label class="f">${t("img.dpi")}<input class="input" type="number" min="30" max="1200" value="300" id="ic-dpi"><span class="hint">${t("img.dpi_hint")}</span></label></div>
+      <div class="grid2 hidden" id="ic-px"><label class="f">${t("img.w_px")}<input class="input" type="number" min="1" id="ic-wpx"></label><label class="f">${t("img.h_px")}<input class="input" type="number" min="1" id="ic-hpx"></label></div>
+      <div class="row"><button class="btn primary" id="ic-go">${ic15("search")} ${t("img.pick")}</button><span class="hint small faint">${t("img.pick_hint")}</span></div>
+      <div id="ic-res"></div></div></div></div>`;
+  let mode = "mm";
+  const setMode = (md) => { mode = md; $$("#ic-mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === md)); $("#ic-mm").classList.toggle("hidden", md !== "mm"); $("#ic-px").classList.toggle("hidden", md !== "px"); };
+  $$("#ic-mode button").forEach((b) => b.onclick = () => setMode(b.dataset.m));
+  $("#ic-pre").onchange = (e) => {
+    const p = IMG_PRESETS.find((x) => x[0] === e.target.value);
+    if (!p) return;
+    setMode(p[1]);
+    if (p[1] === "mm") { $("#ic-wmm").value = p[2]; $("#ic-hmm").value = p[3]; $("#ic-bleed").value = p[4]; $("#ic-dpi").value = p[2] >= 1000 ? 100 : 300; }
+    else { $("#ic-wpx").value = p[2]; $("#ic-hpx").value = p[3]; }
+  };
+  $("#ic-go").onclick = async (e) => {
+    const num = (id) => +$(id).value || 0;
+    const target = mode === "mm" ? {width_mm: num("#ic-wmm"), height_mm: num("#ic-hmm"), bleed_mm: num("#ic-bleed"), min_dpi: num("#ic-dpi") || 300}
+      : {width_px: num("#ic-wpx"), height_px: num("#ic-hpx")};
+    if (mode === "mm" ? !(target.width_mm && target.height_mm) : !(target.width_px && target.height_px)) return toast(t("err.img_no_target"), "bad");
+    const f = await pickFile("image/*,.tif,.tiff");
+    if (!f) return;
+    if (f.size > 40 * 1024 * 1024) return toast(t("err.img_too_big"), "bad");
+    const btn = e.currentTarget;
+    const r = await act(btn, async () => api("/api/skill-tools/image-check", {body: {name: f.name, data_b64: await fileB64(f), ...target}}));
+    if (r) imgResult(r, f.name);
+  };
+}
+function imgResult(r, name) {
+  const lvl = {ok: ["ok", "img.lvl_ok"], warn: ["warn", "img.lvl_warn"], fail: ["bad", "img.lvl_fail"]}[r.level] || ["", r.level];
+  const facts = [[t("img.f_file"), name], [t("img.f_format"), r.format], [t("img.f_px"), `${r.width_px} × ${r.height_px} px`], [t("img.f_mode"), r.mode]];
+  if (r.dpi_meta) facts.push([t("img.f_dpi_meta"), r.dpi_meta]);
+  if (r.effective_dpi) facts.push([t("img.f_eff_dpi"), r.effective_dpi]);
+  if (r.need_px) facts.push([t("img.f_need"), `${r.need_px[0]} × ${r.need_px[1]} px`]);
+  const issue = (i) => {
+    const k = "img.i_" + i.code;
+    return `<li class="${i.level === "fail" ? "fail" : "warn"}"><span class="badge ${i.level === "fail" ? "bad" : "warn"}">${t(i.level === "fail" ? "img.lvl_fail_s" : "img.lvl_warn_s")}</span> ${esc(t(k, i.params || {}) === k ? i.code : t(k, i.params || {}))}</li>`;
+  };
+  $("#ic-res").innerHTML = `<div class="col gap"><div class="notice ${lvl[0]}"><b>${t(lvl[1])}</b></div>
+    <div class="cost-rows">${facts.map(([k, v]) => `<div class="cost-row"><span class="grow">${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>
+    ${r.issues.length ? `<ul class="sk-issues">${r.issues.map(issue).join("")}</ul>` : ""}
+    <div class="small faint">${t("img.note")}</div></div>`;
+}
+
 async function pageSettings() {
   const tab = SET_TABS.includes(S.param) ? S.param : "ai";
   S.settingsTab = tab;
