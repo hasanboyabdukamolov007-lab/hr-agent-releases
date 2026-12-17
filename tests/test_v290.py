@@ -705,5 +705,5 @@ def test_to_cyrillic_matches_panel_js():
     script = ("const {toCyrillic} = require(process.argv[1]);"
               "process.stdout.write(JSON.stringify(JSON.parse(process.argv[2]).map(toCyrillic)));")
     out = subprocess.run(["node", "-e", script, str(js), json.dumps(SAMPLES)], capture_output=True, text=True,
-                         timeout=30, check=True).stdout
+                         encoding="utf-8", timeout=30, check=True).stdout  # Windows: cp1252 emas
     assert json.loads(out) == [to_cyrillic(s) for s in SAMPLES]
