@@ -1,0 +1,74 @@
+title: {uz: Tijorat taklifi, ru: Коммерческое предложение, en: Commercial offer}
+audience: manager
+use_in_chat: never
+record: lead
+calc: offer_total
+questions:
+  - id: client
+    ask: {uz: "Mijoz (kompaniya yoki ism)", ru: "Клиент (компания или имя)", en: "Client (company or name)"}
+  - id: item
+    type: long
+    ask: {uz: "Mahsulot yoki xizmat", ru: "Товар или услуга", en: "Product or service"}
+  - id: quantity
+    type: number
+    min: 0.01
+    ask: {uz: "Miqdor", ru: "Количество", en: "Quantity"}
+  - id: unit
+    required: false
+    ask: {uz: "O'lchov birligi (dona, m², komplekt)", ru: "Единица (шт, м², комплект)", en: "Unit (pcs, m², set)"}
+  - id: unit_price
+    type: number
+    min: 0
+    unit: "so'm"
+    ask: {uz: "Birlik narxi (so'm)", ru: "Цена за единицу (сум)", en: "Unit price (UZS)"}
+  - id: discount_pct
+    type: number
+    required: false
+    min: 0
+    max: 100
+    unit: "%"
+    ask: {uz: "Chegirma, %", ru: "Скидка, %", en: "Discount, %"}
+  - id: vat_pct
+    type: number
+    required: false
+    min: 0
+    max: 100
+    unit: "%"
+    ask: {uz: "QQS, % (bo'lmasa bo'sh qoldiring)", ru: "НДС, % (если нет, оставьте пустым)", en: "VAT, % (leave empty if none)"}
+  - id: delivery
+    required: false
+    ask: {uz: "Tayyorlash yoki yetkazish muddati", ru: "Срок изготовления или доставки", en: "Production or delivery time"}
+  - id: valid_days
+    type: number
+    required: false
+    min: 1
+    max: 365
+    ask: {uz: "Taklif necha kun amal qiladi?", ru: "Сколько дней действует предложение?", en: "How many days is the offer valid?"}
+  - id: contact
+    required: false
+    ask: {uz: "Mas'ul menejer va telefon", ru: "Ответственный менеджер и телефон", en: "Responsible manager and phone"}
+document:
+  format: docx
+  filename: "Taklif-{client}-{date}"
+  title: {uz: "Tijorat taklifi", ru: "Коммерческое предложение", en: "Commercial offer"}
+  sections:
+    - text: {uz: "Hurmatli {client}! {company} sizga quyidagi taklifni beradi.", ru: "Уважаемый(ая) {client}! {company} предлагает вам следующее.", en: "Dear {client}, {company} is pleased to offer the following."}
+    - heading: {uz: Taklif, ru: Предложение, en: Offer}
+      rows:
+        - [{uz: "Mahsulot yoki xizmat", ru: "Товар или услуга", en: "Product or service"}, "{item}"]
+        - [{uz: Miqdor, ru: Количество, en: Quantity}, "{quantity} {unit}"]
+        - [{uz: "Birlik narxi", ru: "Цена за единицу", en: "Unit price"}, "{unit_price}"]
+        - [{uz: "Summa", ru: "Сумма", en: "Subtotal"}, "{calc.subtotal} so'm"]
+        - [{uz: "Chegirma", ru: "Скидка", en: "Discount"}, "{discount_pct} ({calc.discount_sum} so'm)"]
+        - [{uz: "QQS", ru: "НДС", en: "VAT"}, "{vat_pct} ({calc.vat_sum} so'm)"]
+        - [{uz: "Jami", ru: "Итого", en: "Total"}, "{calc.total} so'm"]
+    - heading: {uz: Shartlar, ru: Условия, en: Terms}
+      rows:
+        - [{uz: "Muddat", ru: "Срок", en: "Lead time"}, "{delivery}"]
+        - [{uz: "Taklif amal qiladi (kun)", ru: "Предложение действует (дней)", en: "Offer valid (days)"}, "{valid_days}"]
+        - [{uz: "Bog'lanish", ru: "Контакт", en: "Contact"}, "{contact}"]
+    - text: {uz: "Sana: {date}", ru: "Дата: {date}", en: "Date: {date}"}
+prompt:
+  uz: "{company} nomidan {client} uchun tijorat taklifi xatini yozib ber: qisqa, ishonchli, professional. Mahsulot: {item}. Miqdor: {quantity} {unit}. Jami: {calc.total} so'm (chegirma {discount_pct}, QQS {vat_pct}). Muddat: {delivery}. Raqamlarni o'zgartirma."
+  ru: "Напиши от имени {company} письмо с коммерческим предложением для {client}: коротко, убедительно, профессионально. Товар: {item}. Количество: {quantity} {unit}. Итого: {calc.total} сум (скидка {discount_pct}, НДС {vat_pct}). Срок: {delivery}. Цифры не меняй."
+  en: "Write a short, persuasive, professional offer letter from {company} to {client}. Product: {item}. Quantity: {quantity} {unit}. Total: {calc.total} UZS (discount {discount_pct}, VAT {vat_pct}). Lead time: {delivery}. Do not change the numbers."

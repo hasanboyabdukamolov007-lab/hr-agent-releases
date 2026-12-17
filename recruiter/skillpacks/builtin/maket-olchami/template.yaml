@@ -1,0 +1,59 @@
+title:
+  uz: Maket o'lchami
+  ru: Размер макета
+  en: Artwork size
+audience: both
+use_in_chat: no_ai
+record: request
+intro:
+  uz: "Maket o'lchamini hisoblab beraman: millimetr va pikselda, vylet va xavfsiz zona bilan. 2-3 ta savol beraman."
+  ru: "Рассчитаю размер макета в миллиметрах и пикселях, с вылетами и безопасной зоной. Задам 2-3 вопроса."
+  en: "I'll work out the artwork size in millimetres and pixels, with bleed and safe zone. Just 2-3 questions."
+outro:
+  uz: "Tayyor! Sxemani fayl qilib yubordim. Savol bo'lsa, menejerimiz yordam beradi."
+  ru: "Готово! Схему отправил файлом. Если есть вопросы, поможет наш менеджер."
+  en: "Done! I've sent the layout scheme as a file. Our manager can help with any questions."
+calc: print_size
+questions:
+  - id: product
+    type: choice
+    ask: {uz: "Qaysi mahsulot uchun?", ru: "Для какого продукта?", en: "Which product is it for?"}
+    options:
+      - {value: vizitka, label: {uz: "Vizitka (90×50 mm)", ru: "Визитка (90×50 мм)", en: "Business card (90×50 mm)"}}
+      - {value: flayer_a5, label: {uz: "Flayer A5 (148×210 mm)", ru: "Флаер A5 (148×210 мм)", en: "Flyer A5 (148×210 mm)"}}
+      - {value: flayer_a4, label: {uz: "Flayer A4 (210×297 mm)", ru: "Флаер A4 (210×297 мм)", en: "Flyer A4 (210×297 mm)"}}
+      - {value: plakat_a2, label: {uz: "Plakat A2 (420×594 mm)", ru: "Плакат A2 (420×594 мм)", en: "Poster A2 (420×594 mm)"}}
+      - {value: rollup, label: {uz: "Roll-up (85×200 sm)", ru: "Ролл-ап (85×200 см)", en: "Roll-up (85×200 cm)"}}
+      - {value: billbord, label: {uz: "Billbord (6×3 m)", ru: "Билборд (6×3 м)", en: "Billboard (6×3 m)"}}
+      - {value: boshqa, label: {uz: "Boshqa o'lcham", ru: "Другой размер", en: "Another size"}}
+  - id: size
+    type: size
+    min: 10
+    max: 50000
+    when: {product: boshqa}
+    ask: {uz: "O'lchamni yozing (eni×bo'yi).", ru: "Напишите размер (ширина×высота).", en: "Type the size (width×height)."}
+    hint: {uz: "Masalan: 300x200 sm yoki 1200x800 mm.", ru: "Например: 300x200 см или 1200x800 мм.", en: "For example: 300x200 cm or 1200x800 mm."}
+  - id: distance
+    type: choice
+    when: {product: boshqa}
+    ask: {uz: "Qanday masofadan ko'riladi?", ru: "С какого расстояния будут смотреть?", en: "From how far will people see it?"}
+    options:
+      - {value: near, label: {uz: "Qo'lda ushlanadi (30 sm gacha)", ru: "В руках (до 30 см)", en: "Held in hand (up to 30 cm)"}}
+      - {value: mid, label: {uz: "Xona yoki vitrina (1-3 m)", ru: "Помещение или витрина (1-3 м)", en: "Room or shop window (1-3 m)"}}
+      - {value: far, label: {uz: "Ko'chada (5-20 m)", ru: "На улице (5-20 м)", en: "Street (5-20 m)"}}
+      - {value: very_far, label: {uz: "Uzoqdan (20 m dan ortiq)", ru: "Издалека (более 20 м)", en: "Far away (over 20 m)"}}
+document:
+  format: svg
+  filename: "maket-{calc.width_mm}x{calc.height_mm}mm"
+  title: {uz: "Maket sxemasi", ru: "Схема макета", en: "Artwork layout"}
+  sections:
+    - rows:
+        - [{uz: "Kesish o'lchami", ru: "Обрезной формат", en: "Trim size"}, "{calc.width_mm} × {calc.height_mm} mm"]
+        - [{uz: "Vylet bilan", ru: "С вылетами", en: "With bleed"}, "{calc.full_width_mm} × {calc.full_height_mm} mm ({calc.full_width_px} × {calc.full_height_px} px)"]
+        - [{uz: "Ruxsat (DPI)", ru: "Разрешение (DPI)", en: "Resolution (DPI)"}, "{calc.dpi}"]
+        - [{uz: "Xavfsiz zona", ru: "Безопасная зона", en: "Safe zone"}, "{calc.safe_mm} mm"]
+        - [{uz: "Rang rejimi", ru: "Цветовой режим", en: "Colour mode"}, "{calc.color}"]
+prompt:
+  uz: "Men {calc.width_mm}×{calc.height_mm} mm o'lchamdagi chop etiladigan maket tayyorlayapman (vylet {calc.bleed_mm} mm, {calc.dpi} DPI, to'liq fayl {calc.full_width_px}×{calc.full_height_px} px, xavfsiz zona chetdan {calc.safe_mm} mm). Shu o'lcham uchun kompozitsiya, shrift o'lchami va ranglar bo'yicha maslahat ber."
+  ru: "Я готовлю макет для печати {calc.width_mm}×{calc.height_mm} мм (вылеты {calc.bleed_mm} мм, {calc.dpi} DPI, файл целиком {calc.full_width_px}×{calc.full_height_px} px, безопасная зона {calc.safe_mm} мм от края). Посоветуй композицию, размер шрифта и цвета для такого формата."
+  en: "I'm preparing print artwork at {calc.width_mm}×{calc.height_mm} mm (bleed {calc.bleed_mm} mm, {calc.dpi} DPI, full file {calc.full_width_px}×{calc.full_height_px} px, safe zone {calc.safe_mm} mm from the edge). Advise on layout, font sizes and colours for this format."
