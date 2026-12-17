@@ -214,6 +214,29 @@ def speech_text(text: str) -> str:
     return t[:MAX_TTS_CHARS]
 
 
+async def _eleven_voice(settings: Settings, text: str, db) -> tuple[bytes, int] | None:
+    """2.12.0: Sozlamalar → Qo'ng'iroqlar'da «ovozli xabarlar ham shu ovozda» yoqilgan bo'lsa — ElevenLabs ovozi.
+    Kalit, ovoz yoki tarmoq bo'lmasa None (keyin odatdagi Gemini ovozi ishlatiladi)."""
+    try:
+        from .phone.book import PhoneBook
+        from .phone.eleven import ElevenClient, PhoneError
+        book = PhoneBook(db, settings.workspace_dir)
+        cfg = book.settings()
+        key = book.api_key() if cfg.get("voice_messages") and cfg.get("voice_id") else ""
+    except Exception:  # noqa: BLE001  — telefon sozlanmagan / eski baza
+        return None
+    if not key:
+        return None
+    try:
+        pcm = await ElevenClient(key, timeout=40).tts(str(cfg["voice_id"]), text)
+    except PhoneError as e:
+        log.warning("ElevenLabs ovozi yaratilmadi (%s) — Gemini ovoziga o'tamiz", e.code)
+        return None
+    if not pcm:
+        return None
+    return polish_pcm(pcm, 24000), 24000
+
+
 async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None) -> tuple[bytes, int] | None:
     """Gemini TTS: matn → (PCM 16-bit mono, chastota). Bo'lmasa None (agent matn bilan javob beradi).
     db — berilsa, Gemini xarajati hisobga yoziladi."""
@@ -222,8 +245,12 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     if owner_paused(db):   # 2.6.5: AI pauzada — ovoz yaratilmaydi
         return None
     text = speech_text(text)
+    if not text:
+        return None
+    if db is not None and (got := await _eleven_voice(settings, text, db)):   # 2.12.0
+        return got
     key = settings.gemini_api_key or settings.refresh_gemini_key()
-    if not text or not key:
+    if not key:
         return None
     if over_budget(settings, db):
         log.warning("Ovozli javob yaratilmadi (matn yuboriladi): kunlik AI xarajati chegarasi to'lgan")

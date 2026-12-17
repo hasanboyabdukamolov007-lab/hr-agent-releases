@@ -251,7 +251,7 @@ function renderAuth() {
 
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
-  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["inbox", "inbox", "nav.inbox"],
+  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
   ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"],
 ];
 async function startShell() {
@@ -328,7 +328,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -2676,7 +2676,8 @@ function setVoice(el, st) {
     <div class="voice-grid" id="vg"></div>
     <label class="f">${t("voice.sample")}<div class="row"><input class="input" id="v-text" placeholder="${t("voice.sample_ph")}"><button class="btn" id="v-play">▶ ${t("voice.listen")}</button></div></label>
     <audio id="v-audio" class="hidden"></audio>
-    <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="live-box"></div>`;
+    <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="el-box"></div><div id="live-box"></div>`;
+  setEleven($("#el-box", el));
   setLive($("#live-box", el));
   let mode = v.replies, owner = v.owner || "mirror";
   $$("#vm button").forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#vm button").forEach((x) => x.classList.toggle("on", x === b)); });
@@ -3550,6 +3551,403 @@ async function ytComments() {
     const cid = b.closest(".ib-cm").dataset.cid, how = b.dataset.yt;
     if (how === "reply" && !(await confirmBox(t("ib.yt_reply_q"), t("ib.yt_reply")))) return;
     if (await chAct(e.currentTarget, () => api(`/api/inbox/youtube/comments/${encodeURIComponent(cid)}/${how}`, {body: {}}), t(how === "reply" ? "ib.yt_replied" : "ib.yt_dismissed"))) ytComments();
+  });
+}
+
+// ------------------------------------------------------------------ telefon qo'ng'iroqlari (2.12.0)
+// Haqiqiy telefon raqami: ElevenLabs ovozli agenti kiruvchi qo'ng'iroqlarga javob beradi va (rozilik bo'lsa) o'zi qo'ng'iroq qiladi.
+// Raqamni ulash yo'riqnomasi, narxlar va manbalar serverdan keladi (phone/guides.py, 4 tilda).
+function phErrText(raw) {
+  const d = String(raw || "").replace(/^ph_/, "");
+  if (!d) return "";
+  const i = d.indexOf(":");
+  const code = (i < 0 ? d : d.slice(0, i)).trim(), det = i < 0 ? "" : d.slice(i + 1).trim();
+  const k = "err.ph_" + code, known = t(k);
+  if (known === k) return d.length > 220 ? d.slice(0, 220) + "…" : d;
+  if (!det) return known;
+  if (["bad_field", "missing_fields"].includes(code)) return `${known}: ${det.split(",").map((f) => phLabel(f.trim())).join(", ")}`;
+  if (code === "off_hours") return `${known} (${det})`;
+  if (["call_failed", "failed", "invalid", "network", "no_permission", "not_found", "conflict", "rate_limited", "server", "bad_number"].includes(code))
+    return `${known} (${det.length > 140 ? det.slice(0, 140) + "…" : det})`;
+  return known;
+}
+const phLabel = (f) => { const k = "ph.f_" + f, v = t(k); return v === k ? f : v; };
+async function phAct(btn, fn, okMsg) {
+  const old = btn ? btn.innerHTML : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="spin"></i>${old}`; }
+  try { const r = await fn(); if (okMsg) toast(okMsg, "ok"); return r; }
+  catch (e) { if (e.status !== 401) toast(String(e.detail || "").startsWith("ph_") ? phErrText(e.detail) : errText(e), "bad"); return undefined; }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; } }
+}
+const phLinks = (links) => links.length ? `<div class="small">${links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>`).join(" · ")}</div>` : "";
+const phSteps = (steps) => `<ol class="small cn-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`;
+const phSrc = (G) => `<span class="faint">· ${t("cn.checked", {d: G.checked})}</span>`;
+const phDur = (s) => { s = Number(s) || 0; return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `0:${String(s).padStart(2, "0")}`; };
+
+async function pageCalls() {
+  const c = $("#content");
+  if (!isAdmin()) { c.innerHTML = `<div class="notice">${t("ph.need_admin")}</div>`; return; }
+  if (!S.ph) c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let roles = [];
+  try {
+    [S.ph, roles] = await Promise.all([api("/api/phone?lang=" + S.lang), api("/api/roles").then((r) => r.roles).catch(() => [])]);
+  } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "calls") return;
+  const D = S.ph, on = D.key.set;
+  c.innerHTML = `<div class="col gap-lg ph">
+    <div class="notice small">${t("ph.explain")}</div>
+    ${phStatusCard(D)}
+    ${phKeyCard(D)}
+    ${on ? phSettingsCard(D, roles) + phNumberCard(D) + phCallCard(D) : ""}
+    ${on ? `<div class="card"><div class="card-h"><h2 class="grow">${t("ph.history")}</h2>
+      <select class="input sm" id="ph-dir"><option value="">${t("common.all")}</option>${["inbound", "outbound"].map((d) => opt(d, t("ph.dir_" + d))).join("")}</select></div>
+      <div class="card-b" id="ph-hist"><div class="empty">${t("common.loading")}</div></div></div>
+      <div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.consents")}</h2><div class="sub">${t("ph.consents_sub")}</div></div></div>
+      <div class="card-b col gap" id="ph-cons"><div class="empty">${t("common.loading")}</div></div></div>
+      ${phWebhookCard(D)}` : ""}
+    ${phLegalCard(D.guides)}
+  </div>`;
+  phBind(c, D);
+  if (on) { phHistory(); phConsents(); }
+}
+
+function phStatusCard(D) {
+  const n = D.number || {}, steps = [
+    [D.key.set, t("ph.s_key")],
+    [!!D.agent_id, t("ph.s_agent")],
+    [!!n.number, t("ph.s_number")],
+    [D.attached, t("ph.s_live")],
+  ];
+  const acc = D.account || {};
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.status")}</h2>
+      ${D.synced_at ? `<div class="sub">${t("ph.synced", {t: fmtTime(D.synced_at)})}</div>` : ""}</div>
+      ${D.key.set ? `<button class="btn sm" id="ph-sync">${ic15("refresh")} ${t("ph.sync")}</button>` : ""}</div>
+    <div class="card-b col gap">
+      ${D.paused ? `<div class="notice warn small">${t("ph.paused")}</div>` : ""}
+      <div class="ph-steps">${steps.map(([ok, label], i) => `<div class="ph-step ${ok ? "ok" : ""}"><span class="ph-dot">${ok ? "✓" : i + 1}</span>${esc(label)}</div>`).join("")}</div>
+      ${acc.tier ? `<div class="small"><span class="faint">${t("ph.plan")}:</span> <b>${esc(acc.tier)}</b>${acc.character_limit ? ` · ${t("ph.credits", {u: Number(acc.character_count || 0).toLocaleString(), n: Number(acc.character_limit).toLocaleString()})}` : ""}</div>` : ""}
+      ${D.last_error ? `<div class="small bad-t">${esc(phErrText(D.last_error))}${D.last_error_at ? ` <span class="faint">· ${esc(fmtTime(D.last_error_at))}</span>` : ""}</div>` : ""}
+      ${n.number && D.attached ? `<div class="small">${t("ph.live_line", {n: esc(n.number)})}</div>` : ""}
+      ${D.first_message ? `<div class="small"><span class="faint">${t("ph.first_msg")}:</span> «${esc(D.first_message)}»</div>` : ""}
+    </div></div>`;
+}
+
+function phKeyCard(D) {
+  const G = D.guides, k = G.key;
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.key")}</h2><div class="sub">${D.key.set ? t("ph.key_saved", {l: esc(D.key.last4 || "")}) : t("ph.key_sub")}</div></div>
+      ${D.key.set ? `<span class="badge ok">${t("ph.key_ok")}</span>` : ""}</div>
+    <div class="card-b col gap">
+      <div class="keyrow"><input class="input grow" id="ph-key" type="password" autocomplete="off" spellcheck="false" placeholder="${D.key.set ? "••••••••••••••••" : "sk_…"}">
+        <button class="btn primary" id="ph-key-save">${t("ph.key_save")}</button>
+        ${D.key.set ? `<button class="btn ghost" id="ph-key-forget">${t("ph.key_forget")}</button>` : ""}</div>
+      <details class="more ib-guide" ${D.key.set ? "" : "open"}><summary>${t("ph.key_guide")}</summary>
+        ${phSteps(k.steps)}${phLinks(k.links)}
+        <div class="small"><b>${t("ib.price")}:</b> ${esc(k.price)} ${phSrc(G)}</div>
+        <table class="t pv-t ph-plans"><thead><tr><th>${t("ph.plan")}</th><th>${t("ph.month")}</th><th>${t("ph.minutes")}</th></tr></thead>
+          <tbody>${G.plans.map((p) => `<tr><td>${esc(p.plan)}</td><td>${esc(p.price)}</td><td>${esc(p.minutes)}</td></tr>`).join("")}</tbody></table></details>
+    </div></div>`;
+}
+
+function phSettingsCard(D, roles) {
+  const s = D.settings, en = roles.filter((r) => r.enabled || r.slug === s.role);
+  const tg = (k) => `<label class="row"><span class="switch"><input type="checkbox" data-set="${k}" ${s[k] ? "checked" : ""}><span></span></span>${t("ph.f_" + k)}</label>`;
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.settings")}</h2><div class="sub">${t("ph.settings_sub")}</div></div></div>
+    <div class="card-b col gap">
+      <div class="grid2">
+        <label class="f">${t("ph.f_role")}<span class="hint">${t("ph.h_role")}</span><select class="input" id="ph-role">${opt("", t("ph.role_auto", {r: D.role || "—"}), !s.role)}${en.map((r) => opt(r.slug, r.title, r.slug === s.role)).join("")}</select></label>
+        <label class="f">${t("ph.f_lang")}<span class="hint">${t("ph.h_lang")}</span><select class="input" id="ph-lang">${opt("", t("ph.lang_auto"), !s.lang)}${["uz", "uz_cyrl", "ru", "en"].map((l) => opt(l, t("lang." + l), l === s.lang)).join("")}</select></label>
+      </div>
+      <div class="f">${t("ph.f_voice")}<span class="hint">${t("ph.h_voice")}</span>
+        <div class="row wrap"><b id="ph-vname">${esc(s.voice_name || (s.voice_id ? s.voice_id : t("ph.voice_default")))}</b>
+          <button class="btn sm" id="ph-voice">${t("ph.voice_pick")}</button>
+          ${s.voice_id ? `<button class="btn ghost sm" id="ph-vplay">▶ ${t("ph.voice_listen")}</button>` : ""}</div></div>
+      <label class="f">${t("ph.f_tts_model")}<span class="hint">${t("ph.h_tts_model")}</span><select class="input" id="ph-tts">${D.tts_models.map((m) => opt(m, m, m === s.tts_model)).join("")}</select></label>
+      <label class="f">${t("ph.f_greeting_extra")}<span class="hint">${t("ph.h_greeting_extra")}</span><textarea class="input" id="ph-greet" rows="2" maxlength="300">${esc(s.greeting_extra || "")}</textarea></label>
+      <div class="grid2">${["inbound", "outbound", "notify", "voice_messages"].map(tg).join("")}</div>
+      <div class="grid2">
+        <label class="f">${t("ph.f_daily_limit")}<span class="hint">${t("ph.h_daily_limit")}</span><input class="input" id="ph-limit" type="number" min="1" max="200" value="${esc(s.daily_limit)}"></label>
+        <label class="f">${t("ph.f_keep_days")}<span class="hint">${t("ph.h_keep_days")}</span><input class="input" id="ph-keep" type="number" min="7" max="365" value="${esc(s.keep_days)}"></label>
+      </div>
+      <div class="row"><button class="btn primary" id="ph-save">${t("common.save")}</button></div>
+    </div></div>`;
+}
+
+function phNumberCard(D) {
+  const n = D.number || {}, G = D.guides;
+  if (n.number) {
+    return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.number")}</h2><div class="sub">${t("ph.prov_" + n.provider)}${n.sip_address ? ` · ${esc(n.sip_address)}` : ""}</div></div>
+        <span class="badge ${D.attached ? "ok" : "warn"}">${t(D.attached ? "ph.attached" : "ph.detached")}</span></div>
+      <div class="card-b col gap">
+        <div class="ph-num">${esc(n.number)}${n.label && n.label !== n.number ? ` <span class="faint small">${esc(n.label)}</span>` : ""}</div>
+        ${n.provider === "sip_trunk" ? `<div class="small"><span class="faint">${t("ph.inbound_uri")}:</span></div>${chCopy(`${n.number}@${G.sip_host}:5060;transport=tcp`)}` : ""}
+        <div class="row wrap"><button class="btn sm" id="ph-num-edit">${t("ph.number_change")}</button><button class="btn ghost sm" id="ph-num-off">${t("ph.number_off")}</button></div>
+      </div></div>`;
+  }
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.number")}</h2><div class="sub">${t("ph.number_sub")}</div></div>
+      <button class="btn primary sm" id="ph-num-add">${t("ph.number_add")}</button></div>
+    <div class="card-b col gap">
+      <div class="small faint">${t("ph.options_intro")} ${phSrc(G)}</div>
+      ${G.options.map((o) => `<details class="more ib-guide"><summary><b>${esc(o.name)}</b> — ${esc(o.best)}</summary>
+        <div class="small"><b>${t("ib.price")}:</b> ${esc(o.price)}</div>${phSteps(o.steps)}${phLinks(o.links)}</details>`).join("")}
+    </div></div>`;
+}
+
+function phCallCard(D) {
+  const s = D.settings, n = D.number || {};
+  const why = !s.outbound ? t("ph.call_off") : !n.number ? t("ph.call_no_number") : D.paused ? t("ph.paused") : "";
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.call")}</h2><div class="sub">${t("ph.call_sub", {n: D.today, m: s.daily_limit})}</div></div></div>
+    <div class="card-b col gap">
+      ${why ? `<div class="notice small">${why}</div>` : `
+      <div class="grid2">
+        <label class="f">${t("ph.f_to")}<input class="input" id="ph-to" inputmode="tel" placeholder="+998 90 123 45 67" maxlength="40"></label>
+        <label class="f">${t("ph.f_name")}<input class="input" id="ph-name" maxlength="80"></label></div>
+      <label class="f">${t("ph.f_purpose")}<span class="hint">${t("ph.h_purpose")}</span><textarea class="input" id="ph-purpose" rows="2" maxlength="300"></textarea></label>
+      <div class="small faint">${t("ph.call_rules")}</div>
+      <div class="row"><button class="btn primary" id="ph-call">${ic15("phone")} ${t("ph.call_btn")}</button></div>`}
+    </div></div>`;
+}
+
+function phWebhookCard(D) {
+  const G = D.guides;
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.webhook")}</h2><div class="sub">${t("ph.webhook_sub")}</div></div>
+      <span class="badge ${D.webhook ? "ok" : ""}">${t(D.webhook ? "ph.webhook_on" : "ph.webhook_off")}</span></div>
+    <div class="card-b col gap">
+      ${phSteps(G.webhook)}
+      ${chCopy(D.hook_url)}
+      <div class="keyrow"><input class="input grow" id="ph-wh" type="password" autocomplete="off" spellcheck="false" placeholder="${D.webhook ? "••••••••••••••••" : t("ph.webhook_ph")}">
+        <button class="btn" id="ph-wh-save">${t("common.save")}</button>
+        ${D.webhook ? `<button class="btn ghost" id="ph-wh-off">${t("ph.webhook_remove")}</button>` : ""}</div>
+    </div></div>`;
+}
+
+const phLegalCard = (G) => `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.legal")}</h2></div></div>
+  <div class="card-b"><ul class="small ph-legal">${G.legal.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`;
+
+function phSettingsFields() {
+  const f = {role: $("#ph-role").value, lang: $("#ph-lang").value, tts_model: $("#ph-tts").value, greeting_extra: $("#ph-greet").value,
+    daily_limit: Number($("#ph-limit").value), keep_days: Number($("#ph-keep").value)};
+  $$("[data-set]").forEach((x) => { f[x.dataset.set] = x.checked; });
+  return f;
+}
+
+function phBind(c, D) {
+  chBindCopy(c);
+  const reload = () => pageCalls();
+  $("#ph-sync")?.addEventListener("click", async (e) => {
+    const r = await phAct(e.currentTarget, () => api("/api/phone/sync", {body: {}}));
+    if (r) { toast(r.processed ? t("ph.synced_n", {n: r.processed}) : t("ph.synced_ok"), "ok"); reload(); }
+  });
+  $("#ph-key-save").onclick = async (e) => {
+    const key = $("#ph-key").value.trim();
+    if (!key) { $("#ph-key").focus(); return; }
+    if (await phAct(e.currentTarget, () => api("/api/phone/key", {method: "PUT", body: {key}}), t("ph.key_checked"))) reload();
+  };
+  $("#ph-key-forget")?.addEventListener("click", async (e) => {
+    if (await confirmBox(t("ph.key_forget_q"), t("ph.key_forget"), true) &&
+        await phAct(e.currentTarget, () => api("/api/phone/key", {method: "DELETE"}), t("ph.key_forgot"))) reload();
+  });
+  if (!D.key.set) return;
+  let voice = {voice_id: D.settings.voice_id, voice_name: D.settings.voice_name};
+  $("#ph-voice").onclick = () => phVoicePicker((v) => { voice = v; $("#ph-vname").textContent = v.voice_name; });
+  $("#ph-vplay")?.addEventListener("click", (e) => phPreview(e.currentTarget, voice.voice_id));
+  $("#ph-save").onclick = async (e) => {
+    const r = await phAct(e.currentTarget, () => api("/api/phone/settings", {method: "PUT", body: {fields: {...phSettingsFields(), ...voice}}}));
+    if (!r) return;
+    if (r.warning) toast(t("ph.saved_warn", {e: phErrText(r.warning)}), "bad"); else toast(t("common.saved"), "ok");
+    reload();
+  };
+  $("#ph-num-add")?.addEventListener("click", () => phNumberForm(D));
+  $("#ph-num-edit")?.addEventListener("click", () => phNumberForm(D));
+  $("#ph-num-off")?.addEventListener("click", async (e) => {
+    if (await confirmBox(t("ph.number_off_q"), t("ph.number_off"), true) &&
+        await phAct(e.currentTarget, () => api("/api/phone/number", {method: "DELETE"}), t("ph.number_offed"))) reload();
+  });
+  $("#ph-call")?.addEventListener("click", async (e) => {
+    const to = $("#ph-to").value.trim();
+    if (!to) { $("#ph-to").focus(); return; }
+    if (!(await confirmBox(t("ph.call_q", {to}), t("ph.call_btn")))) return;
+    const r = await phAct(e.currentTarget, () => api("/api/phone/call", {body: {to, name: $("#ph-name").value.trim(), purpose: $("#ph-purpose").value.trim()}}), t("ph.call_started"));
+    if (r) { $("#ph-to").value = ""; phHistory(); }
+  });
+  $("#ph-dir").onchange = () => phHistory();
+  $("#ph-wh-save").onclick = async (e) => {
+    const secret = $("#ph-wh").value.trim();
+    if (!secret) { $("#ph-wh").focus(); return; }
+    if (await phAct(e.currentTarget, () => api("/api/phone/webhook", {method: "PUT", body: {secret}}), t("common.saved"))) reload();
+  };
+  $("#ph-wh-off")?.addEventListener("click", async (e) => {
+    if (await phAct(e.currentTarget, () => api("/api/phone/webhook", {method: "PUT", body: {secret: ""}}), t("ph.webhook_removed"))) reload();
+  });
+}
+
+// Ovozni eshitib ko'rish: ElevenLabs o'sha ovozda tanlangan tilda qisqa salomlashuv aytadi (kalit egasining kreditidan, bir necha o'n belgi).
+async function phPreview(btn, voiceId) {
+  if (!voiceId) return;
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = `<i class="spin"></i>${old}`;
+  try {
+    const r = await fetch("/api/phone/voice-preview", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({voice_id: voiceId, lang: $("#ph-lang")?.value || ""})});
+    if (!r.ok) { let d = ""; try { d = (await r.json()).detail; } catch (_) {} throw new ApiError(r.status, d || "failed"); }
+    const url = URL.createObjectURL(await r.blob()), a = new Audio(url);
+    a.onended = () => URL.revokeObjectURL(url);
+    await a.play();
+  } catch (e) { if (e.status !== 401) toast(String(e.detail || "").startsWith("ph_") ? phErrText(e.detail) : errText(e), "bad"); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.innerHTML = old; } }
+}
+
+function phVoicePicker(onPick) {
+  modal(t("ph.voice_pick"), `<div class="col gap">
+    <div class="row"><input class="input grow" id="pv-q" placeholder="${t("ph.voice_search")}" maxlength="60"><button class="btn" id="pv-go">${t("ph.voice_find")}</button></div>
+    <div class="small faint">${t("ph.voice_hint")}</div>
+    <div class="col gap ph-voices" id="pv-list"><div class="empty">${t("common.loading")}</div></div></div>`, "", "wide");
+  let player = null;
+  const load = async () => {
+    const box = $("#pv-list");
+    box.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+    let r;
+    try { r = await api("/api/phone/voices?search=" + encodeURIComponent($("#pv-q").value.trim())); }
+    catch (e) { box.innerHTML = `<div class="notice bad small">${esc(String(e.detail || "").startsWith("ph_") ? phErrText(e.detail) : errText(e))}</div>`; return; }
+    if (!box.isConnected) return;
+    box.innerHTML = r.voices.length ? r.voices.map((v) => `<div class="ph-voice" data-id="${esc(v.voice_id)}" data-name="${esc(v.name)}">
+      <div class="grow"><b>${esc(v.name)}</b><div class="small faint">${esc([v.gender, v.accent, v.category].filter(Boolean).join(" · "))}${v.languages.length ? ` · ${esc(v.languages.join(", "))}` : ""}</div></div>
+      ${v.preview_url ? `<button class="btn ghost sm" data-sample="${esc(v.preview_url)}">▶ ${t("ph.voice_sample")}</button>` : ""}
+      <button class="btn ghost sm" data-mine>▶ ${t("ph.voice_listen")}</button>
+      <button class="btn primary sm" data-pick>${t("ph.voice_choose")}</button></div>`).join("") : `<div class="empty">${t("ph.voice_none")}</div>`;
+    $$(".ph-voice", box).forEach((row) => {
+      const v = {voice_id: row.dataset.id, voice_name: row.dataset.name};
+      $("[data-sample]", row)?.addEventListener("click", (e) => {
+        if (player) player.pause();
+        const u = e.currentTarget.dataset.sample;
+        if (!/^https:\/\//.test(u)) return;
+        player = new Audio(u); player.play().catch(() => toast(t("ph.voice_play_fail"), "bad"));
+      });
+      $("[data-mine]", row).onclick = (e) => phPreview(e.currentTarget, v.voice_id);
+      $("[data-pick]", row).onclick = () => { if (player) player.pause(); onPick(v); closeModal(); toast(t("ph.voice_picked", {v: v.voice_name}), "ok"); };
+    });
+  };
+  $("#pv-go").onclick = load;
+  $("#pv-q").onkeydown = (e) => { if (e.key === "Enter") load(); };
+  load();
+}
+
+const PH_NUM_FIELDS = {
+  twilio: [["number"], ["label"], ["twilio_sid"], ["twilio_token", "secret"]],
+  sip_trunk: [["number"], ["label"], ["sip_address"], ["sip_transport", "select", ["tcp", "tls", "udp", "auto"]],
+    ["sip_encryption", "select", ["disabled", "allowed", "required"]], ["sip_username"], ["sip_password", "secret"]],
+};
+function phNumberForm(D) {
+  const n = D.number || {}, G = D.guides;
+  let prov = n.provider || "twilio";
+  const hint = (f) => { const k = "ph.h_" + f, v = t(k); return v === k ? "" : `<span class="hint">${v}</span>`; };
+  const field = ([f, type, choices]) => {
+    const cur = n[f] || (f === "sip_transport" ? "tcp" : f === "sip_encryption" ? "disabled" : "");
+    if (type === "select") return `<label class="f">${phLabel(f)}${hint(f)}<select class="input" data-nf="${f}">${choices.map((c) => opt(c, t("ph.o_" + c), c === cur)).join("")}</select></label>`;
+    const secret = type === "secret", keep = secret && n.provider === prov && n.number;
+    return `<label class="f">${phLabel(f)}${hint(f)}<input class="input" data-nf="${f}" ${secret ? 'type="password" autocomplete="off"' : ""} spellcheck="false"
+      value="${secret ? "" : esc(cur)}" placeholder="${keep ? t("ph.keep_secret") : f === "number" ? "+998 71 200 00 00" : ""}" maxlength="${f === "sip_address" ? 260 : 120}"></label>`;
+  };
+  const draw = () => {
+    const opts = G.options.filter((o) => prov === "twilio" ? o.id === "twilio" : o.id !== "twilio");
+    $("#pn-body").innerHTML = `<div class="grid2">${PH_NUM_FIELDS[prov].map(field).join("")}</div>
+      ${prov === "sip_trunk" ? `<div class="small"><span class="faint">${t("ph.inbound_uri_hint")}</span></div>${chCopy(`+998XXXXXXXXX@${G.sip_host}:5060;transport=tcp`)}` : ""}
+      ${opts.map((o) => `<details class="more ib-guide" ${opts.length === 1 ? "open" : ""}><summary><b>${esc(o.name)}</b> — ${esc(o.best)}</summary>
+        <div class="small"><b>${t("ib.price")}:</b> ${esc(o.price)} ${phSrc(G)}</div>${phSteps(o.steps)}${phLinks(o.links)}</details>`).join("")}`;
+    chBindCopy($("#pn-body"));
+  };
+  modal(t("ph.number_add"), `<div class="col gap">
+    <div class="seg" id="pn-prov">${["twilio", "sip_trunk"].map((p) => `<button data-p="${p}" class="${p === prov ? "on" : ""}">${t("ph.prov_" + p)}</button>`).join("")}</div>
+    <div class="col gap" id="pn-body"></div></div>`,
+    `<button class="btn ghost" data-close>${t("common.cancel")}</button><button class="btn primary" id="pn-save">${t("ph.number_connect")}</button>`, "wide");
+  $$("#pn-prov button").forEach((b) => b.onclick = () => { prov = b.dataset.p; $$("#pn-prov button").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
+  $$("[data-close]").forEach((b) => b.onclick = closeModal);
+  draw();
+  $("#pn-save").onclick = async (e) => {
+    const fields = {provider: prov};
+    $$("[data-nf]", $("#pn-body")).forEach((x) => { const v = x.value.trim(); if (v) fields[x.dataset.nf] = v; });
+    if (await phAct(e.currentTarget, () => api("/api/phone/number", {body: {fields}}), t("ph.number_connected"))) { closeModal(); pageCalls(); }
+  };
+}
+
+async function phHistory() {
+  const box = $("#ph-hist");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/phone/calls?limit=50&direction=" + ($("#ph-dir")?.value || "")); }
+  catch (e) { box.innerHTML = `<div class="notice bad small">${esc(errText(e))}</div>`; return; }
+  if (!box.isConnected) return;
+  const badge = (x) => {
+    const cls = x.status === "failed" || ["failed", "busy", "no_answer"].includes(x.result) ? "bad" : x.status === "done" ? "ok" : "warn";
+    const k = x.result ? "ph.r_" + x.result : "ph.st_" + (x.status || "initiated"), tr = t(k);
+    const label = tr === k ? (x.result || x.status) : tr;
+    return `<span class="badge ${cls}">${esc(label)}</span>`;
+  };
+  box.innerHTML = r.calls.length ? `<table class="t pv-t ph-calls"><thead><tr><th>${t("ph.when")}</th><th></th><th>${t("ph.f_to")}</th><th>${t("ph.length")}</th><th>${t("ph.result")}</th><th>${t("ph.topic")}</th></tr></thead><tbody>
+    ${r.calls.map((x) => `<tr data-call="${x.id}" class="clickable"><td>${esc(fmtTime(x.started_at || x.created_at))}</td><td>${x.direction === "outbound" ? "↗" : "↙"}</td>
+      <td>${esc(x.number || "—")}</td><td>${phDur(x.duration)}</td><td>${badge(x)}</td><td>${esc(x.title || x.purpose || "")}</td></tr>`).join("")}</tbody></table>`
+    : `<div class="empty">${t("ph.history_none")}</div>`;
+  $$("[data-call]", box).forEach((tr) => tr.onclick = () => phCallView(tr.dataset.call));
+}
+
+async function phCallView(id) {
+  let r;
+  try { r = await api("/api/phone/calls/" + encodeURIComponent(id)); } catch (e) { toast(String(e.detail || "").startsWith("ph_") ? phErrText(e.detail) : errText(e), "bad"); return; }
+  const x = r.call || r;
+  const turns = Array.isArray(x.transcript) ? x.transcript : [];
+  modal(x.title || t("ph.call_title"), `<div class="col gap">
+    <div class="small faint">${esc(fmtTime(x.started_at || x.created_at))} · ${t("ph.dir_" + (x.direction === "outbound" ? "outbound" : "inbound"))} · ${esc(x.number || "—")} · ${phDur(x.duration)}</div>
+    ${x.purpose ? `<div class="small"><span class="faint">${t("ph.f_purpose")}:</span> ${esc(x.purpose)}</div>` : ""}
+    ${x.summary ? `<div class="notice small">${esc(x.summary)}</div>` : ""}
+    ${turns.length ? `<div class="col ph-tr">${turns.map((m) => `<div class="ph-turn ${m.role === "agent" ? "a" : "u"}"><span class="faint">${phDur(m.t)} · ${t(m.role === "agent" ? "ph.agent" : "ph.caller")}</span><div>${esc(m.text)}</div></div>`).join("")}</div>`
+      : `<div class="empty">${t("ph.no_transcript")}</div>`}</div>`, "", "wide");
+}
+
+async function phConsents() {
+  const box = $("#ph-cons");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/phone/consents"); } catch (e) { box.innerHTML = `<div class="notice bad small">${esc(errText(e))}</div>`; return; }
+  if (!box.isConnected) return;
+  const list = r.consents || [];
+  box.innerHTML = `<div class="row wrap ph-cadd"><input class="input" id="pc-phone" inputmode="tel" placeholder="+998 90 123 45 67" maxlength="40">
+      <select class="input" id="pc-allowed">${opt("1", t("ph.c_yes"), true)}${opt("0", t("ph.c_no"))}</select>
+      <input class="input grow" id="pc-note" placeholder="${t("ph.c_note")}" maxlength="200"><button class="btn" id="pc-add">${t("ph.c_add")}</button></div>
+    ${list.length ? `<table class="t pv-t"><tbody>${list.map((x) => `<tr><td>${esc(x.phone)}</td><td><span class="badge ${x.allowed ? "ok" : "bad"}">${t(x.allowed ? "ph.c_yes" : "ph.c_no")}</span></td>
+      <td>${esc(x.note || "")}</td><td class="faint">${esc(fmtTime(x.at))}</td><td><button class="btn ghost sm" data-del="${esc(x.phone)}">${t("common.delete")}</button></td></tr>`).join("")}</tbody></table>`
+      : `<div class="empty">${t("ph.c_none")}</div>`}`;
+  $("#pc-add").onclick = async (e) => {
+    const phone = $("#pc-phone").value.trim();
+    if (!phone) { $("#pc-phone").focus(); return; }
+    if (await phAct(e.currentTarget, () => api("/api/phone/consents", {method: "PUT", body: {phone, allowed: $("#pc-allowed").value === "1", note: $("#pc-note").value.trim()}}), t("common.saved"))) phConsents();
+  };
+  $$("[data-del]", box).forEach((b) => b.onclick = async (e) => {
+    if (await phAct(e.currentTarget, () => api("/api/phone/consents/" + encodeURIComponent(b.dataset.del), {method: "DELETE"}), t("ph.c_deleted"))) phConsents();
+  });
+}
+
+// Sozlamalar → Ovoz: ElevenLabs kaliti shu yerda ham saqlanadi (bitta kalit — telefon, ovozli xabarlar va ovozlar uchun).
+async function setEleven(box) {
+  if (!isAdmin()) { box.innerHTML = ""; return; }
+  let D;
+  try { D = await api("/api/phone"); } catch (e) { if (box.isConnected && e.status !== 401) box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (!box.isConnected) return;
+  const s = D.settings;
+  box.innerHTML = cardSec(t("ph.el_title"), D.key.set ? t("ph.key_saved", {l: esc(D.key.last4 || "")}) : t("ph.el_sub"), `<div class="col gap">
+    <div class="keyrow"><input class="input grow" id="el-key" type="password" autocomplete="off" spellcheck="false" placeholder="${D.key.set ? "••••••••••••••••" : "sk_…"}">
+      <button class="btn primary" id="el-save">${t("ph.key_save")}</button>
+      <a class="btn" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">${t("ai.get_key")}</a></div>
+    ${D.key.set ? `<label class="row"><span class="switch"><input type="checkbox" id="el-vm" ${s.voice_messages ? "checked" : ""}><span></span></span>${t("ph.f_voice_messages")}</label>
+      <div class="small faint">${t("ph.el_vm_hint", {v: esc(s.voice_name || t("ph.voice_default"))})}</div>` : ""}
+    <div class="small"><a href="#/calls">${t("ph.el_more")}</a></div></div>`);
+  $("#el-save", box).onclick = async (e) => {
+    const key = $("#el-key", box).value.trim();
+    if (!key) { $("#el-key", box).focus(); return; }
+    if (await phAct(e.currentTarget, () => api("/api/phone/key", {method: "PUT", body: {key}}), t("ph.key_checked"))) setEleven(box);
+  };
+  $("#el-vm", box)?.addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    const r = await phAct(null, () => api("/api/phone/settings", {method: "PUT", body: {fields: {voice_messages: on}}}), t("common.saved"));
+    if (!r) e.target.checked = !on;
   });
 }
 

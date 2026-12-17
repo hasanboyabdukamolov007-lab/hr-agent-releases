@@ -37,7 +37,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import channels_api, connectors_api, skills_api
+from . import channels_api, connectors_api, phone_api, skills_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -725,12 +725,24 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/pause")
-    def pause_all(body: FlagIn, agent: Agent = Depends(agent_of)) -> dict:
+    async def pause_all(body: FlagIn, agent: Agent = Depends(agent_of)) -> dict:
         """'0' tugmasi: AI hamma nomzodlar bilan suhbatni vaqtincha to'xtatadi (xabarlar saqlanadi)."""
         agent.rec.paused = body.value
         store.set(agent.workspace, "ai_paused", True if body.value else None)
         agent.rec.db.log(None, "ai_paused", "all:on" if body.value else "all:off")
+        # 2.12.0: telefon raqami agentdan darhol uziladi / qayta ulanadi (javobni kutib turmaymiz)
+        channels_api._spawn(_phone_reconcile(agent))
         return {"paused": body.value}
+
+    async def _phone_reconcile(agent: Agent) -> None:
+        from ..phone import PhoneError, service as phone_service
+        svc = phone_service(agent.rec)
+        try:
+            await svc.reconcile()
+        except PhoneError as e:
+            svc._fail(e)
+        except Exception:  # noqa: BLE001
+            log.exception("Pauza: telefon raqami holati yangilanmadi")
 
     # ------------------------------------------------------------------ bosh sahifa
     @app.get("/api/overview")
@@ -1217,6 +1229,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     connectors_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get)
     channels_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
                           workspaces=list_workspaces)
+    phone_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
+                       workspaces=list_workspaces)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")
