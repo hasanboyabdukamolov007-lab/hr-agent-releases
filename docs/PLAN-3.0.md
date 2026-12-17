@@ -258,7 +258,7 @@ Maqsad: «5 yoshli bola ham tushunsin».
 - Video — ekran yozuvi emas, har qadam uchun aniq slayd (panel uslubida) + ovoz + subtitr (MP4). Ekran yozuvi panel o'zgarganda eskiradi va soxta ma'lumot bilan demo rejim talab qiladi; slayd har doim matn bilan mos.
 - STT bilan avtomatik solishtirish qilinmadi (kredit sarflaydi); ovoz qadam matnidan to'g'ridan-to'g'ri yasaladi, havolalar va fayl yo'llari ovozda o'qilmaydi.
 
-### Faza 7 — Tariflar, to'lov, panel, yakuniy tekshiruv → v3.0.0
+### Faza 7 — Tariflar, to'lov, panel, yakuniy tekshiruv → v2.14.0 (7a) + v3.0.0 (7b)
 **7.1. Tariflar shabloni** (Sozlamalar → Tariflar, hammasi tahrirlanadi):
 
 | Tarif | Rollar | Kanallar | Oylik AI xabar | Telefon | Narx |
@@ -284,6 +284,16 @@ kompaniya → rol tanlash → AI kaliti → kanal ulash → sinov xabari. 5 daqi
 
 **7.5. Yakuniy tekshiruv:** to'liq testlar, 2.6.5 → 3.0 migratsiyasi haqiqiy nusxa bazada, har sahifa skrinshoti
 (`/mnt/project-files/hr-recruiter-agent/screenshots-3.0/`), xavfsizlik ko'rigi (kalitlar, webhook imzolari, yuklangan fayllar), `README.md` va `CHANGELOG` yangilanishi.
+
+**Amalda qanday qilindi (7a → 2.14.0) va nega rejadan farq qiladi:**
+- Faza ikkiga bo'lindi: 7a (2.14.0) — tariflar, litsenziya, to'lov havolalari va cheklovlar; 7b (3.0.0) — «Ustoz», Kontaktlar sahifasi, yakuniy tekshiruv, README/CHANGELOG. Bitta PR juda katta bo'lib ketmasin.
+- Tariflar, litsenziya va to'lov bitta joyda: Sozlamalar → «Tarif va litsenziya» (faqat admin). Narx faqat so'mda — Payme va Click so'mda ishlaydi.
+- Litsenziya buyrug'i `tools/license/` o'rniga `python -m recruiter.billing.cli` (dastur bilan bir paketda, testlanadi). Panelda ham «Sotuvchi rejimi» bor: imzo kaliti, buyurtma, litsenziya chiqarish.
+- Ochiq kalit `recruiter/billing/vendor_keys.txt` da. Fayl bo'sh bo'lsa — «ochiq» rejim, hech qanday cheklov yo'q: mavjud mijozlar yangilanganda hech narsa o'zgarmaydi. Sotuvchi o'z ochiq kalitini yozib dasturni yig'gandan keyingina cheklovlar ishlaydi.
+- Sinov muddati 14 kun va qo'shimcha muddat 7 kun — kodda doimiy (sozlamada emas): mijozning o'zi sinovni uzaytira olmasligi uchun.
+- Cheklovlar faqat yangi narsa qo'shishni to'xtatadi (rol, kanal, telefon yoqish); yoqilganlar o'chirilmaydi. Oylik AI so'rovlari tugasa AI keyingi oyning 1-kunigacha to'xtaydi. Hisob har ish maydoni uchun alohida.
+- To'lov avtomatik tasdiqlanmaydi (ofis kompyuteri Payme/Click so'rovini qabul qila olmaydi): sotuvchi to'lovni o'z kabinetida ko'rib, «To'landi» bosadi va kalit chiqaradi. Payme/Click shartnomasi va merchant ID — sotuvchining qadami.
+- Oflayn litsenziyaning chegarasi: kompyuter sanasini orqaga surish yoki dastur fayllarini o'zgartirish bilan aylanib o'tish mumkin. Bu halol mijozlar uchun tartib, qattiq himoya emas; qattiq himoya uchun onlayn tekshiruv serveri kerak (keyingi bosqich).
 
 ---
 
@@ -421,7 +431,8 @@ Bosqichlar va PR'lar:
 | 4 | Kanallar | 2.11.0 |
 | 5 | Telefon + ElevenLabs ovozlari | 2.12.0 |
 | 6 | Qo'llanmalar | 2.13.0 |
-| 7 | Tariflar, to'lov, panel, yakuniy tekshiruv | 3.0.0 |
+| 7a | Tariflar, litsenziya, to'lov havolalari, cheklovlar | 2.14.0 |
+| 7b | «Ustoz», Kontaktlar, yakuniy tekshiruv | 3.0.0 |
 
 Versiyalar raqamli: yangilagich (`updater.py`, `^v?(\d+)\.(\d+)\.(\d+)$`) va Inno o'rnatuvchisi faqat `X.Y.Z` ni tushunadi, `-alpha` kabi qo'shimchalar bilan yangilanish ishlamaydi. Shuning uchun har faza 2.7.0 dan boshlab raqamli versiya oladi, oxirgisi 3.0.0.
 

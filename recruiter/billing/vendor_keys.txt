@@ -1,0 +1,3 @@
+# Sotuvchining Ed25519 ochiq kalitlari (har qatorda bittasi, base64). Bo'sh bo'lsa — litsenziya tekshirilmaydi,
+# hech qanday cheklov yo'q. Kalitni panelda yarating: Sozlamalar → Tarif va litsenziya → Sotuvchi rejimi.
+# Yopiq kalit bu faylga HECH QACHON yozilmaydi.

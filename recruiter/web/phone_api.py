@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..phone import PhoneError, service
 from ..phone.eleven import AGENT_TTS_MODELS
+from . import billing_api
 from .channels_api import MAX_HOOK_BODY, _client_ip, public_base
 
 log = logging.getLogger("recruiter.web.phone")
@@ -157,6 +158,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         svc = svc_of(agent)
         if svc.paused:
             raise HTTPException(400, "ph_paused")
+        billing_api.check_phone_allowed()       # 2.14.0: telefon tarifga kiradimi
         try:
             await svc.connect_number(body.fields)
         except PhoneError as e:
@@ -177,6 +179,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
     @app.post("/api/phone/call")
     async def phone_call(body: CallIn, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
         svc = svc_of(agent)
+        billing_api.check_phone_allowed()
         try:
             rec = await svc.call(body.to, body.purpose, body.name, by=str(user.get("username") or "admin"))
         except PhoneError as e:

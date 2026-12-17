@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from ..channels.base import KINDS, NEEDS_PUBLIC, ChannelError
 from ..channels.hub import KIND_TITLES
 from ..channels.tunnel import TUNNEL
+from . import billing_api
 from .connectors_api import _page
 
 log = logging.getLogger("recruiter.web.channels")
@@ -137,6 +138,8 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
     async def channel_enable(kind: str, body: EnableIn, user: dict = Depends(admin_only),
                              agent=Depends(agent_of)) -> dict:
         hub = hub_of(agent)
+        if body.enabled and not hub.book.enabled(kind):     # 2.14.0: tarifdagi kanal soni
+            billing_api.check_channel_enable(len(hub.book.enabled_kinds()) + 1)
         try:
             hub.book.set_enabled(kind, body.enabled)
         except ChannelError as e:
