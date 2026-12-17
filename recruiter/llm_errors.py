@@ -6,6 +6,11 @@ class LLMError(RuntimeError):
     pass
 
 
+class SchemaError(LLMError):
+    """3.0: model javobi so'ralgan JSON sxemaga mos kelmadi. "auto" rejimida bir pog'ona kuchliroq modelga
+    o'tish uchun alohida tur (boshqa LLMError'lar — tarmoq, filtr — bunday ko'tarilmaydi)."""
+
+
 class LLMQuotaError(LLMError):
     """Provayder limiti tugadi (masalan, Gemini bepul tarifining kunlik limiti).
     Bu nomzodning "xatosi" emas — agent kutib turadi va limit tiklangach davom etadi."""

@@ -89,7 +89,9 @@ class Agent:
             sched = scheduler_state(self.rec.db)
         except Exception:  # noqa: BLE001
             sched = {"ok": None, "last": None}
-        return {"ai": bool(s.gemini_api_key), "ai_blocked": self.rec.llm.blocked(), "paused": self.rec.paused,
+        # 3.0: "ai" — tanlangan model(lar) provayderining kaliti bor (Gemini bo'lishi shart emas)
+        ai = self.rec.llm.status().get("kind") != "setup"
+        return {"ai": ai, "ai_blocked": self.rec.llm.blocked(), "paused": self.rec.paused,
                 "scheduler_ok": sched["ok"], "scheduler_last": sched["last"],
                 "telegram": self.tg_state, "telegram_error": self.tg_error, "telegram_me": self.tg_me,
                 "model": s.model, "chat_model": s.fast_model}

@@ -166,6 +166,8 @@ class Settings:
     live_max_minutes: int = DEFAULT_LIVE_MAX_MINUTES
     live_silence_ms: int = DEFAULT_LIVE_SILENCE_MS
     daily_budget_usd: float = 0.0             # kunlik AI xarajati chegarasi (USD, taxminiy); 0 — chegara yo'q
+    max_task_usd: float = 0.0                 # 3.0: bitta vazifa (so'rov yoki vositali ish) chegarasi; 0 — yo'q
+    base_urls: dict = field(default_factory=dict)   # 3.0: "custom" (o'z serveringiz) kabi provayder manzillari
     extra: dict = field(default_factory=dict)
 
     @property
@@ -200,6 +202,12 @@ class Settings:
     def telegram_enabled(self) -> bool:
         return bool(self.tg_api_id and self.tg_api_hash and self.tg_session)
 
+    def provider_key(self, provider_id: str) -> str | None:
+        """3.0: istalgan provayder kaliti — har chaqiruvda ombordan (panelda kiritilsa darhol ishlaydi)."""
+        if provider_id == "gemini":
+            return self.refresh_gemini_key()
+        return read_provider_key(provider_id, self.workspace)
+
     def refresh_gemini_key(self) -> str | None:
         """Kalit panelda qo'shilsa yoki almashtirilsa — qayta ishga tushirmasdan ishlaydi."""
         key = read_gemini_key(self.workspace)
@@ -214,6 +222,21 @@ def read_gemini_key(workspace: str | None = None) -> str | None:
     except Exception:  # noqa: BLE001
         key = None
     return (key or _env("GEMINI_API_KEY")) or None
+
+
+def read_provider_key(provider_id: str, workspace: str | None = None) -> str | None:
+    """Provayder kaliti: panel ombori (agent → umumiy) → muhit o'zgaruvchisi (masalan, OPENAI_API_KEY)."""
+    if provider_id == "gemini":
+        return read_gemini_key(workspace)
+    from .providers import PROVIDERS
+    p = PROVIDERS.get(provider_id)
+    if p is None:
+        return None
+    try:
+        key = get_store().get(workspace or "_global", p.key_setting)
+    except Exception:  # noqa: BLE001
+        key = None
+    return (key or _env(p.env)) or None
 
 
 def _minutes(raw) -> int:
@@ -292,6 +315,7 @@ def load_settings(workspace: str | None = None) -> Settings:
     api_id = str(g("tg_api_id", "TG_API_ID", "") or "")
     rpm = str(g("gemini_rpm", "GEMINI_RPM", "") or "")
     budget = parse_budget(g("daily_budget_usd", "DAILY_BUDGET_USD", ""))
+    custom_url = str(g("custom_base_url", "CUSTOM_BASE_URL", "") or "").strip()
     return Settings(
         workspace=slug,
         workspace_dir=ws_dir,
@@ -313,6 +337,8 @@ def load_settings(workspace: str | None = None) -> Settings:
         tg_session=g("tg_session"),
         **live_settings(slug),
         daily_budget_usd=budget,
+        max_task_usd=parse_budget(g("max_task_usd", "MAX_TASK_USD", "")),
+        base_urls={"custom": custom_url} if custom_url else {},
         extra={"ai_paused": bool(g("ai_paused", "", False))},
     )
 

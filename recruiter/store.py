@@ -4,8 +4,11 @@ Barcha sozlamalar (Gemini kaliti, Telegram sessiyasi, ovoz, kanallar ...) paneln
 o'zgartiriladi va shu yerda saqlanadi — .env fayllarini qo'lda tahrirlash shart emas.
 
 Sozlama ko'lami: avval agent (workspace) ning o'zi, topilmasa umumiy ("_global") qiymat, u ham bo'lmasa .env.
-Maxfiy qiymatlar (kalitlar, Telegram sessiyasi) Windows'da DPAPI bilan shifrlanadi — fayl boshqa kompyuterga
-yoki boshqa Windows foydalanuvchisiga ko'chirilsa ochilmaydi.
+Maxfiy qiymatlar (barcha API kalitlari, Telegram sessiyasi) shifrlanadi:
+- Windows'da DPAPI — fayl boshqa kompyuterga yoki boshqa Windows foydalanuvchisiga ko'chirilsa ochilmaydi;
+- boshqa tizimlarda (yoki DPAPI ishlamasa) AES-256-GCM — kalit app.db yonidagi `app.db.key` faylida (faqat egasi
+  o'qiy oladi, 0600). app.db yolg'iz o'zi (zaxira nusxa, yuborilgan fayl) kalitlarni ochib bermaydi.
+Eski "b64:" yozuvlar (2.x, shifrlanmagan) ombor ochilganda avtomatik qayta shifrlanadi.
 """
 from __future__ import annotations
 
@@ -20,11 +23,17 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 GLOBAL = "_global"
 SECRET_KEYS = {"gemini_api_key", "tg_api_hash", "tg_session"}
+SECRET_SUFFIXES = ("_api_key", "_secret", "_access_token")   # 3.0: har qanday provayder/kanal kaliti
 SESSION_DAYS = 30
+
+
+def is_secret(key: str) -> bool:
+    return key in SECRET_KEYS or key.endswith(SECRET_SUFFIXES)
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -74,27 +83,75 @@ def _dpapi(data: bytes, encrypt: bool) -> bytes | None:
         kernel32.LocalFree(out.pbData)
 
 
-def seal(value: str) -> str:
+def _aes(key: bytes | None):
+    if not key:
+        return None
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:          # kutubxona yo'q — eski usul (b64) qoladi
+        return None
+    return AESGCM(key)
+
+
+def seal(value: str, aes_key: bytes | Callable[[], bytes | None] | None = None) -> str:
+    """Maxfiy qiymatni saqlash shakli: dpapi: (Windows) → aes: (kalit fayli bilan) → b64: (shifrlanmagan, eski).
+    aes_key funksiya bo'lishi mumkin — kalit fayli faqat DPAPI ishlamaganda yaratiladi."""
     raw = value.encode("utf-8")
     enc = _dpapi(raw, True)
     if enc is not None:
         sealed = "dpapi:" + base64.b64encode(enc).decode()
         if unseal(sealed) == value:      # Windows shifrlash ishlamasa kalit yo'qolmasin
             return sealed
+    if callable(aes_key):
+        aes_key = aes_key()
+    aead = _aes(aes_key)
+    if aead is not None:
+        nonce = secrets.token_bytes(12)
+        sealed = "aes:" + base64.b64encode(nonce + aead.encrypt(nonce, raw, b"hr-agent")).decode()
+        if unseal(sealed, aes_key) == value:
+            return sealed
     return "b64:" + base64.b64encode(raw).decode()
 
 
-def unseal(value: str) -> str:
+def unseal(value: str, aes_key: bytes | None = None) -> str:
     kind, _, body = value.partition(":")
     try:
         if kind == "dpapi":
             dec = _dpapi(base64.b64decode(body), False)
             return dec.decode("utf-8") if dec is not None else ""
+        if kind == "aes":
+            aead = _aes(aes_key)
+            if aead is None:
+                return ""
+            blob = base64.b64decode(body)
+            return aead.decrypt(blob[:12], blob[12:], b"hr-agent").decode("utf-8")
         if kind == "b64":
             return base64.b64decode(body).decode("utf-8")
-    except Exception:  # noqa: BLE001 — buzilgan qiymat bo'sh deb hisoblanadi
+    except Exception:  # noqa: BLE001 — buzilgan qiymat yoki boshqa kalit — bo'sh deb hisoblanadi
         return ""
     return value
+
+
+def _load_key(path: Path, *, create: bool) -> bytes | None:
+    """AES kaliti (32 bayt) fayldan; yo'q bo'lsa va create=True — yangisini yaratadi (0600)."""
+    try:
+        data = path.read_bytes()
+        if len(data) == 32:
+            return data
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    if not create:
+        return None
+    key = secrets.token_bytes(32)
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(key)
+    except OSError:
+        return None
+    return key
 
 
 # ------------------------------------------------------------------------- parol
@@ -132,6 +189,33 @@ class AppStore:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
+        self.key_path = self.path.with_name(self.path.name + ".key")
+        self._key: bytes | None = _load_key(self.key_path, create=False)
+        self._upgrade_secrets()
+
+    def _aes_key(self) -> bytes | None:
+        if self._key is None:
+            self._key = _load_key(self.key_path, create=True)
+        return self._key
+
+    def _upgrade_secrets(self) -> None:
+        """2.x dan qolgan "b64:" (shifrlanmagan) maxfiy qiymatlarni shifrlab qayta yozish."""
+        for r in self._q("SELECT scope, key, value FROM settings"):
+            if not is_secret(r["key"]):
+                continue
+            try:
+                stored = json.loads(r["value"])
+            except ValueError:
+                continue
+            if not isinstance(stored, str) or (stored.startswith(("dpapi:", "aes:")) and unseal(stored, self._key)):
+                continue
+            plain = unseal(stored, self._key)
+            if not plain:
+                continue
+            sealed = seal(plain, self._aes_key)
+            if sealed != stored and not sealed.startswith("b64:"):
+                self._x("UPDATE settings SET value=? WHERE scope=? AND key=?",
+                        (json.dumps(sealed), r["scope"], r["key"]))
 
     def _q(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         with self.lock:
@@ -148,8 +232,8 @@ class AppStore:
             rows = self._q("SELECT value FROM settings WHERE scope=? AND key=?", (sc, key))
             if rows:
                 raw = rows[0]["value"]
-                if key in SECRET_KEYS:
-                    return unseal(json.loads(raw)) or default
+                if is_secret(key):
+                    return unseal(json.loads(raw), self._key) or default
                 return json.loads(raw)
         return default
 
@@ -157,7 +241,7 @@ class AppStore:
         if value is None or value == "":
             self._x("DELETE FROM settings WHERE scope=? AND key=?", (scope, key))
             return
-        stored = seal(str(value)) if key in SECRET_KEYS else value
+        stored = seal(str(value), self._aes_key) if is_secret(key) else value
         self._x("INSERT INTO settings (scope, key, value) VALUES (?,?,?) ON CONFLICT(scope, key) "
                 "DO UPDATE SET value=excluded.value", (scope, key, json.dumps(stored, ensure_ascii=False)))
 

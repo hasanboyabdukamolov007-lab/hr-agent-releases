@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
-               reports, screening, updater)
+               providers, reports, screening, updater)
 from ..config import AppConfig, Vacancy
 from ..db import now_iso
 from ..llm import LLMError
@@ -178,6 +178,7 @@ class AiIn(BaseModel):
     rpm: int | None = Field(default=None, ge=1, le=1000)
     report_lang: str | None = None
     daily_budget: float | None = Field(default=None, ge=0, le=99999)   # kunlik AI chegarasi, USD; 0 — yo'q
+    max_task_usd: float | None = Field(default=None, ge=0, le=99999)   # 3.0: bitta vazifa chegarasi, USD; 0 — yo'q
 
 
 class AiTestIn(BaseModel):
@@ -186,6 +187,35 @@ class AiTestIn(BaseModel):
     chat_model: str | None = None
     tts_model: str | None = None
     stt_model: str | None = None
+
+
+class ProviderIn(BaseModel):
+    api_key: str | None = Field(default=None, max_length=400)    # "" — o'chirish
+    base_url: str | None = Field(default=None, max_length=300)   # faqat "custom" uchun
+
+
+KEY_RE = re.compile(r"[\x21-\x7e]{16,400}")
+GEMINI_MODEL_RE = re.compile(r"gemini-[a-z0-9.\-]{2,60}")
+MODEL_NAME_RE = re.compile(r"[A-Za-z0-9._/:\-]{1,100}")
+
+
+def valid_chat_model(val: str) -> bool:
+    """Suhbat/asosiy model: "auto", "gemini-..." yoki "provayder:model" (katalogdagi provayder)."""
+    if val == providers.AUTO or GEMINI_MODEL_RE.fullmatch(val):
+        return True
+    pid, sep, name = val.partition(":")
+    return bool(sep) and pid in providers.PROVIDERS and pid != "gemini" and bool(MODEL_NAME_RE.fullmatch(name))
+
+
+def valid_base_url(url: str) -> bool:
+    """O'z serveringiz manzili: https://... yoki shu kompyuterdagi server (http://localhost, http://127.0.0.1)."""
+    return bool(re.fullmatch(r"https://[A-Za-z0-9.\-]+(:\d{2,5})?(/[A-Za-z0-9._~/\-]*)?", url)
+                or re.fullmatch(r"http://(localhost|127\.0\.0\.1)(:\d{2,5})?(/[A-Za-z0-9._~/\-]*)?", url))
+
+
+def mask_key(key: str | None) -> str:
+    """Panelda faqat oxirgi 4 belgi ko'rinadi."""
+    return ("••••" + key[-4:]) if key and len(key) >= 8 else ("••••" if key else "")
 
 
 class VoiceIn(BaseModel):
@@ -1266,7 +1296,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {
             "ai": {"has_key": bool(s.gemini_api_key), "model": s.model, "chat_model": s.fast_model,
                    "tts_model": s.tts_model, "stt_model": s.gemini_model, "rpm": s.gemini_rpm,
-                   "daily_budget": s.daily_budget_usd,
+                   "daily_budget": s.daily_budget_usd, "max_task_usd": s.max_task_usd,
                    "report_lang": s.report_lang,
                    "defaults": {"model": DEFAULT_MODEL, "chat_model": DEFAULT_CHAT_MODEL,
                                 "tts_model": DEFAULT_TTS_MODEL, "stt_model": DEFAULT_STT_MODEL}},
@@ -1291,13 +1321,16 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             val = getattr(body, field)
             if val is not None:
                 val = val.strip()
-                if val and not re.fullmatch(r"gemini-[a-z0-9.\-]{2,60}", val):
+                ok = valid_chat_model(val) if field in ("model", "chat_model") else GEMINI_MODEL_RE.fullmatch(val)
+                if val and not ok:
                     raise HTTPException(400, f"bad_model:{field}")
                 store.set(ws, field, val or None)
         if body.rpm is not None:
             store.set(ws, "gemini_rpm", str(body.rpm))
         if body.daily_budget is not None:
             store.set(ws, "daily_budget_usd", str(parse_budget(body.daily_budget)) if body.daily_budget > 0 else None)
+        if body.max_task_usd is not None:
+            store.set(ws, "max_task_usd", str(parse_budget(body.max_task_usd)) if body.max_task_usd > 0 else None)
         if body.report_lang in LANGS:
             store.set(ws, "report_lang", body.report_lang)
         await rt.restart(ws)
@@ -1315,6 +1348,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             v = (getattr(body, f) or "").strip()
             if v:
                 current[f] = v
+        current = {f: v for f, v in current.items() if v.startswith("gemini-")}   # 3.0: boshqa provayder/auto — bu yerda emas
         res = await gemini.check_key(key, current, transport=app.state.gemini_transport)
         res["source"] = "typed" if typed else ("saved" if key else "none")
         return res
@@ -1334,6 +1368,81 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 continue
             (tts if "tts" in name else text).append(name)
         return {"text": sorted(set(text), reverse=True), "tts": sorted(set(tts), reverse=True)}
+
+    # ---------------------------------------------------------- 3.0: AI provayderlar
+    def _provider(pid: str):
+        p = providers.PROVIDERS.get(pid)
+        if p is None:
+            raise HTTPException(404, "not_found")
+        return p
+
+    @app.get("/api/settings/providers")
+    def settings_providers(agent: Agent = Depends(agent_of)) -> dict:
+        """Provayderlar: kalit bor-yo'qligi (kalitning o'zi emas), havolalar, modellar va rasmiy narxlar."""
+        from .. import pricing
+        from ..providers import select
+        s, llm = agent.rec.settings, agent.rec.llm
+        items = []
+        for p in providers.PROVIDERS.values():
+            key = s.provider_key(p.id)
+            models = []
+            for m in providers.MODELS:
+                if m.provider != p.id:
+                    continue
+                pr = pricing.price(m.id)
+                models.append({"id": m.id, "name": m.name, "tier": m.tier, "vision": m.vision, "docs": m.docs,
+                               "verified": m.verified, "in": pr.text_in if pr else None, "out": pr.out if pr else None,
+                               "confirmed": bool(pr and pr.confirmed)})
+            items.append({"id": p.id, "name": p.name, "kind": p.kind, "key_url": p.key_url,
+                          "pricing_url": p.pricing_url, "note": p.note, "has_key": bool(key), "masked": mask_key(key),
+                          "base_url": s.base_urls.get(p.id, "") if p.id == "custom" else p.base_url,
+                          "models": models})
+        avail = llm.available()
+        pick = {role: (m.id if (m := select.cheapest(avail, role)) else None) for role in ("main", "fast")}
+        return {"providers": items, "auto": pick, "model": s.model, "chat_model": s.fast_model,
+                "max_task_usd": s.max_task_usd, "checked": pricing.OTHER_CHECKED}
+
+    @app.post("/api/settings/providers/{pid}")
+    async def settings_provider_save(pid: str, body: ProviderIn, agent: Agent = Depends(agent_of)) -> dict:
+        p, ws = _provider(pid), agent.workspace
+        if body.api_key is not None:
+            key = body.api_key.strip()
+            if key and not KEY_RE.fullmatch(key):
+                raise HTTPException(400, "bad_key")
+            store.set(ws, p.key_setting, key or None)
+            if (store.get(ws, p.key_setting, inherit=False) or None) != (key or None):
+                raise HTTPException(500, "key_not_saved")
+        if body.base_url is not None:
+            if pid != "custom":
+                raise HTTPException(400, "bad_request")
+            url = body.base_url.strip().rstrip("/")
+            if url and not valid_base_url(url):
+                raise HTTPException(400, "bad_url")
+            store.set(ws, "custom_base_url", url or None)
+        await rt.restart(ws)
+        return {"ok": True}
+
+    @app.post("/api/settings/providers/{pid}/test")
+    async def settings_provider_test(pid: str, body: ProviderIn, agent: Agent = Depends(agent_of)) -> dict:
+        """Kalitni tekshirish (pul sarflamaydigan modellar ro'yxati so'rovi). Kiritilgan (saqlanmagan) kalit bo'lsa —
+        o'sha, aks holda saqlangani. Kalit hech qayerga saqlanmaydi."""
+        p, s = _provider(pid), agent.rec.settings
+        typed = (body.api_key or "").strip()
+        key = typed or s.provider_key(pid) or ""
+        if not key:
+            return {"ok": False, "code": "no_key", "detail": "", "models": [], "source": "none"}
+        if pid != "custom":           # kalit faqat provayderning o'z manziliga yuboriladi
+            if body.base_url:
+                raise HTTPException(400, "bad_request")
+            base = p.base_url or None
+        else:
+            base = (body.base_url or "").strip().rstrip("/") or s.base_urls.get(pid) or None
+            if not (base and valid_base_url(base)):
+                raise HTTPException(400, "bad_url")
+        res = await providers.check_key(pid, key, base_url=base)
+        res["source"] = "typed" if typed else "saved"
+        res["models"] = list(res.get("models") or [])[:200]
+        return res
 
     @app.post("/api/settings/voice")
     def settings_voice(body: VoiceIn, agent: Agent = Depends(agent_of)) -> dict:
