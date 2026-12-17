@@ -585,3 +585,25 @@ table.t tr.clickable:hover td{background:var(--panel-2)}
 details.more.card.bl-seller{padding:0;border-top:1px solid var(--line)}
 details.more.bl-seller>summary{padding:14px 18px;flex-wrap:wrap}
 @media (max-width:700px){.grid3{grid-template-columns:1fr}}
+
+/* ---------- 3.0.0: «Ustoz» (birinchi sozlash) va Kontaktlar */
+.us-steps{grid-template-columns:repeat(5,1fr)}
+a.ph-step{text-decoration:none}
+a.ph-step:hover{border-color:var(--accent)}
+.ph-step.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;color:var(--text)}
+details.us-step>summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:center}
+details.us-step>summary::-webkit-details-marker{display:none}
+details.us-step>summary .ph-dot{color:var(--text-2)}
+details.us-step.ok>summary .ph-dot{background:var(--ok);border-color:var(--ok);color:var(--panel)}
+details.us-step:not([open])>summary{border-bottom:0}
+.us-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.us-role{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line-2);border-radius:var(--r);padding:9px 11px;cursor:pointer}
+.us-role .us-desc{display:block;margin-top:2px;line-height:1.35}
+.us-chat{margin-top:4px}
+.ct-badges{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.ct-badges .badge{font-size:11.5px}
+.ct-src{display:flex;flex-direction:column;gap:6px}
+.ct-row{display:flex;gap:10px;align-items:center;border:1px solid var(--line-2);border-radius:var(--r);padding:8px 11px;background:var(--panel)}
+.ct-call{align-self:center;display:flex;gap:6px;align-items:center;font-size:13px;color:var(--text-2);background:var(--panel-2);border:1px dashed var(--line);border-radius:20px;padding:5px 12px}
+.ct-call .t{margin-left:6px;color:var(--text-3,var(--text-2));font-size:12px}
+@media (max-width:900px){.us-steps{grid-template-columns:repeat(2,1fr)}.us-roles{grid-template-columns:1fr}}

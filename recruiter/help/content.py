@@ -399,6 +399,73 @@ OWN["backup"] = {
                "The backup holds candidates' personal data: keep it somewhere password-protected and never share it."),
 }
 
+# ---------------------------------------------------------------- 3.0.0: «Ustoz» va «Kontaktlar»
+OWN["ustoz"] = {
+    "group": "agent", "icon": "check", "route": "#/ustoz", "links": [],
+    "title": _t("«Ustoz»: agentni 5 qadamda ishga tushirish", "«Наставник»: запуск агента за 5 шагов",
+                "“Mentor”: launching the agent in 5 steps"),
+    "summary": _t("Birinchi kuni nimadan boshlashni bilmasangiz, «Ustoz» sizni qadamma-qadam olib boradi.",
+                  "Если не знаете, с чего начать, «Наставник» проведёт вас шаг за шагом.",
+                  "If you don't know where to start, the “Mentor” walks you through step by step."),
+    "steps": {
+        "uz": ["Chap menyuda «Ustoz» ni oching yoki bosh sahifadagi «Ustoz bilan sozlash» tugmasini bosing.",
+               "1-qadam: kompaniya nomi, sohasi va manzilini yozib, «Saqlash» ni bosing.",
+               "2-qadam: agent bajaradigan rollarni yoqing (masalan, HR va sotuv menejeri) va «Davom etish» ni bosing.",
+               "3-qadam: AI xizmatini tanlang, «Kalit olish» havolasidan kalit oling, uni qo'yib «Tekshirish va saqlash» ni bosing.",
+               "4-qadam: Telegram yoki boshqa kanalni ulang; tugma kerakli sahifani ochadi.",
+               "5-qadam: sinov xabarini yuboring. Agent javob bersa, hammasi ishlayapti.",
+               "Har bir qadam ma'lumot haqiqatan saqlangandagina ✓ bo'ladi. «Keyinroq» ni bossangiz, «Ustoz» o'zi ochilmaydi."],
+        "ru": ["Откройте «Наставник» в левом меню или нажмите «Настроить с наставником» на главной.",
+               "Шаг 1: впишите название компании, сферу и адрес и нажмите «Сохранить».",
+               "Шаг 2: включите роли агента (например, HR и менеджер по продажам) и нажмите «Продолжить».",
+               "Шаг 3: выберите AI-сервис, получите ключ по ссылке «Получить ключ», вставьте его и нажмите «Проверить и сохранить».",
+               "Шаг 4: подключите Telegram или другой канал; кнопка откроет нужную страницу.",
+               "Шаг 5: отправьте тестовое сообщение. Если агент ответил — всё работает.",
+               "Шаг отмечается ✓ только когда данные действительно сохранены. После «Позже» наставник сам не открывается."],
+        "en": ["Open “Mentor” in the left menu or click “Set up with the mentor” on the home page.",
+               "Step 1: enter the company name, industry and address and click “Save”.",
+               "Step 2: turn on the agent's roles (for example HR and sales manager) and click “Continue”.",
+               "Step 3: choose an AI service, get a key from the “Get a key” link, paste it and click “Check and save”.",
+               "Step 4: connect Telegram or another channel; the button opens the right page.",
+               "Step 5: send a test message. If the agent replies, everything works.",
+               "A step gets ✓ only once the data is really saved. After “Later”, the mentor no longer opens by itself."]},
+    "price": _t("«Ustoz» bepul; sinov xabari AI xizmatining bitta kichik so'roviga teng.",
+                "«Наставник» бесплатный; тестовое сообщение — один небольшой запрос к AI-сервису.",
+                "The mentor is free; the test message is one small request to the AI service."),
+    "note": _t("«Ustoz» faqat admin uchun. HR rolidagi sinov xabari nomzodlar ro'yxatiga tushmaydi.",
+               "«Наставник» доступен только админу. Тестовое сообщение роли HR не попадает в список кандидатов.",
+               "The mentor is for admins only. An HR test message doesn't appear in the candidate list."),
+}
+
+OWN["contacts"] = {
+    "group": "data", "icon": "people", "route": "#/contacts", "links": [],
+    "title": _t("Kontaktlar: hamma suhbatdoshlar bir joyda", "Контакты: все собеседники в одном месте",
+                "Contacts: everyone you talk to in one place"),
+    "summary": _t("Bir odam Telegram, WhatsApp va telefon orqali yozgan bo'lsa ham, u bitta kontakt bo'lib ko'rinadi.",
+                  "Даже если человек писал в Telegram, WhatsApp и звонил, он виден как один контакт.",
+                  "Even if someone wrote on Telegram and WhatsApp and also called, they show up as one contact."),
+    "steps": {
+        "uz": ["Chap menyuda «Kontaktlar» ni oching.",
+               "Ism, @username yoki telefon raqami bilan qidiring; kanal bo'yicha saralash ham mumkin.",
+               "Kontaktni bosing: barcha kanallardagi xabarlar va qo'ng'iroqlar vaqt bo'yicha bitta tasmada chiqadi.",
+               "«Nomzod kartasi» yoki «Suhbatni ochish» tugmasi o'sha manbaning o'z sahifasini ochadi.",
+               "Telefon raqami bir xil bo'lsa yoki odam bitta akkauntdan turli rollar bilan yozishsa, ular avtomatik birlashadi."],
+        "ru": ["Откройте «Контакты» в левом меню.",
+               "Ищите по имени, @username или номеру телефона; можно отфильтровать по каналу.",
+               "Нажмите на контакт: сообщения и звонки из всех каналов покажутся в одной ленте по времени.",
+               "Кнопка «Карточка кандидата» или «Открыть диалог» откроет страницу этого источника.",
+               "Если номер телефона совпадает или человек писал разным ролям с одного аккаунта, записи объединяются сами."],
+        "en": ["Open “Contacts” in the left menu.",
+               "Search by name, @username or phone number; you can also filter by channel.",
+               "Click a contact: messages and calls from every channel appear in one timeline.",
+               "The “Candidate card” or “Open chat” button opens that source's own page.",
+               "Records merge by themselves when the phone number matches or the person wrote to different roles from one account."]},
+    "price": _t("Bepul.", "Бесплатно.", "Free."),
+    "note": _t("Qo'ng'iroqlar faqat admin uchun ko'rinadi. Kontaktlar alohida saqlanmaydi: ular mavjud suhbatlardan yig'iladi.",
+               "Звонки видит только админ. Контакты не хранятся отдельно: они собираются из существующих диалогов.",
+               "Only admins see calls. Contacts aren't stored separately: they're built from existing conversations."),
+}
+
 # ---------------------------------------------------------------- 2.14.0: tariflar, litsenziya, to'lov
 OWN["tariffs"] = {
     "group": "billing", "icon": "card", "route": "#/settings/billing",

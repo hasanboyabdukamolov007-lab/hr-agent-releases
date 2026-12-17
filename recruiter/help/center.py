@@ -101,8 +101,8 @@ def _all(lang: str) -> list[dict]:
     out.append(_meta("phone-webhook", base, conv, steps=ph["webhook"], checked=ph["checked"]))
     out.append(_meta("phone-legal", base, conv, steps=ph["legal"], checked=ph["checked"]))
 
-    # Rollar, skillar, plaginlar
-    for slug in ("roles", "skills", "video-skill", "plugins"):
+    # «Ustoz» (3.0.0), rollar, skillar, plaginlar
+    for slug in ("ustoz", "roles", "skills", "video-skill", "plugins"):
         out.append(_own(slug, C.OWN[slug], base, conv))
 
     # Konnektorlar: umumiy yo'riqnoma + har bir tayyor shablon
@@ -115,6 +115,7 @@ def _all(lang: str) -> list[dict]:
                     "links": [_link(u, base, conv) for u in t["links"]], "price": t["price"], "note": t["note"],
                     "checked": t["checked"]})
 
+    out.append(_own("contacts", C.OWN["contacts"], base, conv))
     out.append(_own("backup", C.OWN["backup"], base, conv))
     out.append(_own("tariffs", C.OWN["tariffs"], base, conv))
     return out

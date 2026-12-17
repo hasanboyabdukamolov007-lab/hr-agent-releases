@@ -254,8 +254,8 @@ function renderAuth() {
 
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
-  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
-  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"], ["help", "book", "nav.help"],
+  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["contacts", "user", "nav.contacts"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
+  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"], ["ustoz", "check", "nav.ustoz"], ["help", "book", "nav.help"],
 ];
 async function startShell() {
   try { S.me = await api("/api/me"); } catch (e) {
@@ -266,7 +266,7 @@ async function startShell() {
   $("#app").innerHTML = `<div class="shell">
     <aside class="side">
       <div class="brand"><img src="/static/icon.svg" alt=""><div><b>HR-Agent</b><span id="co-name">${esc(S.me.company)}</span></div></div>
-      <nav class="nav">${PAGES.map(([id, ic, k]) => `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`).join("")}</nav>
+      <nav class="nav">${PAGES.filter((p) => p[0] !== "ustoz" || isAdmin()).map(([id, ic, k]) => `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`).join("")}</nav>
       <div class="side-foot">
         <div class="status-line" id="st-ai"><i class="dot"></i><span></span></div>
         <div class="status-line" id="st-tg"><i class="dot"></i><span></span></div>
@@ -329,9 +329,9 @@ function route() {
   $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $("#page-title").textContent = t("nav." + page);
   const content = $("#content");
-  content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
+  content.className = "content" + (page === "candidates" || page === "chat" || page === "contacts" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings, help: pageHelp})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings, help: pageHelp, ustoz: pageUstoz, contacts: pageContacts})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -928,9 +928,10 @@ function evDetail(e) {   // "plan" yozuvi: "#3 waiting_owner" → "#3 Sizning qa
 async function pageHome() {
   const c = $("#content");
   c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
-  let ov, feed;
-  try { [ov, feed] = await Promise.all([api("/api/overview"), api("/api/activity?limit=25")]); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  let ov, feed, us = null;
+  try { [ov, feed, us] = await Promise.all([api("/api/overview"), api("/api/activity?limit=25"), isAdmin() ? api("/api/ustoz").catch(() => null) : null]); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
   S.overview = ov; renderStatus();
+  if (S.page === "home" && usAutoOpen(us)) return;
   const k = ov.kpi;
   const steps = [
     [!!ov.status.ai, "s_ai", "#/settings/ai", t("home.s_ai_sub"), t("home.open_settings")],
@@ -938,12 +939,14 @@ async function pageHome() {
     [!!ov.has_vacancies, "s_vac", "#/vacancies", t("home.s_vac_sub"), t("home.create_vacancy")],
   ];
   const pending = steps.filter((x) => !x[0]).length;
-  const setup = pending ? `<div class="card setup"><div class="card-h"><h2 class="grow">${t("home.setup")}</h2><span class="small muted">${steps.length - pending}/${steps.length}</span></div>
+  const usBtn = us && !us.complete ? `<a class="btn sm" href="#/ustoz">${ic15("check")} ${t("ust.open_btn")} · ${us.done_count}/${us.total}</a>` : "";
+  const setup = pending ? `<div class="card setup"><div class="card-h"><h2 class="grow">${t("home.setup")}</h2>${usBtn}<span class="small muted">${steps.length - pending}/${steps.length}</span></div>
     ${steps.map(([done, k, href, sub, btn], i) => `<div class="stp ${done ? "done" : (k === "s_tg" && ov.status.telegram === "error") ? "bad" : ""}"><span class="num">${done ? "✓" : i + 1}</span>
       <div><b>${t("home." + k)}</b>${done ? "" : `<div class="small muted">${esc(sub)}</div>`}</div>${done ? "" : `<a class="btn sm ${i === steps.findIndex((x) => !x[0]) ? "primary" : ""}" href="${href}">${btn}</a>`}</div>`).join("")}</div>` : "";
   const stage = (v, l, cls = "") => `<a href="#/candidates" class="${cls}"><div class="v">${v}</div><div class="l">${l}</div></a>`;
   const stale = ov.status.scheduler_ok === false ? `<div class="notice warn">${esc(t("home.sched_stale", {at: fmtFull(ov.status.scheduler_last)}))}</div>` : "";
-  c.innerHTML = `${stale}${setup}
+  const usCard = !pending && usBtn && !us.dismissed ? `<div class="card setup"><div class="card-h"><div class="grow"><h2>${t("ust.home_title")}</h2><div class="sub">${t("ust.home_sub")}</div></div>${usBtn}</div></div>` : "";
+  c.innerHTML = `${stale}${setup}${usCard}
     <div class="top-row">
       <div class="card pipe">${stage(k.today, t("home.k_today"))}${stage(k.talking, t("home.k_talking"))}${stage(k.shortlisted, t("home.k_short"), "key")}${stage(k.interview, t("home.k_interview"))}${stage(k.hired, t("home.k_hired"))}</div>
       <a class="need ${k.approvals ? "on" : ""}" href="#/approvals"><div class="v">${k.approvals}</div><div class="l">${k.approvals ? t("home.need") : t("home.need_none")}</div></a>
@@ -4168,6 +4171,224 @@ function helpMedia(box, slug, D) {
   const a = $("#hl-audio", box), v = $("#hl-video", box);
   if (a) a.onclick = make("audio");
   if (v) v.onclick = make("video");
+}
+
+// ------------------------------------------------------------------ 3.0.0: «Ustoz» — birinchi sozlash (5 qadam)
+const US_STEPS = ["company", "roles", "ai", "channel", "test"];
+async function pageUstoz() {
+  const c = $("#content");
+  if (!isAdmin()) { c.innerHTML = `<div class="notice">${t("ust.need_admin")}</div>`; return; }
+  if (!S.us) c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let st, roles, prov, set;
+  try {
+    [st, roles, prov, set] = await Promise.all([api("/api/ustoz"), api("/api/roles").then((r) => r.roles),
+      api("/api/settings/providers"), api("/api/settings")]);
+  } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "ustoz") return;
+  S.us = st;
+  const open = US_STEPS.includes(S.param) ? S.param : (st.next || "test");
+  const body = {company: usCompany, roles: usRoles, ai: usAi, channel: usChannel, test: usTest};
+  c.innerHTML = `<div class="col gap-lg us">
+    <div class="card"><div class="card-h"><div class="grow"><h2>${st.complete ? t("ust.done_title") : t("ust.title")}</h2>
+        <div class="sub">${st.complete ? t("ust.done_sub") : t("ust.sub")}</div></div>${guideBtn("ustoz")}</div>
+      <div class="card-b col gap">
+        <div class="ph-steps us-steps">${US_STEPS.map((k, i) => `<a class="ph-step ${st.steps[k] ? "ok" : ""} ${k === open ? "cur" : ""}" href="#/ustoz/${k}"><span class="ph-dot">${st.steps[k] ? "✓" : i + 1}</span>${t("ust.s_" + k)}</a>`).join("")}</div>
+        <div class="row wrap"><span class="small muted grow">${t("ust.progress", {n: st.done_count, m: st.total})}</span>
+          ${st.complete ? `<a class="btn sm primary" href="#/home">${t("ust.to_home")}</a>` : `<button class="btn sm ghost" id="us-later">${t("ust.later")}</button>`}</div>
+      </div></div>
+    ${US_STEPS.map((k, i) => `<details class="card us-step ${st.steps[k] ? "ok" : ""}" data-s="${k}" ${k === open ? "open" : ""}>
+      <summary class="card-h"><span class="ph-dot">${st.steps[k] ? "✓" : i + 1}</span><div class="grow"><h2>${t("ust.s_" + k)}</h2><div class="sub">${t("ust.h_" + k)}</div></div></summary>
+      <div class="card-b col gap">${body[k](st, {roles, prov, set})}</div></details>`).join("")}
+  </div>`;
+  usBind(c, st, {roles, prov, set});
+}
+const usNext = () => { S.param = null; go("#/ustoz"); };
+function usCompany(st, d) {
+  const co = d.set.company || {};
+  const f = (id, k, v, ph) => `<label class="f">${t("ust.f_" + k)}<input class="input" id="${id}" value="${esc(v || "")}" placeholder="${esc(t(ph))}" maxlength="200"></label>`;
+  return `<div class="grid2">${f("us-co-n", "name", co.name, "ust.ph_name")}${f("us-co-i", "industry", co.industry, "ust.ph_industry")}</div>
+    ${f("us-co-a", "address", co.address, "ust.ph_address")}
+    <div class="row wrap"><span class="small faint grow">${t("ust.co_more")} <a href="#/settings/company">${t("nav.settings")}</a></span>
+      <button class="btn primary" id="us-co-save">${t("common.save")}</button></div>`;
+}
+function usRoles(st, d) {
+  const rows = d.roles.map((r) => `<label class="us-role"><span class="switch"><input type="checkbox" data-role="${esc(r.slug)}" ${r.enabled ? "checked" : ""}><span></span></span>
+    <span class="grow"><b>${esc(roleTitle(r))}</b>${r.hr ? ` <span class="badge">HR</span>` : ""}${r.goal && S.lang.startsWith("uz") ? `<span class="small muted us-desc">${esc(S.lang === "uz_cyrl" ? toCyrillic(r.goal) : r.goal)}</span>` : ""}</span></label>`).join("");
+  return `<div class="us-roles">${rows}</div>
+    <div class="row wrap"><span class="small faint grow">${t("ust.roles_more")} <a href="#/roles">${t("nav.roles")}</a></span>
+      <button class="btn primary" id="us-roles-ok">${t("ust.continue")}</button></div>`;
+}
+function usAi(st, d) {
+  const list = d.prov.providers.filter((p) => p.id !== "custom");
+  const has = list.filter((p) => p.has_key);
+  const pick = (has[0] || list.find((p) => p.id === "gemini") || list[0] || {}).id;
+  const head = st.steps.ai
+    ? `<div class="notice ok small">${t("ust.ai_ok")}${has.length ? ": " + has.map((p) => esc(p.name)).join(", ") : ""}</div>`
+    : (has.length ? `<div class="notice warn small">${t("ust.ai_saved_off")} <a href="#/settings/ai">${t("ust.ai_open")}</a></div>` : "");
+  return `${head}
+    <label class="f">${t("ust.f_provider")}<span class="hint">${t("ust.h_provider")}</span>
+      <select class="input" id="us-pv">${list.map((p) => opt(p.id, p.name + (p.has_key ? " ✓" : ""), p.id === pick)).join("")}</select></label>
+    <div class="row wrap"><a class="btn sm" id="us-pv-link" target="_blank" rel="noopener noreferrer" href="#">${ic15("plane")} ${t("ust.get_key")}</a>
+      <span class="small faint grow" id="us-pv-note"></span></div>
+    <div class="keyrow"><input class="input grow" id="us-key" type="password" autocomplete="off" spellcheck="false" placeholder="${esc(t("ust.ph_key"))}">
+      <button class="btn primary" id="us-key-save">${t("ust.check_save")}</button></div>
+    <div id="us-key-res"></div>
+    <div class="small faint">${t("pv.privacy")} <a href="#/settings/ai">${t("ust.ai_open")}</a></div>`;
+}
+function usChannel(st) {
+  const tg = {on: ["ok", t("status.tg_on")], connecting: ["warn", t("status.tg_connecting")], error: ["bad", t("status.tg_error")], off: ["", t("status.tg_off")]}[st.telegram] || ["", t("status.tg_off")];
+  return `<div class="row wrap"><span class="status-line"><i class="dot ${tg[0]}"></i><span>${tg[1]}</span></span>
+      ${st.channels.length ? `<span class="small">${t("ust.ch_on")}: ${st.channels.map((k) => `<span class="badge ok">${esc(ctChan(k))}</span>`).join(" ")}</span>` : ""}</div>
+    <div class="small muted">${t("ust.ch_text")}</div>
+    <div class="row wrap"><a class="btn ${st.steps.channel ? "" : "primary"}" href="#/settings/telegram">${t("ust.ch_tg")}</a>
+      <a class="btn" href="#/inbox">${t("ust.ch_other")}</a><a class="btn ghost" href="#/calls">${t("ust.ch_phone")}</a></div>`;
+}
+function usTest(st, d) {
+  const en = d.roles.filter((r) => r.enabled);
+  if (!en.length) return `<div class="notice warn small">${t("err.us_no_roles")}</div>`;
+  const first = en[0];
+  return `${st.steps.ai ? "" : `<div class="notice warn small">${t("err.us_no_ai")}</div>`}
+    <label class="f">${t("ust.f_role")}<select class="input" id="us-t-role">${en.map((r) => opt(r.slug, roleTitle(r), r.slug === first.slug)).join("")}</select></label>
+    <label class="f">${t("ust.f_msg")}<textarea class="input" id="us-t-text" rows="2" maxlength="1000">${esc(t(first.hr ? "ust.msg_hr" : "ust.msg_other"))}</textarea></label>
+    <div class="row"><span class="small faint grow">${t("ust.test_note")}</span><button class="btn primary" id="us-t-send" ${st.steps.ai ? "" : "disabled"}>${ic15("send")} ${t("ust.send")}</button></div>
+    <div id="us-t-out"></div>`;
+}
+function usBind(c, st, d) {
+  const later = $("#us-later", c);
+  if (later) later.onclick = async (e) => {
+    if (await act(e.currentTarget, () => api("/api/ustoz", {body: {dismissed: true}}))) { toast(t("ust.later_toast"), "ok"); go("#/home"); }
+  };
+  $("#us-co-save", c).onclick = async (e) => {
+    const v = (id) => $("#" + id, c).value.trim();
+    if (!v("us-co-n")) { toast(t("ust.need_name"), "bad"); $("#us-co-n", c).focus(); return; }
+    const r = await act(e.currentTarget, () => api("/api/settings/company", {body: {name: v("us-co-n"), industry: v("us-co-i"), address: v("us-co-a")}}), t("common.saved"));
+    if (r) { if (S.me) S.me.company = v("us-co-n"); const cn = $("#co-name"); if (cn) cn.textContent = v("us-co-n"); usNext(); }
+  };
+  $$("[data-role]", c).forEach((cb) => cb.onchange = async (e) => {
+    const want = e.target.checked;
+    if (!await act(null, () => api(`/api/roles/${encodeURIComponent(e.target.dataset.role)}/enabled`, {body: {enabled: want}}), want ? t("roles.enabled_toast") : t("roles.disabled_toast"))) e.target.checked = !want;
+  });
+  $("#us-roles-ok", c).onclick = async (e) => {
+    if (await act(e.currentTarget, () => api("/api/ustoz", {body: {roles_ok: true}}))) usNext();
+  };
+  const pv = $("#us-pv", c), link = $("#us-pv-link", c), note = $("#us-pv-note", c);
+  const syncPv = () => {
+    const p = d.prov.providers.find((x) => x.id === pv.value) || {};
+    link.href = p.key_url || "#"; link.classList.toggle("hidden", !p.key_url);
+    const nk = "pv.note_" + p.id;
+    note.textContent = p.has_key ? t("ust.key_saved", {k: p.masked || ""}) : (t(nk) === nk ? (p.note || "") : t(nk));
+  };
+  pv.onchange = syncPv; syncPv();
+  $("#us-key-save", c).onclick = async (e) => {
+    const key = $("#us-key", c).value.trim(), pid = pv.value, out = $("#us-key-res", c), btn = e.currentTarget;
+    const p = d.prov.providers.find((x) => x.id === pid) || {};
+    if (!key && !p.has_key) { toast(t("ust.need_key"), "bad"); $("#us-key", c).focus(); return; }
+    out.innerHTML = `<div class="check wait"><div class="hd"><span class="ic">…</span><div class="grow"><div class="ttl">${t("ai.checking")}</div></div></div></div>`;
+    const r = await act(btn, () => api(`/api/settings/providers/${pid}/test`, {body: key ? {api_key: key} : {}}));
+    if (!r) { out.innerHTML = ""; return; }
+    if (!r.ok) {
+      const k = "pv.e_" + r.code, why = t(k) === k ? t("pv.e_unknown") : t(k);
+      out.innerHTML = `<div class="check bad" role="alert"><div class="hd"><span class="ic">!</span><div class="grow"><div class="ttl">${t("ai.bad_title")}</div><div class="why">${esc(why)}</div>${r.detail ? `<div class="g">${t("pv.says")}: ${esc(r.detail)}</div>` : ""}</div></div></div>`;
+      return;
+    }
+    if (key && !(await act(btn, () => api(`/api/settings/providers/${pid}`, {body: {api_key: key}})))) { out.innerHTML = ""; return; }
+    toast(t("ust.key_ok"), "ok");
+    refreshStatus();
+    usNext();
+  };
+  const role = $("#us-t-role", c), text = $("#us-t-text", c);
+  if (role) role.onchange = () => {
+    const r = d.roles.find((x) => x.slug === role.value);
+    text.value = t(r && r.hr ? "ust.msg_hr" : "ust.msg_other");
+  };
+  const send = $("#us-t-send", c);
+  if (send) send.onclick = async (e) => {
+    const out = $("#us-t-out", c), msg = text.value.trim();
+    if (!msg) { toast(t("err.us_empty"), "bad"); return; }
+    out.innerHTML = `<div class="small muted">${t("chat.thinking")}</div>`;
+    const r = await act(e.currentTarget, () => api("/api/ustoz/test", {body: {slug: role.value, text: msg}}));
+    if (!r) { out.innerHTML = ""; return; }
+    out.innerHTML = `<div class="chat us-chat"><div class="msg candidate">${esc(msg)}</div><div class="msg agent"><div class="k">AI · ${esc(r.role)}</div>${esc(r.reply)}</div></div>
+      <div class="notice ok small">${r.state.complete ? t("ust.all_done") : t("ust.test_ok")}</div>`;
+    S.us = r.state;
+    $$(".us-steps .ph-step", c).forEach((a, i) => { const k = US_STEPS[i]; a.classList.toggle("ok", !!r.state.steps[k]); $(".ph-dot", a).textContent = r.state.steps[k] ? "✓" : i + 1; });
+  };
+}
+// birinchi kirishda (admin, sozlash tugamagan, «Keyinroq» bosilmagan) — bir marta «Ustoz» ochiladi
+function usAutoOpen(us) {
+  if (!us || us.complete || us.dismissed || !isAdmin()) return false;
+  try { if (sessionStorage.getItem("hr.us_auto")) return false; sessionStorage.setItem("hr.us_auto", "1"); } catch (e) { return false; }
+  go("#/ustoz");
+  return true;
+}
+
+// ------------------------------------------------------------------ 3.0.0: Kontaktlar — barcha kanallar bir joyda
+function ctChan(k) {
+  const a = t("ib.k_" + k);
+  if (a !== "ib.k_" + k) return a;
+  const b = t("ct.ch_" + k);
+  return b !== "ct.ch_" + k ? b : k;
+}
+async function pageContacts() {
+  S.ctf = S.ctf || {q: "", channel: ""};
+  const c = $("#content");
+  c.innerHTML = `<div class="split ct"><div class="list"><div class="list-f">
+      <div class="row"><input class="input grow" id="ct-q" type="search" placeholder="${esc(t("ct.search"))}" value="${esc(S.ctf.q)}">${guideBtn("contacts")}</div>
+      <div class="row"><select class="input" id="ct-ch"><option value="">${t("ct.all_channels")}</option></select><span class="small faint grow" id="ct-n"></span></div></div>
+      <div class="items" id="ct-items"><div class="empty">${t("common.loading")}</div></div></div>
+    <div class="detail" id="ct-detail"><div class="empty">${t("ct.pick")}</div></div></div>`;
+  let timer = null;
+  $("#ct-q").oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { S.ctf.q = e.target.value; ctList(); }, 250); };
+  $("#ct-ch").onchange = (e) => { S.ctf.channel = e.target.value; ctList(); };
+  if (!S.roleTitles) api("/api/roles").then((r) => { S.roleTitles = Object.fromEntries(r.roles.map((x) => [x.slug, roleTitle(x)])); }).catch(() => {});
+  await ctList();
+  if (S.param) ctDetail(S.param);
+}
+async function ctList() {
+  const box = $("#ct-items");
+  if (!box) return;
+  let d;
+  try { d = await api(`/api/contacts?q=${encodeURIComponent(S.ctf.q)}&channel=${encodeURIComponent(S.ctf.channel)}`); }
+  catch (e) { box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "contacts") return;
+  const sel = $("#ct-ch");
+  sel.innerHTML = `<option value="">${t("ct.all_channels")}</option>${d.channels.map((k) => opt(k, ctChan(k), k === S.ctf.channel)).join("")}`;
+  $("#ct-n").textContent = t("ct.count", {n: d.total, m: d.all});
+  box.innerHTML = d.contacts.length ? d.contacts.map((x, i) => `<div class="ci ${x.key === S.param ? "on" : ""}" data-key="${esc(x.key)}">${avatar({id: i, name: x.name || x.username || x.phones[0] || "?"})}
+      <div style="min-width:0"><div class="nm">${esc(x.name || (x.username ? "@" + x.username : "") || x.phones[0] || t("ct.no_name"))}</div>
+        <div class="sub">${[x.username && x.name ? "@" + x.username : "", x.phones[0] || ""].filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="ct-badges">${x.channels.map((k) => `<span class="badge">${esc(ctChan(k))}</span>`).join("")}${x.sources > 1 ? `<span class="badge ok">${t("ct.merged", {n: x.sources})}</span>` : ""}</div></div>
+      <div class="small faint">${esc(fmtTime(x.last_at))}</div></div>`).join("")
+    : `<div class="empty">${S.ctf.q || S.ctf.channel ? t("ct.none_found") : t("ct.empty")}</div>`;
+  $$(".ci", box).forEach((el) => el.onclick = () => {
+    $$(".ci", box).forEach((x) => x.classList.toggle("on", x === el));
+    history.replaceState(null, "", "#/contacts/" + el.dataset.key); S.param = el.dataset.key;
+    ctDetail(el.dataset.key);
+  });
+}
+async function ctDetail(key) {
+  const box = $("#ct-detail");
+  if (!box) return;
+  box.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let d;
+  try { d = await api(`/api/contacts/${encodeURIComponent(key)}`); } catch (e) { box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.param !== key) return;
+  const ct = d.contact, rt = S.roleTitles || {};
+  const src = (it) => it.type === "candidate" ? `${t("ct.src_hr")}${it.vacancy ? " · " + esc(it.vacancy) : ""}`
+    : it.type === "role_chat" ? esc(rt[it.role] || it.role || t("ct.src_role")) : t("ct.src_call");
+  const btn = (it) => it.type === "candidate" ? `<a class="btn sm" href="#/candidates/${it.id}">${t("ct.open_cand")}</a>`
+    : it.type === "role_chat" ? `<button class="btn sm" data-rchat="${it.id}">${t("ct.open_chat")}</button>`
+    : `<a class="btn sm ghost" href="#/calls">${t("nav.calls")}</a>`;
+  const ev = (e) => e.kind === "call"
+    ? `<div class="ct-call">${icon("phone").replace("<svg", '<svg width="14" height="14"')} ${t(e.dir === "in" ? "ct.call_in" : "ct.call_out")}${e.text ? " · " + esc(e.text) : ""}${e.source ? ` <span class="faint">(${esc(e.source)})</span>` : ""}<span class="t">${esc(fmtFull(e.at))}</span></div>`
+    : `<div class="msg ${e.dir === "in" ? "candidate" : "agent"}"><div class="k">${esc(ctChan(e.channel))}${e.source ? " · " + esc(e.source === "hr" ? t("ct.src_hr") : (rt[e.source] || e.source)) : ""}</div>${esc(e.text)}<div class="t">${esc(fmtFull(e.at))}</div></div>`;
+  box.innerHTML = `<div class="d-head">${avatar({id: 0, name: ct.name || ct.username || "?"}, "lg")}<div class="grow" style="min-width:0">
+      <h2 style="margin:0">${esc(ct.name || (ct.username ? "@" + ct.username : "") || ct.phones[0] || t("ct.no_name"))}</h2>
+      <div class="facts">${ct.username ? `<span>@${esc(ct.username)}</span>` : ""}${ct.phones.map((p) => `<span>${esc(p)}</span>`).join("")}${ct.channels.map((k) => `<span>${esc(ctChan(k))}</span>`).join("")}</div></div></div>
+    <div class="d-body"><div class="ct-src">${ct.items.map((it) => `<div class="ct-row"><span class="badge">${esc(ctChan(it.channel))}</span><span class="grow">${src(it)}</span><span class="small faint">${esc(fmtTime(it.at))}</span>${btn(it)}</div>`).join("")}</div>
+      <h3 style="margin:18px 0 8px">${t("ct.timeline")}</h3>
+      ${d.timeline.length ? `<div class="chat">${d.timeline.map(ev).join("")}</div>` : `<div class="empty small">${t("ct.no_msgs")}</div>`}</div>`;
+  $$("[data-rchat]", box).forEach((b) => b.onclick = () => { S.rchat = +b.dataset.rchat; S.rcf = {role: "", status: ""}; go("#/roles/chats"); });
 }
 
 boot();
