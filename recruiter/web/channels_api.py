@@ -110,11 +110,14 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
 
     # ------------------------------------------------------------------ panel: ro'yxat va sozlash
     @app.get("/api/inbox")
-    def channels_list(request: Request, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
+    def channels_list(request: Request, lang: str = "uz", user: dict = Depends(admin_only),
+                      agent=Depends(agent_of)) -> dict:
+        from ..channels.guides import localized
         hub = hub_of(agent)
         items = [view(hub, kind) for kind in KINDS]
         yt = hub.adapters.get("youtube")
         return {"channels": items, "urls": urls(request, hub, user["workspace"]), "tunnel": TUNNEL.status(),
+                "guides": localized(lang[:8]),
                 "youtube": {"units": yt.units_today(), "replies": yt.replies_today(),
                             "pending": sum(1 for i in yt.recent() if i["status"] == "pending")} if yt else None}
 
@@ -197,11 +200,9 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         if error or not code:
             return _page(False, "Kirish bekor qilindi.")
         agent = await runtime_get(ws)
-        if agent.hub is None:
-            return _page(False, "Agent hali ishga tushmagan.")
         from ..channels.youtube import YouTube
         try:
-            info = await YouTube(agent.hub).exchange(code, str(request.base_url).rstrip("/") + YT_CALLBACK)
+            info = await YouTube(hub_of(agent)).exchange(code, str(request.base_url).rstrip("/") + YT_CALLBACK)
         except ChannelError as e:
             return _page(False, f"Ulanmadi ({e.code}).")
         except Exception as e:  # noqa: BLE001

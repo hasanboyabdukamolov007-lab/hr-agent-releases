@@ -30,7 +30,7 @@ log = logging.getLogger("recruiter.channels")
 
 REF_RE = re.compile(r"#P(\d{1,7})\b")          # e'lon havolasidagi kod (telegram_agent.REF_RE bilan bir xil)
 KIND_TITLES = {"tgbot": "Telegram bot", "whatsapp": "WhatsApp", "instagram": "Instagram", "messenger": "Messenger",
-               "youtube": "YouTube", "email": "Email", "webchat": "Sayt chati"}
+               "youtube": "YouTube", "email": "E-pochta", "webchat": "Sayt chati"}
 CHAT_KINDS = ("tgbot", "whatsapp", "instagram", "messenger", "email", "webchat")   # suhbat olib boriladigan kanallar
 
 

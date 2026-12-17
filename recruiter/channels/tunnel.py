@@ -150,11 +150,11 @@ class Tunnel:
                     break
                 await asyncio.sleep(0.5)
             if not self.url:
-                self.error = self.error or "Quick Tunnel manzili chiqmadi"
+                self.error = self.error or "tn_no_url"
         else:
             await asyncio.sleep(2)
             if not self.running:
-                self.error = self.error or "cloudflared to'xtab qoldi"
+                self.error = self.error or "tn_died"
         return self.status()
 
     async def _read(self) -> None:
@@ -173,7 +173,7 @@ class Tunnel:
                 self.error = text[-200:]
         rc = await self.proc.wait()
         if rc and not self.error:
-            self.error = f"cloudflared chiqdi (kod {rc})"
+            self.error = f"tn_exit: {rc}"
 
     async def stop(self, remember: bool = True) -> dict:
         if remember:

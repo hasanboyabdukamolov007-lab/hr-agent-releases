@@ -722,3 +722,67 @@ def test_api_webchat_flow(api):
     assert poll.status_code == 200 and poll.json() == {"items": []}
     assert client.post("/api/inbox/webchat/disconnect").json()["enabled"] is False
     assert anon.get(f"/w/{ws}/{tok}/widget.js").text == "/* chat off */"
+
+
+# ------------------------------------------------------------------ yo'riqnomalar va panel tarjimalari
+def test_guides_localized_every_language():
+    import re as _re
+
+    from recruiter.channels.base import KINDS
+    from recruiter.channels.guides import CHECKED, GUIDES, localized
+    assert set(GUIDES) == set(KINDS)
+    out = {lang: localized(lang) for lang in ("uz", "uz_cyrl", "ru", "en")}
+    for lang, g in out.items():
+        assert set(g["channels"]) == set(KINDS) and g["tunnel"]["steps"] and g["unavailable"]
+        for kind, c in {**g["channels"], "tunnel": g["tunnel"]}.items():
+            assert c["checked"] == CHECKED and c["price"] and c["steps"], (lang, kind)
+            assert all(u.startswith("https://") for u in c["links"]), (lang, kind)
+            assert len(c["steps"]) == len(out["uz"]["channels"].get(kind, out["uz"]["tunnel"])["steps"]), (lang, kind)
+    cyr = _re.compile("[А-Яа-яЁёЎўҚқҒғҲҳ]")
+    assert all(cyr.search(s) for s in out["uz_cyrl"]["channels"]["whatsapp"]["steps"])
+    all_cyrl = json.dumps(out["uz_cyrl"], ensure_ascii=False)
+    for bad in ("ҳттп", "ВҳатсАпп", "ЁуТубе", "Ҳттп", "Тҳе", "ҳр@"):       # brend va texnik so'zlar lotinchada qoladi
+        assert bad not in all_cyrl, bad
+    assert all(cyr.search(s) for s in out["ru"]["channels"]["whatsapp"]["steps"])
+    assert not cyr.search(" ".join(out["en"]["channels"]["whatsapp"]["steps"]))
+    assert localized("de") == out["uz"]                     # noma'lum til — o'zbekcha
+
+
+def test_api_inbox_returns_guides_in_language(api):
+    client, agent, app, ws, fake = api
+    d = client.get("/api/inbox?lang=ru").json()
+    assert set(d["guides"]["channels"]) == {c["kind"] for c in d["channels"]}
+    assert "Telegram" in " ".join(d["guides"]["channels"]["tgbot"]["steps"])
+    en = client.get("/api/inbox?lang=en").json()["guides"]
+    assert en["channels"]["tgbot"]["steps"] != d["guides"]["channels"]["tgbot"]["steps"]
+
+
+def test_channel_codes_and_fields_have_translations():
+    import re as _re
+    from pathlib import Path
+
+    from recruiter.channels.base import KINDS
+    root = Path(__file__).resolve().parents[1] / "recruiter"
+    i18n = (root / "web" / "static" / "i18n.js").read_text(encoding="utf-8")
+    keys = {n: set(_re.findall(r'"([a-z_]+\.[a-z0-9_]+)":', _re.search(r"const " + n + r" = \{(.*?)\n\};", i18n, _re.S).group(1)))
+            for n in ("UZ", "RU", "EN")}
+    codes = set()
+    for f in (root / "channels").glob("*.py"):
+        codes |= set(_re.findall(r'ChannelError\("([a-z_]+)"', f.read_text(encoding="utf-8")))
+    tunnel = (root / "channels" / "tunnel.py").read_text(encoding="utf-8")
+    codes |= set(_re.findall(r'ValueError\("([a-z_]+)"\)', tunnel)) | set(_re.findall(r'"(tn_[a-z_]+)', tunnel))
+    codes |= set(_re.findall(r'"ch_([a-z_]+)', (root / "web" / "channels_api.py").read_text(encoding="utf-8")))
+    codes |= {"window_closed", "daily_cap"}
+    assert {"bad_token", "tn_no_url", "tn_exit", "check_failed"} <= codes
+    for code in codes:
+        assert f"err.ch_{code}" in keys["UZ"], code
+    js = (root / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    fields = _re.search(r"const CH_FIELDS = \{(.*?)\n\};", js, _re.S).group(1)
+    names = set(_re.findall(r'(?:\[|\], |^\s+)\["([a-z_]+)"', fields, _re.M))
+    assert {"token", "phone_number_id", "client_secret", "origins", "window_hours"} <= names
+    for name in names:
+        assert f"ib.f_{name}" in keys["UZ"], name
+    for kind in KINDS:
+        assert f"ib.d_{kind}" in keys["UZ"] and f"ib.k_{kind}" in keys["UZ"], kind
+    assert {f"ib.meta_fields_{k}" for k in ("whatsapp", "instagram", "messenger")} <= keys["UZ"]
+    assert keys["UZ"] == keys["RU"] == keys["EN"]

@@ -169,6 +169,7 @@ const IC = {
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  inbox: '<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -250,7 +251,7 @@ function renderAuth() {
 
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
-  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
+  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["inbox", "inbox", "nav.inbox"],
   ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"],
 ];
 async function startShell() {
@@ -327,7 +328,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -3264,6 +3265,292 @@ function waitForRestart(box, latest, current) {
     setTimeout(tick, 3000);
   };
   setTimeout(tick, 3000);
+}
+
+// ------------------------------------------------------------------ aloqa kanallari (2.11.0)
+// Nomzodlar istalgan kanaldan yozadi: Telegram bot, WhatsApp, Instagram, Messenger, YouTube izohlari, e-pochta, sayt chati.
+// Hammasi bitta agentga tushadi. Yo'riqnoma, narx va havolalar serverdan keladi (channels/guides.py, 4 tilda).
+const CH_FIELDS = {
+  tgbot: [["token", "secret"]],
+  whatsapp: [["phone_number_id"], ["waba_id"], ["access_token", "secret"], ["app_secret", "secret"]],
+  instagram: [["ig_user_id"], ["access_token", "secret"], ["app_secret", "secret"]],
+  messenger: [["page_id"], ["page_token", "secret"], ["app_secret", "secret"]],
+  youtube: [["client_id"], ["client_secret", "secret"], ["mode", "select", ["approve", "auto"]], ["reply_cap", "num", 0, 200, 30],
+    ["poll_minutes", "num", 5, 1440, 10], ["keywords"], ["reply_text", "area"]],
+  email: [["address"], ["username"], ["password", "secret"], ["imap_host"], ["imap_port", "num", 1, 65535, 993],
+    ["smtp_host"], ["smtp_port", "num", 1, 65535, 465], ["from_name"], ["window_hours", "num", 1, 720, 72]],
+  webchat: [["origins", "area"], ["title"], ["greeting", "area"], ["color", "color"], ["lang", "select", ["", "uz", "ru", "en"]],
+    ["window_hours", "num", 1, 168, 24]],
+};
+const CH_LANGS = {uz: "O'zbekcha", ru: "Русский", en: "English"};
+const chLabel = (f) => { const k = "ib.f_" + f; const v = t(k); return v === k ? f : v; };
+
+// Kanal xatosi: «kod: tafsilot» → tushunarli matn; maydon nomlari o'z tilida, yuborish xatosining sababi ham ko'rinadi.
+function chErrText(raw) {
+  const d = String(raw || "").replace(/^ch_/, "");
+  if (!d) return "";
+  const i = d.indexOf(":");
+  const code = (i < 0 ? d : d.slice(0, i)).trim(), det = i < 0 ? "" : d.slice(i + 1).trim();
+  const k = "err.ch_" + code, known = t(k);
+  if (known === k) return d.length > 220 ? d.slice(0, 220) + "…" : d;
+  if (!det) return known;
+  if (["missing_fields", "bad_field"].includes(code)) return `${known}: ${det.split(",").map((f) => chLabel(f.trim())).join(", ")}`;
+  if (["bad_origin", "send_failed", "check_failed", "network", "no_permission", "not_found", "rate_limited"].includes(code))
+    return `${known} (${det.length > 140 ? det.slice(0, 140) + "…" : det})`;
+  return known;
+}
+async function chAct(btn, fn, okMsg) {
+  const old = btn ? btn.innerHTML : null;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="spin"></i>${old}`; }
+  try { const r = await fn(); if (okMsg) toast(okMsg, "ok"); return r; }
+  catch (e) { if (e.status !== 401) toast(String(e.detail || "").startsWith("ch_") ? chErrText(e.detail) : errText(e), "bad"); return undefined; }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = old; } }
+}
+const chCopy = (text) => `<div class="ib-copy"><code class="cn-copy">${esc(text)}</code><button class="btn ghost sm" data-copy="${esc(text)}">${t("ib.copy")}</button></div>`;
+function chBindCopy(root) {
+  $$("[data-copy]", root).forEach((b) => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast(t("ib.copied"), "ok"); } catch (e) { toast(t("ib.copy_fail"), "bad"); }
+  });
+}
+const chLinks = (links) => links.length ? `<div class="small">${links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(l))}</a>`).join(" · ")}</div>` : "";
+function chGuide(g, open) {
+  return `<details class="more ib-guide" ${open ? "open" : ""}><summary>${t("ib.guide")}</summary>
+    <ol class="small cn-steps">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    ${g.note ? `<div class="notice warn small">${esc(g.note)}</div>` : ""}
+    ${chLinks(g.links)}
+    <div class="small"><b>${t("ib.price")}:</b> ${esc(g.price)} <span class="faint">· ${t("cn.checked", {d: g.checked})}</span></div></details>`;
+}
+
+async function pageInbox() {
+  const c = $("#content");
+  if (!isAdmin()) { c.innerHTML = `<div class="notice">${t("ib.need_admin")}</div>`; return; }
+  if (!S.ib) c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  try { S.ib = await api("/api/inbox?lang=" + S.lang); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "inbox") return;
+  const D = S.ib, G = D.guides;
+  c.innerHTML = `<div class="col gap-lg ib">
+    <div class="notice small">${t("ib.explain")}</div>
+    <div class="vacs roles-grid">${D.channels.map(chCard).join("")}</div>
+    ${D.youtube ? `<div class="card" id="ib-yt"><div class="card-h"><h2 class="grow">${t("ib.yt_title")}</h2>
+      <button class="btn sm" id="ib-yt-poll">${ic15("refresh")} ${t("ib.yt_poll")}</button></div><div class="card-b col gap" id="ib-yt-b"><div class="empty">${t("common.loading")}</div></div></div>` : ""}
+    ${tunnelCard(D)}
+    <div class="card"><div class="card-h"><div class="grow"><h2>${t("ib.unavailable")}</h2></div></div><div class="card-b col gap">
+      ${G.unavailable.map((u) => `<div class="small"><b>${esc(u.name)}</b> — ${esc(u.why)}</div>`).join("")}</div></div>
+    <div class="card"><div class="card-h"><div class="grow"><h2>${t("ib.address")}</h2><div class="sub">${t("ib.rotate_hint")}</div></div>
+      <button class="btn sm" id="ib-rotate">${ic15("refresh")} ${t("ib.rotate")}</button></div></div>
+  </div>`;
+  $$(".ib-ch", c).forEach((el) => chCardBind(el, el.dataset.kind));
+  tunnelBind();
+  $("#ib-rotate").onclick = async (e) => {
+    if (await confirmBox(t("ib.rotate_q"), t("ib.rotate"), true) &&
+        await chAct(e.currentTarget, () => api("/api/inbox/rotate-token", {body: {}}), t("ib.rotated"))) pageInbox();
+  };
+  if (D.youtube) { ytComments(); $("#ib-yt-poll").onclick = async (e) => {
+    const r = await chAct(e.currentTarget, () => api("/api/inbox/youtube/poll", {body: {}}));
+    if (r) { toast(t("ib.yt_polled", {n: r.new}), "ok"); ytComments(); }
+  }; }
+  if (!S.ibMsg) {
+    S.ibMsg = true;
+    window.addEventListener("message", (e) => {
+      if (e.origin === location.origin && e.data === "hr-connector-done" && S.page === "inbox") pageInbox().catch(() => {});
+    });
+  }
+}
+
+const chTitle = (kind) => t("ib.k_" + kind);
+
+function chBadge(ch) {
+  if (ch.enabled && ch.status === "error") return `<span class="badge bad">${t("ib.st_error")}</span>`;
+  if (ch.enabled && ch.running) return `<span class="badge ok">${t("ib.st_on")}</span>`;
+  if (ch.enabled) return `<span class="badge warn">${t("ib.st_wait")}</span>`;
+  if (ch.missing.length) return `<span class="badge">${t("ib.st_setup")}</span>`;
+  return `<span class="badge info">${t("ib.st_ready")}</span>`;
+}
+function chCard(ch) {
+  const D = S.ib, c = ch.config || {}, g = D.guides.channels[ch.kind];
+  const who = c.bot_username ? "@" + c.bot_username : c.ig_username ? "@" + c.ig_username : c.page_name || c.channel_title || c.address || "";
+  const onlyOauth = ch.kind === "youtube" && ch.missing.length && ch.missing.every((f) => f === "oauth");
+  const anySecret = Object.values(ch.secret || {}).some((s) => s.set);
+  return `<div class="card ib-ch" data-kind="${esc(ch.kind)}"><div class="card-b col gap">
+    <div class="row between"><div class="row wrap"><b>${chTitle(ch.kind)}</b>${chBadge(ch)}</div>
+      <label class="switch" title="${t("ib.enabled")}"><input type="checkbox" data-en ${ch.enabled ? "checked" : ""}><span></span></label></div>
+    <div class="small">${t("ib.d_" + ch.kind)}</div>
+    ${who ? `<div class="small"><span class="faint">${t("ib.account")}:</span> ${esc(who)}</div>` : ""}
+    <div class="small faint">${esc(g.price)}</div>
+    ${ch.enabled && ch.last_error ? `<div class="small bad-t">${esc(chErrText(ch.last_error))}</div>` : ""}
+    ${ch.needs_public && !D.urls.public ? `<div class="notice warn small">${t("ib.need_tunnel")}</div>` : ""}
+    <div class="row wrap">
+      <button class="btn ${ch.missing.length && !onlyOauth ? "primary" : ""} sm" data-do="setup">${t(ch.missing.length ? "ib.setup" : "ib.settings")}</button>
+      ${ch.kind === "youtube" && (onlyOauth || c.channel_id) ? `<button class="btn ${onlyOauth ? "primary" : ""} sm" data-do="oauth">${t(c.channel_id ? "ib.yt_relogin" : "ib.yt_login")}</button>` : ""}
+      ${ch.missing.length ? "" : `<button class="btn sm" data-do="test">${t("ib.test")}</button>`}
+      ${anySecret || ch.enabled || c.channel_id ? `<button class="btn ghost sm" data-do="disconnect">${t("ib.disconnect")}</button>` : ""}</div>
+  </div></div>`;
+}
+async function ytLogin(btn) {
+  const w = window.open("about:blank", "hr_connector", "width=560,height=720");
+  const r = await chAct(btn, () => api("/api/inbox/youtube/oauth", {body: {}}));
+  if (!r) { if (w) w.close(); return; }
+  if (w) { w.location.href = r.url; toast(t("cn.oauth_opened")); } else { location.href = r.url; }
+}
+function chCardBind(el, kind) {
+  $("[data-en]", el).onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await chAct(null, () => api(`/api/inbox/${kind}/enable`, {body: {enabled: on}}), t(on ? "ib.turned_on" : "ib.turned_off"));
+    if (!r) e.target.checked = !on;
+    pageInbox();
+  };
+  $$("[data-do]", el).forEach((b) => b.onclick = async (e) => {
+    const btn = e.currentTarget, what = b.dataset.do;
+    if (what === "setup") chSetup(kind);
+    else if (what === "oauth") ytLogin(btn);
+    else if (what === "test") {
+      const r = await chAct(btn, () => api(`/api/inbox/${kind}/test`, {body: {}}));
+      if (r) { const info = Object.values(r.info || {}).filter((v) => typeof v === "string" && v).slice(0, 3).join(" · ");
+        toast(t("ib.test_ok") + (info ? ` · ${info}` : ""), "ok"); }
+    } else if (what === "disconnect") {
+      if (await confirmBox(t("ib.disconnect_q", {name: chTitle(kind)}), t("ib.disconnect"), true) &&
+          await chAct(btn, () => api(`/api/inbox/${kind}/disconnect`, {body: {}}), t("ib.disconnected"))) pageInbox();
+    }
+  });
+}
+
+function chSetup(kind) {
+  const D = S.ib, ch = D.channels.find((x) => x.kind === kind), g = D.guides.channels[kind], c = ch.config || {};
+  const hint = (name) => { const k = "ib.h_" + name, v = t(k); return v === k ? "" : `<span class="hint">${v}</span>`; };
+  const fld = ([name, type, a, b, def]) => {
+    const lab = chLabel(name) + hint(name);
+    if (type === "secret") {
+      const s = ch.secret[name] || {};
+      return `<label class="f">${lab}<input class="input" type="password" autocomplete="new-password" spellcheck="false" data-f="${name}" data-secret
+        placeholder="${s.set ? esc(t("ib.saved", {l: s.last4 ? "…" + s.last4 : ""})) : ""}"></label>`;
+    }
+    const v = name === "window_hours" ? ch.window_hours : c[name];
+    if (type === "area") return `<label class="f">${lab}<textarea class="input" rows="3" data-f="${name}">${esc(Array.isArray(v) ? v.join("\n") : v ?? "")}</textarea></label>`;
+    if (type === "select") {
+      const cur = v ?? a[0];
+      return `<label class="f">${lab}<select class="input" data-f="${name}">${a.map((o) => opt(o, name === "lang" && o ? CH_LANGS[o] : t(`ib.o_${name}_${o || "auto"}`), cur === o)).join("")}</select></label>`;
+    }
+    if (type === "num") return `<label class="f">${lab}<input class="input" type="number" min="${a}" max="${b}" data-f="${name}" data-num value="${esc(v ?? "")}" placeholder="${def}"></label>`;
+    return `<label class="f">${lab}<input class="input" data-f="${name}" spellcheck="false" value="${esc(v ?? "")}" ${type === "color" ? 'placeholder="#0f766e" maxlength="7"' : ""}></label>`;
+  };
+  let place = "";
+  if (["whatsapp", "instagram", "messenger"].includes(kind)) {
+    place = `<div class="col gap"><b class="small">${t("ib.meta_hook")}</b>
+      ${D.urls.public ? "" : `<div class="notice warn small">${t("ib.need_tunnel")}</div>`}
+      <div class="small faint">${t("ib.hook_url")}</div>${chCopy(D.urls.hooks[kind])}
+      <div class="small faint">${t("ib.verify_token")}</div>${chCopy(c.verify_token || "")}
+      <div class="small faint">${t("ib.meta_fields_" + kind)}</div></div>`;
+  } else if (kind === "webchat") {
+    place = `<div class="col gap"><b class="small">${t("ib.widget_code")}</b>
+      ${D.urls.public ? "" : `<div class="notice warn small">${t("ib.need_tunnel")}</div>`}
+      ${chCopy(D.urls.widget)}<div class="small faint">${t("ib.widget_hint")}</div></div>`;
+  } else if (kind === "youtube") {
+    place = `<div class="col gap"><b class="small">${t("ib.yt_redirect")}</b>${chCopy(D.urls.youtube_redirect)}
+      <div class="small faint">${t("ib.yt_redirect_hint")}</div>
+      <div class="row wrap">${c.channel_title ? `<span class="badge ok">${esc(c.channel_title)}</span>` : `<span class="badge warn">${t("ib.yt_not_logged")}</span>`}
+        <button class="btn sm" id="ch-oauth">${t(c.channel_id ? "ib.yt_relogin" : "ib.yt_login")}</button></div></div>`;
+  }
+  const m = modal(chTitle(kind), `<div class="col gap-lg">
+      <div class="small">${t("ib.d_" + kind)}</div>
+      ${chGuide(g, ch.missing.length > 0)}
+      <div class="grid2">${CH_FIELDS[kind].map(fld).join("")}</div>
+      ${Object.keys(ch.secret || {}).length ? `<div class="small faint">${t("ib.secret_hint")}</div>` : ""}
+      ${place}</div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button>
+     ${ch.enabled ? "" : `<button class="btn" id="ch-save">${t("ib.save_only")}</button>`}
+     <button class="btn primary" id="ch-save-on">${t(ch.enabled ? "common.save" : "ib.save_on")}</button>`, "wide");
+  chBindCopy(m);
+  if ($("#ch-oauth", m)) $("#ch-oauth", m).onclick = (e) => ytLogin(e.currentTarget);
+  const save = async (btn, enable) => {
+    const fields = {};
+    $$("[data-f]", m).forEach((el) => {
+      const v = el.value.trim();
+      if (el.hasAttribute("data-secret")) { if (v) fields[el.dataset.f] = v; }
+      else if (el.hasAttribute("data-num")) { if (v !== "") fields[el.dataset.f] = Number(v); }
+      else fields[el.dataset.f] = v;
+    });
+    const r = await chAct(btn, () => api(`/api/inbox/${kind}`, {method: "PUT", body: {fields}}));
+    if (!r) return;
+    if (enable && !r.enabled) {
+      if (r.missing.length) { toast(chErrText("missing_fields: " + r.missing.join(", ")), "bad"); await pageInbox(); chSetup(kind); return; }
+      if (!(await chAct(btn, () => api(`/api/inbox/${kind}/enable`, {body: {enabled: true}})))) { await pageInbox(); chSetup(kind); return; }
+    }
+    toast(t(enable && !ch.enabled ? "ib.saved_on" : "ib.saved_ok"), "ok");
+    closeModal();
+    pageInbox();
+  };
+  if ($("#ch-save", m)) $("#ch-save", m).onclick = (e) => save(e.currentTarget, false);
+  $("#ch-save-on", m).onclick = (e) => save(e.currentTarget, !ch.enabled);
+}
+
+function tunnelCard(D) {
+  const T = D.tunnel, g = D.guides.tunnel;
+  const st = T.running ? (T.public_base ? ["ok", "ib.tn_on"] : ["warn", "ib.tn_starting"])
+    : T.mode === "manual" && T.public_url ? ["info", "ib.tn_manual_on"] : ["", "ib.tn_off"];
+  const needs = D.channels.some((ch) => ch.needs_public && ch.enabled);
+  return `<div class="card" id="ib-tn"><div class="card-h"><div class="grow"><h2>${t("ib.tn_title")}</h2><div class="sub">${t("ib.tn_sub")}</div></div>
+      <span class="badge ${st[0]}">${t(st[1])}</span></div>
+    <div class="card-b col gap">
+      ${needs && !D.urls.public ? `<div class="notice warn small">${t("ib.tn_needed")}</div>` : ""}
+      ${D.urls.public ? `<div class="small faint">${t("ib.tn_addr")}</div>${chCopy(D.urls.base)}` : ""}
+      ${T.error ? `<div class="small bad-t">${esc(chErrText(T.error))}</div>` : ""}
+      ${!T.installed && T.mode !== "manual" ? `<div class="notice warn small">${t("ib.tn_install")}</div>` : ""}
+      <div class="grid2">
+        <label class="f">${t("ib.tn_mode")}<select class="input" id="tn-mode">${["quick", "token", "manual"].map((m) => opt(m, t("ib.tn_m_" + m), T.mode === m)).join("")}</select>
+          <span class="hint" id="tn-mode-h">${t("ib.tn_mh_" + T.mode)}</span></label>
+        <label class="f tn-tok">${t("ib.tn_token")}<input class="input" type="password" autocomplete="new-password" spellcheck="false" id="tn-token"
+          placeholder="${T.token_set ? esc(t("ib.saved", {l: ""})) : ""}"></label>
+        <label class="f tn-url">${t("ib.tn_url")}<input class="input" id="tn-url" spellcheck="false" placeholder="https://hr.example.com" value="${esc(T.public_url || "")}"></label>
+      </div>
+      <div class="row wrap">
+        <button class="btn sm" id="tn-save">${t("common.save")}</button>
+        <button class="btn primary sm tn-run" id="tn-start">${ic15("play")} ${t(T.running ? "ib.tn_restart" : "ib.tn_start")}</button>
+        ${T.running ? `<button class="btn sm" id="tn-stop">${ic15("stop")} ${t("ib.tn_stop")}</button>` : ""}</div>
+      ${chGuide(g, false)}
+      ${T.log && T.log.length ? `<details class="more"><summary>${t("ib.tn_log")}</summary><pre class="cn-args">${esc(T.log.join("\n"))}</pre></details>` : ""}
+    </div></div>`;
+}
+function tunnelBind() {
+  const mode = $("#tn-mode");
+  if (!mode) return;
+  const sync = () => {
+    const m = mode.value;
+    $(".tn-tok").classList.toggle("hidden", m !== "token");
+    $(".tn-url").classList.toggle("hidden", m === "quick");
+    $(".tn-run").classList.toggle("hidden", m === "manual");
+    $("#tn-mode-h").textContent = t("ib.tn_mh_" + m);
+  };
+  mode.onchange = sync; sync();
+  const body = () => ({mode: mode.value, public_url: $("#tn-url").value.trim(), token: $("#tn-token").value.trim() || null});
+  $("#tn-save").onclick = async (e) => { if (await chAct(e.currentTarget, () => api("/api/tunnel", {method: "PUT", body: body()}), t("ib.saved_ok"))) pageInbox(); };
+  $("#tn-start").onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!(await chAct(btn, () => api("/api/tunnel", {method: "PUT", body: body()})))) return;
+    if (await chAct(btn, () => api("/api/tunnel/start", {body: {}}), t("ib.tn_started"))) pageInbox();
+  };
+  if ($("#tn-stop")) $("#tn-stop").onclick = async (e) => { if (await chAct(e.currentTarget, () => api("/api/tunnel/stop", {body: {}}), t("ib.tn_stopped"))) pageInbox(); };
+}
+
+async function ytComments() {
+  const box = $("#ib-yt-b");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/inbox/youtube/comments"); } catch (e) { box.innerHTML = `<div class="notice bad small">${esc(chErrText(e.detail) || errText(e))}</div>`; return; }
+  const pend = r.items.filter((x) => x.status === "pending"), rest = r.items.filter((x) => x.status !== "pending");
+  const item = (x, btns) => `<div class="ib-cm" data-cid="${esc(x.id)}"><div class="row between wrap"><b class="small">${esc(x.author || "—")}</b>
+      <span class="faint small">${esc(fmtTime(x.at))}${x.video_id ? ` · <a href="https://www.youtube.com/watch?v=${encodeURIComponent(x.video_id)}" target="_blank" rel="noopener noreferrer">${t("ib.yt_video")}</a>` : ""}</span></div>
+    <div class="small">${esc(x.text)}</div>
+    ${btns ? `<div class="row"><button class="btn primary sm" data-yt="reply">${t("ib.yt_reply")}</button><button class="btn ghost sm" data-yt="dismiss">${t("ib.yt_dismiss")}</button></div>`
+      : `<span class="badge ${x.status === "replied" ? "ok" : ""}">${t("ib.yt_st_" + x.status)}${x.reason ? " · " + t("ib.yt_r_" + x.reason) : ""}</span>`}</div>`;
+  box.innerHTML = `<div class="small faint">${t("ib.yt_quota", {u: r.units, n: r.replies})}</div>
+    <div class="small"><span class="faint">${t("ib.yt_reply_text")}:</span> ${esc(r.reply_text)}</div>
+    ${pend.length ? pend.map((x) => item(x, true)).join("") : `<div class="empty">${t("ib.yt_none")}</div>`}
+    ${rest.length ? `<details class="more"><summary>${t("ib.yt_history", {n: rest.length})}</summary><div class="col gap">${rest.slice(0, 30).map((x) => item(x, false)).join("")}</div></details>` : ""}`;
+  $$("[data-yt]", box).forEach((b) => b.onclick = async (e) => {
+    const cid = b.closest(".ib-cm").dataset.cid, how = b.dataset.yt;
+    if (how === "reply" && !(await confirmBox(t("ib.yt_reply_q"), t("ib.yt_reply")))) return;
+    if (await chAct(e.currentTarget, () => api(`/api/inbox/youtube/comments/${encodeURIComponent(cid)}/${how}`, {body: {}}), t(how === "reply" ? "ib.yt_replied" : "ib.yt_dismissed"))) ytComments();
+  });
 }
 
 boot();
