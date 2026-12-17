@@ -37,7 +37,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import channels_api, connectors_api, help_api, phone_api, skills_api
+from . import billing_api, channels_api, connectors_api, help_api, phone_api, skills_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -1053,6 +1053,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             role = _role_in(body)
             if book.get(role.slug) is not None:
                 raise RoleError("Bu slug band — boshqa nom tanlang")
+            if body.enabled:
+                billing_api.check_role_enable(book, role.slug)
             book.save(role, enable=bool(body.enabled))
         except RoleError as e:
             raise HTTPException(400, str(e)) from e
@@ -1068,6 +1070,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             new = _role_in(body, slug)
             if cur.hr:   # HR xulq-atvori Vakansiyalar/Sozlamalarda; bu yerda faqat yo'naltirish so'zlari
                 new = cur.model_copy(update={"keywords": new.keywords})
+            if body.enabled:
+                billing_api.check_role_enable(book, slug)
             book.save(new)
             if body.enabled is not None:
                 book.set_enabled(slug, body.enabled)
@@ -1086,6 +1090,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.post("/api/roles/{slug}/enabled")
     def role_enable(slug: str, body: RoleEnableIn, agent: Agent = Depends(agent_of)) -> dict:
         try:
+            if body.enabled:
+                billing_api.check_role_enable(agent.rec.roles, slug)
             agent.rec.roles.set_enabled(slug, body.enabled)
         except RoleError as e:
             raise HTTPException(400, str(e)) from e
@@ -1232,6 +1238,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     phone_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
                        workspaces=list_workspaces)
     help_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
+    billing_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")

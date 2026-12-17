@@ -571,3 +571,17 @@ table.t tr.clickable:hover td{background:var(--panel-2)}
 .hl-video{width:100%;max-width:860px;aspect-ratio:16/9;border-radius:var(--r);background:#000}
 .hl-audio{width:100%;max-width:520px}
 @media (max-width:700px){.hl-head{flex-direction:column}.hl-search{width:100%}}
+
+/* 2.14.0: Tarif va litsenziya */
+.tscroll{overflow-x:auto}
+.t td.num,.t th.num{text-align:right;white-space:nowrap}
+.row.gap{gap:8px}
+.bl-meters{gap:12px 24px}
+.bl-meter{display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+.bl-plans td,.bl-plans th{white-space:nowrap}
+.bl-edit td{vertical-align:top}
+.bl-edit input.input.sm{width:96px}
+.bl-edit td:first-child input.input.sm{display:block;width:140px;margin-bottom:4px}
+details.more.card.bl-seller{padding:0;border-top:1px solid var(--line)}
+details.more.bl-seller>summary{padding:14px 18px;flex-wrap:wrap}
+@media (max-width:700px){.grid3{grid-template-columns:1fr}}

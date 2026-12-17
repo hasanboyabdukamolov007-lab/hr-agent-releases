@@ -43,7 +43,7 @@ class ApiError extends Error {
 function errText(e) {
   const d = (e && e.detail) || String(e);
   const code = d.split(":")[0];
-  const known = t("err." + code);
+  const known = t("err." + code, {n: esc((d.split(":")[1] || "").trim())});
   if (known !== "err." + code) return known;
   if (code.startsWith("hl_eleven_")) { const k = "err.ph_" + code.slice(10); if (t(k) !== k) return t(k); }   // qoʻllanma ovozi: ElevenLabs xatolari qoʻngʻiroq xatolari bilan bir xil
   if (Array.isArray(e?.detail) || d.startsWith("[{")) return t("err.form");
@@ -157,6 +157,7 @@ const IC = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   plane: '<path d="m22 2-7 20-4-9-9-4z"/>',
   hash: '<path d="M5 9h14M5 15h14M10 3 8 21M16 3l-2 18"/>',
+  card: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.2 4.2-7 8-7s7 2.8 8 7"/>',
@@ -1878,7 +1879,7 @@ async function roleItemsTab() {
 }
 
 // ------------------------------------------------------------------ sozlamalar
-const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "screening", "interface", "users", "account"];
+const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "screening", "interface", "users", "billing", "account"];
 // ------------------------------------------------------------------ skillar (2.9.0)
 // Skill = rolga qo'shimcha ish usuli (Claude formati: SKILL.md). Shablonli skill AI'siz ham ishlaydi.
 const SK_TABS = ["skills", "runs", "plugins", "connectors", "check"];
@@ -2471,13 +2472,13 @@ async function pageSettings() {
   let st;
   try { st = await api("/api/settings"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
   S.settings = st;
-  const tabs = SET_TABS.filter((x) => x !== "users" || st.is_admin);
-  const SIC = {ai: "spark", voice: "mic", telegram: "plane", channels: "hash", company: "building", screening: "check", interface: "sliders", users: "people", account: "user"};
-  const groups = [["ai", "voice", "telegram", "channels"], ["company", "screening", "users"], ["interface", "account"]];
+  const tabs = SET_TABS.filter((x) => !["users", "billing"].includes(x) || st.is_admin);
+  const SIC = {ai: "spark", voice: "mic", telegram: "plane", channels: "hash", company: "building", screening: "check", interface: "sliders", users: "people", billing: "card", account: "user"};
+  const groups = [["ai", "voice", "telegram", "channels"], ["company", "screening", "users", "billing"], ["interface", "account"]];
   const nav = groups.map((g) => g.filter((x) => tabs.includes(x)).map((x) => `<button data-s="${x}" class="${x === tab ? "on" : ""}">${icon(SIC[x])}<span>${t("set." + x)}</span></button>`).join("")).join('<div class="sep"></div>');
   c.innerHTML = `<div class="settings"><nav class="snav">${nav}</nav><div class="sec" id="sec"></div></div>`;
   $$(".snav button").forEach((b) => b.onclick = () => go("#/settings/" + b.dataset.s));
-  ({ai: setAI, voice: setVoice, telegram: setTelegram, channels: setChannels, company: setCompany, screening: setScreening, interface: setInterface, users: setUsers, account: setAccount})[tab]($("#sec"), st);
+  ({ai: setAI, voice: setVoice, telegram: setTelegram, channels: setChannels, company: setCompany, screening: setScreening, interface: setInterface, users: setUsers, billing: setBilling, account: setAccount})[tab]($("#sec"), st);
 }
 const cardSec = (title, sub, body) => `<div class="card"><div class="card-h"><div class="grow"><h2>${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div><div class="card-b">${body}</div></div>`;
 
@@ -3128,6 +3129,137 @@ async function setUsers(el) {
     const body = {name: $("#u-name").value.trim(), username: $("#u-user").value.trim(), password: $("#u-pw").value, role: $("#u-role").value,
       workspace: $("#u-ws").value, company: $("#u-co").value.trim(), template: $("#u-tpl").value, lang: S.lang};
     if (await act(e.currentTarget, () => api("/api/users", {body}), t("us.added"))) pageSettings();
+  };
+}
+
+// 2.14.0: Tarif va litsenziya. Mijoz kalitni kiritadi; sotuvchi (shu panelning o'zida) kalit chiqaradi va to'lov havolasini yaratadi.
+const BL_STATE = {open: "info", trial: "info", active: "ok", grace: "warn", expired: "bad", invalid: "bad", none: "warn"};
+const blLim = (v) => (v === -1 ? t("bl.unlimited") : String(v));
+// uz_cyrl uchun alohida nom saqlanmaydi: lotincha nom avtomatik kirillga o'giriladi (rollar nomidagidek).
+const blPlanName = (p) => (p ? ((S.lang === "uz_cyrl" ? (p.name.uz ? toCyrillic(p.name.uz) : "") : p.name[S.lang]) || p.name.uz || p.id) : "");
+function blMeter(label, used, lim) {
+  const pct = lim === -1 ? 0 : lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 100;
+  const cls = lim === -1 ? "ok" : pct >= 100 ? "bad" : pct >= 80 ? "warn" : "ok";
+  return `<div class="bl-meter"><div class="row between"><span>${label}</span><b>${used} / ${blLim(lim)}</b></div><div class="bar ${cls}"><i style="width:${lim === -1 ? 4 : pct}%"></i></div></div>`;
+}
+async function setBilling(el) {
+  let D;
+  try { D = await api("/api/billing"); } catch (e) { el.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (!el.isConnected) return;
+  const s = D.status, u = D.usage, L = s.limits;
+  const plan = D.plans.find((p) => p.id === s.plan);
+  const head = `<div class="row wrap gap"><span class="badge ${BL_STATE[s.state] || ""}">${t("bl.st_" + s.state)}</span>
+      ${s.plan ? `<b>${esc(blPlanName(plan) || s.plan)}</b>` : ""}${s.company ? `<span class="muted">${esc(s.company)}</span>` : ""}
+      ${s.expires ? `<span class="muted small">${t("bl.until", {d: esc(s.expires)})}${s.days_left != null ? " · " + t("bl.days_left", {n: s.days_left}) : ""}</span>` : ""}</div>
+    <div class="hint small">${t("bl.why_" + s.state, {trial: D.trial_days, grace: D.grace_days})}</div>`;
+  const meters = s.enforced ? `<div class="grid2 bl-meters">${blMeter(t("bl.roles"), u.roles, L.roles)}${blMeter(t("bl.channels"), u.channels, L.channels)}
+      ${blMeter(t("bl.ai_month"), u.ai_requests, L.ai_requests)}<div class="bl-meter"><div class="row between"><span>${t("bl.phone")}</span><b>${L.phone ? t("bl.yes") : t("bl.no")}</b></div></div></div>
+      <div class="hint small">${t("bl.limits_note")}</div>` : "";
+  const keyBox = `<label class="f" for="bl-key">${t("bl.key")}<span class="hint">${t("bl.key_hint")}</span></label>
+    <textarea class="input mono" id="bl-key" rows="3" spellcheck="false" autocomplete="off" placeholder="HRA1.…"></textarea>
+    <div class="actions"><button class="btn primary" id="bl-apply">${t("bl.apply")}</button>${s.id ? `<button class="btn ghost bad" id="bl-remove">${t("bl.remove")}</button>` : ""}</div>`;
+  const planRow = (p) => `<tr><td><b>${esc(blPlanName(p))}</b></td><td>${blLim(p.roles)}</td><td>${blLim(p.channels)}</td><td>${blLim(p.ai_requests)}</td>
+      <td>${p.phone ? "✓" : "—"}</td><td class="num">${p.price_month ? fmtSom(p.price_month) : "—"}</td><td class="num">${p.price_year ? fmtSom(p.price_year) : "—"}</td></tr>`;
+  const plansTable = `<div class="tscroll"><table class="t bl-plans"><thead><tr><th>${t("bl.plan")}</th><th>${t("bl.roles")}</th><th>${t("bl.channels")}</th><th>${t("bl.ai_month")}</th><th>${t("bl.phone")}</th><th>${t("bl.price_m")}</th><th>${t("bl.price_y")}</th></tr></thead>
+      <tbody>${D.plans.map(planRow).join("")}</tbody></table></div>`;
+  el.innerHTML = cardSec(`${t("bl.title")} ${guideBtn("tariffs")}`, t("bl.sub"), head + meters + keyBox)
+    + cardSec(t("bl.plans"), t("bl.plans_sub"), plansTable)
+    + `<details class="more card bl-seller" id="bl-seller" ${S.blSellerOpen ? "open" : ""}><summary><b>${t("bl.seller")}</b> <span class="muted small">${t("bl.seller_sub")}</span></summary><div class="card-b" id="bl-seller-b"></div></details>`;
+  $("#bl-seller").ontoggle = (e) => { S.blSellerOpen = e.target.open; };
+  const reload = () => setBilling(el);
+  $("#bl-apply").onclick = async (e) => {
+    const key = $("#bl-key").value.trim();
+    if (!key) return toast(t("bl.key_empty"), "bad");
+    if (await act(e.currentTarget, () => api("/api/billing/license", {body: {key}}), t("bl.applied"))) reload();
+  };
+  if ($("#bl-remove")) $("#bl-remove").onclick = async (e) => {
+    if (!(await confirmBox(t("bl.remove_q"), t("bl.remove"), true))) return;
+    if (await act(e.currentTarget, () => api("/api/billing/license", {method: "DELETE"}), t("common.saved"))) reload();
+  };
+  blSeller($("#bl-seller-b"), D, reload);
+}
+function fmtSom(n) { return Number(n).toLocaleString("ru-RU").replace(/,/g, " ") + " " + t("bl.som"); }
+
+function blSeller(box, D, reload) {
+  const sel = D.seller;
+  if (!sel.enabled) {
+    box.innerHTML = `<div class="hint">${t("bl.seller_intro")}</div><div class="actions"><button class="btn" id="bl-kp">${t("bl.make_key")}</button></div>`;
+    $("#bl-kp", box).onclick = async (e) => { if (await act(e.currentTarget, () => api("/api/billing/seller/keypair", {body: {}}), t("bl.key_made"))) { S.blSellerOpen = true; reload(); } };
+    return;
+  }
+  const planOpts = D.plans.map((p) => opt(p.id, blPlanName(p))).join("");
+  const num = (cls, v) => `<input class="input sm ${cls}" type="number" min="-1" value="${esc(v)}">`;
+  const editRow = (p) => `<tr data-id="${esc(p.id)}"><td><input class="input sm pn-uz" value="${esc(p.name.uz)}" title="uz"><input class="input sm pn-ru" value="${esc(p.name.ru)}" title="ru"><input class="input sm pn-en" value="${esc(p.name.en)}" title="en"></td>
+      <td>${num("p-roles", p.roles)}</td><td>${num("p-ch", p.channels)}</td><td>${num("p-ai", p.ai_requests)}</td>
+      <td><input type="checkbox" class="p-phone" ${p.phone ? "checked" : ""}></td><td>${num("p-pm", p.price_month)}</td><td>${num("p-py", p.price_year)}</td></tr>`;
+  const P = sel.payment;
+  const orderRow = (o) => `<tr><td class="mono small">${esc(o.id)}</td><td>${esc(o.company)}</td><td>${esc(blPlanName(D.plans.find((p) => p.id === o.plan)) || o.plan)} · ${t("bl.per_" + o.period)}</td>
+      <td class="num">${fmtSom(o.amount)}</td><td><span class="badge ${o.status === "paid" ? "ok" : o.status === "cancelled" ? "" : "warn"}">${t("bl.os_" + o.status)}</span></td>
+      <td class="row gap">${Object.entries(o.links || {}).map(([k, l]) => `<button class="btn ghost sm" data-copy="${esc(l)}">${esc(k === "payme" ? "Payme" : "Click")}</button>`).join("")}
+        ${o.status === "pending" ? `<button class="btn sm" data-issue="${esc(o.id)}">${t("bl.paid_issue")}</button><button class="btn ghost sm" data-cancel="${esc(o.id)}">${t("bl.cancel")}</button>` : ""}
+        ${o.license_id ? `<span class="small faint">#${esc(o.license_id)}</span>` : ""}</td></tr>`;
+  box.innerHTML = `<div class="col gap-lg">
+    <div><b>${t("bl.pub_key")}</b> ${sel.in_build ? `<span class="badge ok">${t("bl.in_build")}</span>` : `<span class="badge warn">${t("bl.not_in_build")}</span>`}
+      ${chCopy(sel.public_key)}<div class="hint small">${t("bl.pub_key_hint", {path: "recruiter/billing/vendor_keys.txt"})}</div>
+      <div class="actions"><button class="btn ghost sm bad" id="bl-kp-new">${t("bl.new_key")}</button></div></div>
+    <div><b>${t("bl.edit_plans")}</b><div class="tscroll"><table class="t bl-edit"><thead><tr><th>${t("bl.plan")} (uz / ru / en)</th><th>${t("bl.roles")}</th><th>${t("bl.channels")}</th><th>${t("bl.ai_month")}</th><th>${t("bl.phone")}</th><th>${t("bl.price_m")}</th><th>${t("bl.price_y")}</th></tr></thead>
+      <tbody>${D.plans.map(editRow).join("")}</tbody></table></div><div class="hint small">${t("bl.edit_hint")}</div>
+      <div class="actions"><button class="btn primary sm" id="bl-plans-save">${t("common.save")}</button><button class="btn ghost sm" id="bl-plans-reset">${t("bl.reset")}</button></div></div>
+    <div><b>${t("bl.pay_title")}</b> ${guideBtn("tariffs")}<div class="grid2">
+      <label class="f">Payme — Merchant ID<input class="input mono" id="bl-pm" value="${esc(P.payme_merchant)}" autocomplete="off"></label>
+      <label class="f">${t("bl.payme_field")}<input class="input mono" id="bl-pf" value="${esc(P.payme_account_field)}"></label>
+      <label class="f">Click — service_id<input class="input mono" id="bl-cs" value="${esc(P.click_service_id)}" inputmode="numeric"></label>
+      <label class="f">Click — merchant_id<input class="input mono" id="bl-cm" value="${esc(P.click_merchant_id)}" inputmode="numeric"></label></div>
+      <label class="f">${t("bl.return_url")}<input class="input" id="bl-ru" value="${esc(P.return_url)}" placeholder="https://"></label>
+      <div class="hint small">${t("bl.pay_hint")}</div><div class="actions"><button class="btn sm" id="bl-pay-save">${t("common.save")}</button></div></div>
+    <div><b>${t("bl.new_order")}</b><div class="grid3"><label class="f">${t("bl.company")}<input class="input" id="bl-oc"></label>
+      <label class="f">${t("bl.plan")}<select class="input" id="bl-op">${planOpts}</select></label>
+      <label class="f">${t("bl.period")}<select class="input" id="bl-oper">${opt("month", t("bl.per_month"))}${opt("year", t("bl.per_year"))}</select></label></div>
+      <div class="actions"><button class="btn primary sm" id="bl-order">${t("bl.make_link")}</button></div><div id="bl-order-out"></div></div>
+    <div><b>${t("bl.orders")}</b>${sel.orders.length ? `<div class="tscroll"><table class="t"><tbody>${sel.orders.map(orderRow).join("")}</tbody></table></div>` : `<div class="hint small">${t("bl.no_orders")}</div>`}</div>
+    <div><b>${t("bl.issue")}</b><div class="grid3"><label class="f">${t("bl.company")}<input class="input" id="bl-ic"></label>
+      <label class="f">${t("bl.plan")}<select class="input" id="bl-ip">${planOpts}</select></label>
+      <label class="f">${t("bl.months")}<input class="input" id="bl-im" type="number" min="1" max="60" value="12"></label></div>
+      <div class="actions"><button class="btn sm" id="bl-issue">${t("bl.issue_btn")}</button></div><div id="bl-issue-out"></div></div></div>`;
+  chBindCopy(box);
+  const showKey = (out, r) => { out.innerHTML = `<div class="notice ok small">${t("bl.issued", {c: esc(r.license.company), d: esc(r.license.expires)})}</div>${chCopy(r.key)}`; chBindCopy(out); };
+  $("#bl-kp-new", box).onclick = async (e) => {
+    if (!(await confirmBox(t("bl.new_key_q"), t("bl.new_key"), true))) return;
+    if (await act(e.currentTarget, () => api("/api/billing/seller/keypair", {body: {replace: true}}), t("bl.key_made"))) reload();
+  };
+  $("#bl-plans-save", box).onclick = async (e) => {
+    const plans = $$(".bl-edit tbody tr", box).map((tr) => ({id: tr.dataset.id,
+      name: {uz: $(".pn-uz", tr).value, ru: $(".pn-ru", tr).value, en: $(".pn-en", tr).value},
+      roles: +$(".p-roles", tr).value, channels: +$(".p-ch", tr).value, ai_requests: +$(".p-ai", tr).value,
+      phone: $(".p-phone", tr).checked, price_month: +$(".p-pm", tr).value || 0, price_year: +$(".p-py", tr).value || 0}));
+    if (await act(e.currentTarget, () => api("/api/billing/plans", {method: "PUT", body: {plans}}), t("common.saved"))) reload();
+  };
+  $("#bl-plans-reset", box).onclick = async (e) => { if (await act(e.currentTarget, () => api("/api/billing/plans/reset", {body: {}}), t("common.saved"))) reload(); };
+  $("#bl-pay-save", box).onclick = async (e) => {
+    const body = {payme_merchant: $("#bl-pm").value.trim(), payme_account_field: $("#bl-pf").value.trim() || "order_id",
+      click_service_id: $("#bl-cs").value.trim(), click_merchant_id: $("#bl-cm").value.trim(), return_url: $("#bl-ru").value.trim()};
+    if (await act(e.currentTarget, () => api("/api/billing/payment", {method: "PUT", body}), t("common.saved"))) reload();
+  };
+  $("#bl-order", box).onclick = async (e) => {
+    const body = {company: $("#bl-oc").value.trim(), plan: $("#bl-op").value, period: $("#bl-oper").value, lang: S.lang.startsWith("uz") ? "uz" : S.lang};
+    const r = await act(e.currentTarget, () => api("/api/billing/orders", {body}));
+    if (!r) return;
+    const out = $("#bl-order-out");
+    out.innerHTML = `<div class="notice small">${t("bl.order_made", {id: esc(r.order.id), sum: fmtSom(r.order.amount)})}</div>` + Object.entries(r.order.links).map(([k, l]) => `<div class="small"><b>${k === "payme" ? "Payme" : "Click"}</b></div>${chCopy(l)}`).join("");
+    chBindCopy(out);
+  };
+  $$("[data-issue]", box).forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox(t("bl.paid_q"), t("bl.paid_issue")))) return;
+    const r = await act(b, () => api("/api/billing/issue", {body: {order_id: b.dataset.issue}}));
+    if (r) { await reload(); const out = $("#bl-issue-out"); if (out) showKey(out, r); }
+  });
+  $$("[data-cancel]", box).forEach((b) => b.onclick = async () => {
+    if (await act(b, () => api("/api/billing/orders/" + encodeURIComponent(b.dataset.cancel) + "/status", {body: {status: "cancelled"}}))) reload();
+  });
+  $("#bl-issue", box).onclick = async (e) => {
+    const body = {company: $("#bl-ic").value.trim(), plan: $("#bl-ip").value, months: +$("#bl-im").value || 1};
+    const r = await act(e.currentTarget, () => api("/api/billing/issue", {body}));
+    if (r) showKey($("#bl-issue-out"), r);
   };
 }
 

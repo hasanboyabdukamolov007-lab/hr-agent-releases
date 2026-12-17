@@ -19,6 +19,7 @@ _KEEP_WORDS = (
     "Mistral", "xAI", "Groq", "OpenRouter", "Gemini", "Telegram", "Windows", "Excel", "Notion", "HubSpot",
     "ElevenLabs", "Twilio", "Telnyx", "Zadarma", "WhatsApp", "Instagram", "Facebook", "Messenger", "YouTube",
     "HR-Agent", "API", "AI", "SIM", "MCP", "CRM", "SKILL.md", "ID", "Hash", "base URL", "Direct",
+    "recruiter/billing/vendor_keys.txt", "Merchant ID", "Payme", "Click", "HRA1",
 )
 _KEEP_RE = re.compile(
     r"(https?://\S+|%\w+%|\\[\w.-]+|\b[\w-]+(?:\.[\w-]+)+\b|\b\w+_\w+\b|\bdata\b|/v\d+\b|\$[\d.,]+|"
@@ -115,6 +116,7 @@ def _all(lang: str) -> list[dict]:
                     "checked": t["checked"]})
 
     out.append(_own("backup", C.OWN["backup"], base, conv))
+    out.append(_own("tariffs", C.OWN["tariffs"], base, conv))
     return out
 
 

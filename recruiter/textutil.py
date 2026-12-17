@@ -118,10 +118,10 @@ def fmt_local(iso: str | None, offset_hours: float) -> str:
 _KEEP = re.compile(r"^(base|DeepSeek|OpenRouter|xAI|URL|Anthropic|Claude|Mistral|Groq|Grok|Gemini|Google|AI|API|"
                    r"Telegram|Excel|Word|HR|HR-Agent|Heidelberg|Studio|Enter|UTC|ID|Hash|TTS|MB|ALCANA|username|"
                    r"development|tools|Live|Oʻzbekcha|Ўзбекча|Русский|English|gemini-…|my\.telegram\.org|"
-                   r"px)$")
+                   r"px|Payme|Click|Merchant|HRA1|UZS)$")
 _BRANDS = ("OpenAI", "HR-Agent", "Telegram", "Gemini", "Excel", "Word", "Google", "API", "AI", "HR", "ALCANA",
            "Studio", "my.telegram.org")
-_FIX = {"компютер": "компьютер"}
+_FIX = {"компютер": "компьютер", "литсенз": "лиценз"}
 _SINGLE = {"a": "а", "b": "б", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "ҳ", "i": "и", "j": "ж", "k": "к",
            "l": "л", "m": "м", "n": "н", "o": "о", "p": "п", "q": "қ", "r": "р", "s": "с", "t": "т", "u": "у",
            "v": "в", "x": "х", "y": "й", "z": "з", "c": "с", "w": "в"}

@@ -21,6 +21,7 @@ from typing import Awaitable, Callable, Iterator, TypeVar
 from pydantic import BaseModel
 
 from . import providers as prov
+from .billing.limits import MonthlyQuota, seconds_to_month_end
 from .budget import Budget, seconds_to_reset
 from .db import DB
 from .gemini import GeminiBackend
@@ -97,6 +98,7 @@ class LLM:
         self.blocked_until = 0.0     # limit tugaganda (monotonic vaqt)
         self.block_reason = ""       # panelda ko'rsatish uchun: nega AI to'xtab turibdi
         self.budget = Budget(db, daily_budget)   # kunlik xarajat chegarasi (0 — yo'q)
+        self.quota = MonthlyQuota(db)            # 2.14.0: tarifdagi oylik AI so'rovlari (litsenziya bo'lmasa — cheksiz)
 
     # -------------------------------------------------------------- provayderlar
     @property
@@ -167,6 +169,7 @@ class LLM:
                 log.exception("usage yozilmadi")
         usd = estimate_cost(model, inp, out, cache_read, audio_in=audio_in, audio_out=audio_out, purpose=purpose)
         self.budget.add(usd)
+        self.quota.add()
         spent = _task_spent.get()
         if spent is not None:
             spent[0] += usd
@@ -189,6 +192,9 @@ class LLM:
             if self.over_budget():
                 coro.close()          # so'rov yuborilmaydi
                 raise LLMQuotaError(self.budget.message(), retry_after=seconds_to_reset(), daily=True)
+            if self.quota.exceeded():
+                coro.close()          # tarifdagi oylik so'rovlar tugagan — keyingi oygacha kutadi
+                raise LLMQuotaError(self.quota.message(), retry_after=seconds_to_month_end(), daily=False)
             return await coro
         except LLMQuotaError as e:
             self.blocked_until = time.monotonic() + e.retry_after

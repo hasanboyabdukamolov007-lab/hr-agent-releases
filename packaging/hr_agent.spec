@@ -13,6 +13,7 @@ datas = [
     (str(pkg / "skills"), "recruiter/skills"),
     (str(pkg / "roles" / "builtin"), "recruiter/roles/builtin"),   # 2.8.0: rol paketlari
     (str(pkg / "skillpacks" / "builtin"), "recruiter/skillpacks/builtin"),   # 2.9.0: tayyor skillar
+    (str(pkg / "billing" / "vendor_keys.txt"), "recruiter/billing"),   # 2.14.0: litsenziya ochiq kalitlari
 ]
 datas += collect_data_files("imageio_ffmpeg")          # ovozli xabarlar uchun ffmpeg
 datas += collect_data_files("telethon")

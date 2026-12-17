@@ -9,7 +9,7 @@ from ..providers.catalog import PROVIDERS
 
 CHECKED = "2026-12-17"
 
-GROUPS = ("ai", "channels", "phone", "agent", "connectors", "data")
+GROUPS = ("ai", "channels", "phone", "agent", "connectors", "data", "billing")
 
 
 def _t(uz: str, ru: str, en: str) -> dict:
@@ -399,6 +399,66 @@ OWN["backup"] = {
                "The backup holds candidates' personal data: keep it somewhere password-protected and never share it."),
 }
 
+# ---------------------------------------------------------------- 2.14.0: tariflar, litsenziya, to'lov
+OWN["tariffs"] = {
+    "group": "billing", "icon": "card", "route": "#/settings/billing",
+    "links": [{"title": "Payme", "url": "https://payme.uz/"},
+              {"title": _t("Payme: to'lov havolasi (hujjat)", "Payme: ссылка на оплату (документация)",
+                           "Payme: payment link (docs)"),
+               "url": "https://developer.help.paycom.uz/initsializatsiya-platezhey/otpravka-cheka-po-metodu-get"},
+              {"title": "Click", "url": "https://click.uz/"},
+              {"title": _t("Click: to'lov havolasi (hujjat)", "Click: ссылка на оплату (документация)",
+                           "Click: payment link (docs)"),
+               "url": "https://docs.click.uz/en/?p=101"}],
+    "title": _t("Tariflar, litsenziya va to'lov", "Тарифы, лицензия и оплата", "Plans, license and payment"),
+    "summary": _t("Agent qaysi tarifda ishlashi, kalitni kiritish va agentni sotsangiz Payme/Click orqali pul olish.",
+                  "На каком тарифе работает агент, как ввести ключ и как принимать оплату через Payme/Click, если вы продаёте агента.",
+                  "Which plan the agent runs on, entering a key, and taking Payme/Click payments if you sell the agent."),
+    "steps": {
+        "uz": ["«Sozlamalar» → «Tarif va litsenziya» ni oching: tarifingiz, muddati va qancha ishlatilgani shu yerda.",
+               "Litsenziya kalitini sotuvchidan olasiz; u HRA1. bilan boshlanadi.",
+               "Kalitni «Litsenziya kaliti» maydoniga qo'ying va «Kalitni kiritish» ni bosing.",
+               "Chegaraga yetsangiz faqat yangi rol yoki kanal yoqib bo'lmaydi; eski ma'lumotlar o'chmaydi.",
+               "Agentni o'zingiz sotsangiz, «Sotuvchi rejimi» ni oching va «Imzo kalitini yaratish» ni bosing.",
+               "Ko'rsatilgan ochiq kalitni dasturchingizga bering: u recruiter/billing/vendor_keys.txt fayliga yoziladi va dastur qayta yig'iladi.",
+               "Payme yoki Click bilan shartnoma tuzing: bu sizning qadamingiz, ariza ularning saytida beriladi.",
+               "Shartnomadan keyin kabinetda chiqqan Merchant ID (Payme) yoki service_id va merchant_id (Click) ni «To'lov: Payme va Click» ga yozing.",
+               "«Tariflarni tahrirlash» da har bir tarifning narxi va chegaralarini o'zingiz belgilang.",
+               "«To'lov havolasi yaratish» da kompaniya, tarif va muddatni tanlab, havolani mijozga yuboring.",
+               "Pul Payme yoki Click kabinetingizga tushganini o'zingiz ko'ring, keyin buyurtmada «To'landi, kalit chiqarish» ni bosing.",
+               "Chiqqan kalitni mijozga yuboring; u o'z dasturida «Kalitni kiritish» ni bosadi."],
+        "ru": ["Откройте «Настройки» → «Тариф и лицензия»: здесь ваш тариф, срок и сколько использовано.",
+               "Ключ лицензии вы получаете у продавца; он начинается с HRA1.",
+               "Вставьте ключ в поле «Ключ лицензии» и нажмите «Ввести ключ».",
+               "При достижении лимита нельзя только включить новую роль или канал; старые данные не удаляются.",
+               "Если вы сами продаёте агента, откройте «Режим продавца» и нажмите «Создать ключ подписи».",
+               "Передайте показанный открытый ключ своему разработчику: он запишет его в recruiter/billing/vendor_keys.txt и пересоберёт программу.",
+               "Заключите договор с Payme или Click: это ваш шаг, заявка подаётся на их сайте.",
+               "После договора впишите Merchant ID (Payme) или service_id и merchant_id (Click) из кабинета в «Оплата: Payme и Click».",
+               "В «Изменить тарифы» задайте цену и лимиты каждого тарифа.",
+               "В «Создать ссылку на оплату» выберите компанию, тариф и срок и отправьте ссылку клиенту.",
+               "Сами проверьте, что деньги пришли в кабинет Payme или Click, затем нажмите в заказе «Оплачен, выпустить ключ».",
+               "Отправьте полученный ключ клиенту; он нажмёт «Ввести ключ» в своей программе."],
+        "en": ["Open “Settings” → “Plan & license”: your plan, its term and your usage are shown here.",
+               "You get the license key from the seller; it starts with HRA1.",
+               "Paste the key into “License key” and press “Enter key”.",
+               "At a limit only turning on a new role or channel is blocked; existing data is never deleted.",
+               "If you sell the agent yourself, open “Seller mode” and press “Create signing key”.",
+               "Give the public key shown to your developer: it goes into recruiter/billing/vendor_keys.txt and the app is rebuilt.",
+               "Sign a contract with Payme or Click: that step is yours, and you apply on their website.",
+               "After the contract, enter the Merchant ID (Payme) or service_id and merchant_id (Click) from your dashboard under “Payments: Payme and Click”.",
+               "Under “Edit plans”, set each plan's price and limits.",
+               "Under “Create a payment link”, pick the company, plan and term and send the link to the customer.",
+               "Check yourself that the money reached your Payme or Click dashboard, then press “Paid, issue key” on the order.",
+               "Send the key to the customer; they press “Enter key” in their own copy."]},
+    "price": _t("Panel bepul. Payme va Click har bir to'lovdan komissiya oladi; foizi shartnomada yoziladi.",
+                "Панель бесплатна. Payme и Click берут комиссию с каждого платежа; процент указан в договоре.",
+                "The panel is free. Payme and Click take a fee on each payment; the rate is set in your contract."),
+    "note": _t("Agent hech qachon o'zi pul olmaydi va kalitni o'zi chiqarmaydi: to'lov tushganini siz tasdiqlaysiz. Yopiq imzo kalitini hech kimga bermang.",
+               "Агент никогда сам не принимает деньги и не выпускает ключ: поступление оплаты подтверждаете вы. Никому не передавайте закрытый ключ подписи.",
+               "The agent never takes money or issues a key by itself: you confirm the payment arrived. Never share the private signing key."),
+}
+
 # ---------------------------------------------------------------- tashqi qo'llanmalar uchun sarlavha va qisqa tavsif
 META: dict[str, dict] = {
     "tgbot": {"group": "channels", "icon": "send", "route": "#/inbox",
@@ -474,6 +534,7 @@ GROUP_TITLES = {
     "agent": _t("Rollar va skillar", "Роли и навыки", "Roles and skills"),
     "connectors": _t("Konnektorlar", "Коннекторы", "Connectors"),
     "data": _t("Ma'lumotlar", "Данные", "Data"),
+    "billing": _t("Tarif va to'lov", "Тариф и оплата", "Plans and payment"),
 }
 
 # Ovoz va video uchun so'zlar
