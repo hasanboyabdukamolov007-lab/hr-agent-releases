@@ -4,6 +4,7 @@
   --background           — oynasiz, faqat agent va belgi (Windows bilan birga avtoyuklash shu bayroq bilan)
   serve [--port 8765]    — faqat server (brauzerda http://127.0.0.1:8765), masalan serverga o'rnatish uchun
   simulate -w <agent>    — sun'iy nomzodlar bilan sifat sinovi (Gemini API sarflaydi)
+  mcp [--install-claude] — 3.1.0: Claude Desktop uchun MCP server (stdio); .exe da — HR-Agent-MCP.exe
 """
 from __future__ import annotations
 
@@ -94,6 +95,10 @@ def cmd_simulate(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["mcp"]:      # stdout faqat MCP protokoli uchun; mutex ushlanmaydi (yangilanishni to'smasin)
+        from .mcp_server import main as mcp_main
+        return mcp_main(argv[1:])
     p = argparse.ArgumentParser(prog="hr-agent", description="HR-Agent — AI rekruter yordamchisi")
     p.add_argument("--background", action="store_true", help="oynasiz ishga tushish (avtoyuklash uchun)")
     p.add_argument("--attach", type=int, default=None, help=argparse.SUPPRESS)   # faqat panel oynasi (shu port)
@@ -105,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     sim.add_argument("-w", "--workspace", required=True)
     sim.add_argument("vacancy", nargs="*")
     sim.add_argument("-n", "--count", type=int, default=3)
+    sub.add_parser("mcp", help="Claude Desktop uchun MCP server (stdio); --install-claude / --uninstall-claude")
     args = p.parse_args(argv)
     setup_logging()
     if args.attach:              # faqat panel oynasi: server boshqa jarayonda

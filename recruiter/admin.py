@@ -108,6 +108,18 @@ TOOLS = [
           {"instruction": {"type": "string", "description": "rahbar ko'rsatmasi, uning so'zlariga yaqin"}}),
     _tool("apply_config_change", "Tayyorlangan sozlama taklifini saqlash (confirm=true) yoki bekor qilish (false). "
           "FAQAT rahbar aniq tasdiqlagandan keyin.", {"confirm": {"type": "boolean"}}),
+    _tool("ask_claude", "Ishni Claude'ga topshirish (3.1.0): rahbar «Claude uchun prompt yoz», «buni Claude'ga ber» "
+          "desa yoki katta yozma/tahliliy ishni Claude'da bajarishni so'rasa. Sen topshiriqni tushunib, Claude uchun "
+          "MUSTAQIL to'liq prompt yozasan: kontekst (kompaniya, vaziyat), aniq vazifa, natija formati va hajmi, "
+          "cheklovlar, javob tili. Claude bu suhbatni ko'rmaydi — kerakli ma'lumotni promptga yoz "
+          "(vositalardan olib); shaxsiy ma'lumot (telefon, manzil) faqat ish uchun zarur bo'lsa. Prompt navbatga tushadi; rahbar Claude "
+          "Desktop'da «HR-Agent topshiriqlarini ol» desa, Claude bajaradi va javob rahbarga keladi.",
+          {"title": {"type": "string", "description": "qisqa nom (5–10 so'z)"},
+           "prompt": {"type": "string", "description": "Claude uchun to'liq prompt matni"}}),
+    _tool("claude_answers", "Claude'ga berilgan topshiriqlar va ularning javoblari. task_id berilsa — shu "
+          "topshiriqning to'liq javobi (rahbar «Claude javobi #3» desa yoki javob asosida ish davom etsa).",
+          {"task_id": {"type": ["integer", "null"], "description": "topshiriq raqami yoki null (oxirgilari)"},
+           "limit": {"type": "integer", "description": "nechta (1–20), task_id null bo'lsa"}}),
     _tool("voice_reply", "Rahbar javobni, hisobotni yoki xabarnomalarni O'ZIGA ovozli xabar qilib yuborishni "
           "so'raganda chaqir (nomzodlarga emas). Javobing ovozli xabar bo'lib, matni ostida yuboriladi — shuning "
           "uchun 'ovoz yubora olmayman' dema. mode: 'once' — faqat shu javob; 'always' — bundan keyin barcha javob va "
@@ -576,6 +588,12 @@ class AdminAgent:
             db.set_stage(cid, "rejected", "HR: rad etildi")
             reply = await rec.send_rejection(cid)
             return f"#{cid} rad etildi." + (f" Nomzodga yuborildi: {reply}" if reply else " (Oldin javob yuborilgan.)"), []
+        if name == "ask_claude":
+            from . import claude_bridge
+            return claude_bridge.tool_ask(db, a.get("title") or "", a.get("prompt") or "", self._owner), []
+        if name == "claude_answers":
+            from . import claude_bridge
+            return claude_bridge.tool_answers(db, a.get("task_id"), int(a.get("limit") or 5)), []
         if name == "pipeline_overview":
             return reports.pipeline_text(cfg, db), []
         if name == "list_candidates":

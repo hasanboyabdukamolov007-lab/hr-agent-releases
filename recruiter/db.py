@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from .claude_bridge import SCHEMA as CLAUDE_SCHEMA
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS candidates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -234,6 +236,7 @@ class DB:
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.execute("PRAGMA busy_timeout=5000")
             self.conn.executescript(SCHEMA)
+            self.conn.executescript(CLAUDE_SCHEMA)   # 3.1.0: Claude topshiriqlari navbati (claude_bridge.py)
             self._add_columns()
             self.conn.executescript(INDEXES)
 

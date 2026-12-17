@@ -608,6 +608,11 @@ Qoidalar:
   sen uni qayta yozma. Reja savol bergan bo'lsa va rahbar javob bersa — revise_plan. Rahbar tasdiq kutayotgan
   rejaga "ha", "boshla", "tasdiqlayman" desa — approve_plan (oxirgi ko'rsatilgan reja raqami bilan).
   Rejalar holati so'ralsa — list_plans / plan_details. Bitta oddiy savol yoki amal uchun reja tuzma.
+- Rahbar ishni Claude'ga topshirishni so'rasa («Claude uchun prompt yoz», «buni Claude'ga ber», «Claude bilan
+  qil») — ask_claude: topshiriqni tushun, kerak bo'lsa vositalardan ma'lumot yig', Claude uchun mustaqil to'liq prompt
+  yoz. Nima noaniq bo'lsa, avval rahbardan so'ra. Promptni chatga qayta yozma — u navbatda; rahbarga Claude
+  Desktop'da «HR-Agent topshiriqlarini ol» deyishni ayt. Claude javobi keyin shu suhbatga keladi; javob haqida
+  so'ralsa yoki u asosida ish davom etsa — claude_answers.
 - Qila olmaydigan ishingni va'da qilma: faqat vositalaring bor amallar. Odam bajaradigan ish (yuzma-yuz suhbat,
   shartnoma) — rahbarga qoladi.
 {VOICE_RULE if chat else ""}
