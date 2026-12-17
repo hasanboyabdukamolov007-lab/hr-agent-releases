@@ -236,5 +236,5 @@ def test_video_error_codes_have_translations():
     js = ("const m=require(process.argv[1]);const L=['uz','uz_cyrl','ru','en'];"
           "console.log(JSON.stringify(JSON.parse(process.argv[2]).filter(c=>L.some(l=>!m.I18N[l]['err.'+c]))))")
     out = subprocess.run(["node", "-e", js, str(root / "recruiter/web/static/i18n.js"), json.dumps(sorted(codes))],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert json.loads(out) == []
