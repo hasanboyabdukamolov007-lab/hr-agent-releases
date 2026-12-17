@@ -250,7 +250,7 @@ function renderAuth() {
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
   ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"],
-  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["settings", "gear", "nav.settings"],
+  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["settings", "gear", "nav.settings"],
 ];
 async function startShell() {
   try { S.me = await api("/api/me"); } catch (e) {
@@ -326,7 +326,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, settings: pageSettings})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, settings: pageSettings})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -1553,6 +1553,324 @@ async function vacancyEdit(slug, fromDetail = false) {
     if (S.page === "vacancies") pageVacancies();
     if (fromDetail) vacancyDetail(slug);
   };
+}
+
+// ------------------------------------------------------------------ 2.8.0: rollar (universal agent)
+const ROLE_LANGS = ["uz", "ru", "en"];                       // uz_cyrl o'zbekcha lotindan avtomatik
+const REC_KINDS = ["lead", "order", "booking", "task", "complaint", "request"];
+const REC_ICON = {lead: "🆕", order: "🛒", booking: "📅", task: "📝", complaint: "⚠️", request: "📨"};
+const ROLE_LISTS = ["can", "cannot", "collect", "handoff_when"];
+function roleTitle(r) {
+  const n = r && r.name;
+  if (!n) return r?.slug || "—";
+  if (typeof n === "string") return n;
+  return n[S.lang] || (S.lang === "uz_cyrl" && n.uz ? toCyrillic(n.uz) : "") || n.uz || n.en || n.ru || Object.values(n)[0] || r.slug;
+}
+const chatStatusBadge = (s) => `<span class="badge ${s === "open" ? "ok" : s === "handoff" ? "warn" : ""}">${t("rc.s_" + s)}</span>`;
+async function pageRoles() {
+  const tab = ["chats", "items"].includes(S.param) ? S.param : "roles";
+  const c = $("#content");
+  c.className = "content" + (tab === "chats" ? " flush" : "");
+  const tabs = `<div class="seg role-tabs">${[["roles", t("roles.tab_roles")], ["chats", t("roles.tab_chats")], ["items", t("roles.tab_items")]]
+    .map(([k, l]) => `<button data-rt="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  c.innerHTML = tab === "chats" ? `<div class="role-flush"><div class="role-bar">${tabs}</div><div id="role-body" class="role-split"></div></div>`
+    : `<div class="col gap-lg">${tabs}<div id="role-body"><div class="empty">${t("common.loading")}</div></div></div>`;
+  $$("[data-rt]", c).forEach((b) => b.onclick = () => go(b.dataset.rt === "roles" ? "#/roles" : "#/roles/" + b.dataset.rt));
+  try {
+    S.roles = await api("/api/roles");
+    if (tab === "roles") rolesTab(); else if (tab === "chats") await roleChatsTab(); else await roleItemsTab();
+  } catch (e) { $("#role-body").innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; }
+}
+function rolesTab() {
+  const R = S.roles, on = R.roles.filter((r) => r.enabled);
+  const rt = R.routing || {};
+  const roleOpts = (sel, withAuto) => (withAuto ? opt("", t("roles.route_auto"), !sel) : "") + on.map((r) => opt(r.slug, roleTitle(r), r.slug === sel)).join("");
+  const chLabel = (ch) => t("ch." + ch) === "ch." + ch ? ch : t("ch." + ch);
+  $("#role-body").innerHTML = `<div class="col gap-lg">
+    <div class="notice small">${t("roles.explain")}</div>
+    <div class="card"><div class="card-h"><h2 class="grow">${t("roles.routing")}</h2>${on.length < 2 ? `<span class="badge">${t("roles.only_one")}</span>` : ""}</div>
+      <div class="card-b col"><div class="grid2">
+        <label class="f">${t("roles.default")}<select class="input" id="rt-def">${roleOpts(rt.default)}</select><span class="hint">${t("roles.default_hint")}</span></label>
+        <div class="col">${R.channels.map((ch) => `<label class="f">${t("roles.channel_role", {ch: esc(chLabel(ch))})}<select class="input" data-rch="${esc(ch)}">${roleOpts((rt.channels || {})[ch], true)}</select></label>`).join("")}</div></div>
+        <label class="row"><span class="switch"><input type="checkbox" id="rt-ai" ${rt.ai !== false ? "checked" : ""}><span></span></span>${t("roles.route_ai")}</label>
+        <span class="hint">${t("roles.route_hint")}</span>
+        <div class="row"><button class="btn primary sm" id="rt-save">${t("common.save")}</button></div></div></div>
+    <div class="row between wrap"><div class="row wrap"><button class="btn primary" id="rl-gen">${icon("spark").replace("<svg", '<svg width="15" height="15"')} ${t("roles.new_ai")}</button>
+      <button class="btn" id="rl-new">${t("roles.new_blank")}</button></div><span class="faint small">${t("roles.count", {n: R.roles.length, max: R.max})}</span></div>
+    <div class="vacs roles-grid">${R.roles.map(roleCard).join("")}</div></div>`;
+  $("#rt-save").onclick = async (e) => {
+    const channels = {};
+    $$("[data-rch]").forEach((s) => { if (s.value) channels[s.dataset.rch] = s.value; });
+    if (await act(e.currentTarget, () => api("/api/roles-routing", {body: {default: $("#rt-def").value, ai: $("#rt-ai").checked, channels}}), t("common.saved"))) pageRoles();
+  };
+  $("#rl-gen").onclick = roleWizard;
+  $("#rl-new").onclick = () => roleEditor(null, {slug: "", name: {uz: ""}, records: ["request"], max_turns: 40});
+  $$(".role-card").forEach((el) => {
+    const slug = el.dataset.slug, r = R.roles.find((x) => x.slug === slug);
+    $("[data-on]", el).onchange = async (e) => {
+      const want = e.target.checked;
+      if (!await act(null, () => api(`/api/roles/${encodeURIComponent(slug)}/enabled`, {body: {enabled: want}}), want ? t("roles.enabled_toast") : t("roles.disabled_toast"))) e.target.checked = !want;
+      else pageRoles();
+    };
+    $$("[data-ra]", el).forEach((b) => b.onclick = (e) => roleAction(r, b.dataset.ra, e.currentTarget));
+  });
+}
+function roleCard(r) {
+  const k = r.counts || {};
+  const kind = r.hr ? `<span class="badge acc">HR</span>` : r.builtin ? `<span class="badge info">${t(r.modified ? "roles.modified" : "roles.builtin")}</span>` : `<span class="badge">${t("roles.custom")}</span>`;
+  return `<div class="card role-card ${r.enabled ? "" : "off"}" data-slug="${esc(r.slug)}"><div class="card-b col">
+    <div class="row between"><b class="grow ellipsis">${esc(roleTitle(r))}</b>${kind}<span class="switch" title="${t(r.enabled ? "roles.turn_off" : "roles.turn_on")}"><input type="checkbox" data-on ${r.enabled ? "checked" : ""}><span></span></span></div>
+    <div class="small muted role-goal">${esc(r.hr ? t("roles.hr_goal") : r.goal || "—")}</div>
+    ${r.records?.length ? `<div class="chips">${r.records.map((x) => `<span class="chip">${REC_ICON[x] || ""} ${t("rk." + x)}</span>`).join("")}</div>` : ""}
+    <div class="stats"><div><b>${k.open || 0}</b>${t("roles.st_open")}</div><div><b>${k.handoff || 0}</b>${t("roles.st_handoff")}</div><div><b>${k.items_new || 0}</b>${t("roles.st_items")}</div></div>
+    <div class="row wrap"><button class="btn sm" data-ra="edit">${t("roles.edit")}</button>${r.hr ? "" : `<button class="btn sm" data-ra="test">${t("roles.test")}</button><button class="btn sm ghost" data-ra="copy">${t("roles.copy")}</button>`}
+      ${r.hr ? "" : r.builtin ? (r.modified ? `<button class="btn sm ghost" data-ra="reset">${t("roles.reset")}</button>` : "") : `<button class="btn sm ghost bad" data-ra="delete">${t("common.delete")}</button>`}</div></div></div>`;
+}
+async function roleAction(r, a, btn) {
+  const slug = encodeURIComponent(r.slug);
+  if (a === "edit") { const full = await act(btn, () => api(`/api/roles/${slug}`)); if (full) roleEditor(full); return; }
+  if (a === "test") { const full = await act(btn, () => api(`/api/roles/${slug}`)); if (full) roleSandbox(full); return; }
+  if (a === "copy") { const res = await act(btn, () => api(`/api/roles/${slug}/copy`, {body: {}}), t("roles.copied")); if (res) pageRoles(); return; }
+  const reset = a === "reset";
+  if (!await confirmBox(esc(t(reset ? "roles.reset_q" : "roles.delete_q", {name: roleTitle(r)})), reset ? t("roles.reset") : t("common.delete"), !reset)) return;
+  if (await act(btn, () => api(`/api/roles/${slug}`, {method: "DELETE"}), reset ? t("roles.reset_done") : t("roles.deleted"))) pageRoles();
+}
+function roleForm(r) {
+  const names = typeof r.name === "string" ? {uz: r.name} : (r.name || {});
+  const lines = (k) => esc((r[k] || []).join("\n"));
+  const ta = (k, rows = 3) => `<label class="f">${t("rf." + k)}<textarea class="input" data-rf="${k}" rows="${rows}">${ROLE_LISTS.includes(k) ? lines(k) : esc(r[k] || "")}</textarea><span class="hint">${t("rf." + k + "_hint")}</span></label>`;
+  return `<div class="col">
+    <div class="grid3">${ROLE_LANGS.map((l) => `<label class="f">${t("rf.name")} · ${l.toUpperCase()}<input class="input" data-rn="${l}" maxlength="80" value="${esc(names[l] || "")}"></label>`).join("")}</div>
+    <div class="grid2">${ta("goal", 2)}${ta("audience", 2)}</div>
+    <div class="grid2">${ta("tone", 2)}${ta("greeting", 2)}</div>
+    ${ta("persona", 3)}
+    <div class="grid2">${ta("can", 5)}${ta("cannot", 5)}</div>
+    <div class="grid2">${ta("collect", 4)}${ta("handoff_when", 4)}</div>
+    <label class="f">${t("rf.records")}<div class="chips">${REC_KINDS.map((k) => `<label class="chip check-chip"><input type="checkbox" data-rk="${k}" ${(r.records || []).includes(k) ? "checked" : ""}> ${REC_ICON[k]} ${t("rk." + k)}</label>`).join("")}</div><span class="hint">${t("rf.records_hint")}</span></label>
+    <div class="grid2"><label class="f">${t("rf.keywords")}<input class="input" data-rf="keywords" value="${esc((r.keywords || []).join(", "))}"><span class="hint">${t("rf.keywords_hint")}</span></label>
+      <label class="f">${t("rf.max_turns")}<input class="input" type="number" min="4" max="200" data-rf="max_turns" value="${r.max_turns || 40}"><span class="hint">${t("rf.max_turns_hint")}</span></label></div>
+    ${ta("faq", 6)}</div>`;
+}
+function readRoleForm(m, base) {
+  const name = {};
+  $$("[data-rn]", m).forEach((i) => { if (i.value.trim()) name[i.dataset.rn] = i.value.trim(); });
+  if (name.uz) name.uz_cyrl = toCyrillic(name.uz);
+  const out = {...base, name};
+  $$("[data-rf]", m).forEach((i) => {
+    const k = i.dataset.rf;
+    if (ROLE_LISTS.includes(k)) out[k] = i.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    else if (k === "keywords") out[k] = i.value.split(/[,\n]/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+    else if (k === "max_turns") out[k] = Math.max(4, Math.min(200, +i.value || 40));
+    else out[k] = i.value.trim();
+  });
+  out.records = $$("[data-rk]", m).filter((i) => i.checked).map((i) => i.dataset.rk);
+  return out;
+}
+function slugFrom(s) {
+  const map = {"ʻ": "", "ʼ": "", "'": "", "‘": "", "’": "", "`": ""};
+  return (s || "").toLowerCase().replace(/[ʻʼ'‘’`]/g, (ch) => map[ch]).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+}
+function roleEditor(full, draft) {
+  const isNew = !full, r = full || draft;
+  if (r.hr) {
+    const m = modal(esc(roleTitle(r)), `<div class="col"><div class="notice small">${t("roles.hr_note")}</div>
+      <label class="f">${t("rf.keywords")}<input class="input" id="hr-kw" value="${esc((r.keywords || []).join(", "))}"><span class="hint">${t("rf.keywords_hint")}</span></label></div>`,
+      `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="re-save">${t("common.save")}</button>`);
+    $("#re-save", m).onclick = async (e) => {
+      const keywords = $("#hr-kw", m).value.split(/[,\n]/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (await act(e.currentTarget, () => api(`/api/roles/${encodeURIComponent(r.slug)}`, {method: "PUT", body: {role: {...r, keywords}}}), t("common.saved"))) { closeModal(); pageRoles(); }
+    };
+    return;
+  }
+  let mode = "form";
+  const yamlNow = r.yaml || "";
+  const m = modal(isNew ? t("roles.new_title") : t("roles.edit_title", {name: esc(roleTitle(r))}),
+    `<div class="col"><div class="row between wrap"><div class="seg" id="re-mode"><button data-m="form" class="on">${t("roles.mode_form")}</button><button data-m="yaml">YAML</button></div>
+      ${isNew ? `<label class="f row" style="gap:8px">${t("rf.slug")}<input class="input sm" id="re-slug" maxlength="40" value="${esc(r.slug || "")}" placeholder="savdo-2"></label>` : `<span class="faint small">${esc(r.slug)}</span>`}</div>
+      <div id="re-form">${roleForm(r)}</div><div id="re-yaml" class="hidden"><textarea class="input mono" id="re-y" rows="22" spellcheck="false">${esc(yamlNow)}</textarea><span class="hint">${t("roles.yaml_hint")}</span></div>
+      <div class="notice small">${t("roles.limits_note")}</div></div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn" id="re-test">${t("roles.test")}</button>
+     ${isNew ? `<label class="row small"><span class="switch"><input type="checkbox" id="re-on" checked><span></span></span>${t("roles.enable_now")}</label>` : ""}
+     <button class="btn primary" id="re-save">${t("common.save")}</button>`, "wide");
+  const slugIn = $("#re-slug", m);
+  if (slugIn) {
+    let touched = !!r.slug;
+    slugIn.oninput = () => { touched = true; };
+    $("[data-rn=uz]", m).addEventListener("input", (e) => { if (!touched) slugIn.value = slugFrom(e.target.value); });
+  }
+  const collect = () => {
+    if (mode === "yaml") return {yaml: $("#re-y", m).value};
+    const role = readRoleForm(m, {...r});
+    delete role.yaml; delete role.title; delete role.enabled; delete role.builtin; delete role.modified; delete role.counts;
+    if (isNew) role.slug = (slugIn?.value || "").trim() || slugFrom(role.name.uz || role.name.en || role.name.ru);
+    return {role};
+  };
+  $$("[data-m]", $("#re-mode", m)).forEach((b) => b.onclick = async () => {
+    if (b.dataset.m === mode) return;
+    if (b.dataset.m === "yaml") {   // forma → YAML: server bilan bir xil ko'rinishda
+      const body = collect();
+      const y = await act(b, () => api("/api/roles-yaml", {body}));
+      if (!y) return;
+      $("#re-y", m).value = y.yaml;
+    } else {
+      const res = await act(b, () => api("/api/roles-yaml", {body: {yaml: $("#re-y", m).value}}));
+      if (!res) return;
+      $("#re-form", m).innerHTML = roleForm(res.role);
+      if (slugIn && res.role.slug) slugIn.value = res.role.slug;
+    }
+    mode = b.dataset.m;
+    $$("[data-m]", $("#re-mode", m)).forEach((x) => x.classList.toggle("on", x.dataset.m === mode));
+    $("#re-form", m).classList.toggle("hidden", mode !== "form");
+    $("#re-yaml", m).classList.toggle("hidden", mode !== "yaml");
+  });
+  $("#re-test", m).onclick = async (e) => {
+    const body = collect();
+    const res = await act(e.currentTarget, () => api("/api/roles-yaml", {body}));
+    if (res) roleSandbox(res.role, () => roleEditor(full, {...res.role, yaml: res.yaml}));
+  };
+  $("#re-save", m).onclick = async (e) => {
+    const body = collect();
+    const path = isNew ? "/api/roles" : `/api/roles/${encodeURIComponent(r.slug)}`;
+    if (isNew) body.enabled = $("#re-on", m).checked;
+    if (await act(e.currentTarget, () => api(path, {method: isNew ? "POST" : "PUT", body}), t("common.saved"))) { closeModal(); pageRoles(); }
+  };
+}
+function roleWizard() {
+  const m = modal(t("roles.new_ai"), `<div class="col"><p class="muted small" style="margin:0">${t("roles.ai_intro")}</p>
+    <textarea class="input" id="rw-d" rows="6" maxlength="3000" placeholder="${esc(t("roles.ai_ph"))}"></textarea>
+    <div class="chips">${["ai_ex1", "ai_ex2", "ai_ex3"].map((k) => `<button class="btn sm ghost" data-ex="${k}">${esc(t("roles." + k).split(":")[0])}</button>`).join("")}</div>
+    <span class="hint">${t("roles.ai_cost")}</span></div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="rw-go">${icon("spark").replace("<svg", '<svg width="15" height="15"')} ${t("roles.ai_make")}</button>`);
+  $$("[data-ex]", m).forEach((b) => b.onclick = () => { $("#rw-d", m).value = t("roles." + b.dataset.ex); });
+  $("#rw-go", m).onclick = async (e) => {
+    const d = $("#rw-d", m).value.trim();
+    if (d.length < 10) { toast(t("roles.ai_short"), "bad"); return; }
+    const res = await act(e.currentTarget, () => api("/api/roles-generate", {body: {description: d}}));
+    if (res) { toast(t("roles.ai_ready"), "ok"); roleEditor(null, {...res.role, yaml: res.yaml}); }
+  };
+}
+function roleSandbox(r, back) {
+  const dialog = [];
+  const m = modal(t("roles.test_title", {name: esc(roleTitle(r))}), `<div class="col">
+    <div class="notice small">${t("roles.test_note")}</div>
+    <div class="chat sandbox" id="sb-chat"><div class="empty small">${t("roles.test_empty")}</div></div>
+    <div class="row"><textarea class="input grow" id="sb-in" rows="2" placeholder="${esc(t("roles.test_ph"))}"></textarea><button class="btn primary" id="sb-send">${t("chat.send")}</button></div></div>`,
+    `${back ? `<button class="btn" id="sb-back">${t("roles.back_edit")}</button>` : ""}<button class="btn" id="sb-reset">${t("roles.test_reset")}</button><button class="btn" data-close>${t("common.close")}</button>`, "wide");
+  const box = $("#sb-chat", m);
+  const draw = (extra = "") => {
+    box.innerHTML = dialog.map((d) => `<div class="msg ${d.direction === "in" ? "candidate" : "agent"}">${esc(d.text)}${d.note ? `<div class="k">${d.note}</div>` : ""}</div>`).join("") + extra;
+    box.scrollTop = box.scrollHeight;
+  };
+  const send = async () => {
+    const inp = $("#sb-in", m), text = inp.value.trim();
+    if (!text) return;
+    inp.value = "";
+    dialog.push({direction: "in", text});
+    draw(`<div class="msg agent faint"><i class="spin"></i> ${t("chat.thinking")}</div>`);
+    const body = r.slug && !back ? {slug: r.slug, dialog} : {role: r, dialog};
+    const res = await act(null, () => api("/api/roles-test", {body: {...body, dialog: dialog.map(({direction, text: x}) => ({direction, text: x}))}}));
+    if (!res) { dialog.pop(); inp.value = text; draw(); return; }
+    const notes = [];
+    (res.records || []).forEach((x) => notes.push(`${REC_ICON[x.kind] || ""} ${esc(t("rk." + x.kind))}: ${esc(x.title)}`));
+    if (res.transfer_to) notes.push(esc(t("roles.would_transfer", {role: res.transfer_to})));
+    if (res.handoff) notes.push(esc(t("roles.would_handoff", {why: res.handoff_reason || "—"})));
+    if (res.done) notes.push(esc(t("roles.would_close")));
+    dialog.push({direction: "out", text: res.reply || "…", note: notes.join("<br>")});
+    draw();
+  };
+  $("#sb-send", m).onclick = send;
+  $("#sb-in", m).onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  $("#sb-reset", m).onclick = () => { dialog.length = 0; box.innerHTML = `<div class="empty small">${t("roles.test_empty")}</div>`; };
+  if (back) $("#sb-back", m).onclick = back;
+}
+async function roleChatsTab() {
+  S.rcf = S.rcf || {role: "", status: ""};
+  const body = $("#role-body");
+  const roles = S.roles.roles;
+  body.innerHTML = `<div class="list"><div class="list-f">
+      <select class="input" id="rc-role">${opt("", t("roles.all_roles"), !S.rcf.role)}${roles.filter((r) => !r.hr).map((r) => opt(r.slug, roleTitle(r), r.slug === S.rcf.role)).join("")}</select>
+      <div class="stage-tabs" id="rc-st">${["", "open", "handoff", "closed"].map((s) => `<button data-s="${s}" class="${s === S.rcf.status ? "on" : ""}">${s ? t("rc.s_" + s) : t("common.all")}</button>`).join("")}</div></div>
+      <div class="items" id="rc-items"><div class="empty">${t("common.loading")}</div></div></div>
+    <div class="detail" id="rc-detail"><div class="empty">${t("rc.pick")}</div></div>`;
+  $("#rc-role").onchange = (e) => { S.rcf.role = e.target.value; roleChatsTab(); };
+  $$("#rc-st button").forEach((b) => b.onclick = () => { S.rcf.status = b.dataset.s; roleChatsTab(); });
+  let d;
+  try { d = await api(`/api/role-chats?role=${encodeURIComponent(S.rcf.role)}&status=${S.rcf.status}`); }
+  catch (e) { $("#rc-items").innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  const titles = Object.fromEntries(roles.map((r) => [r.slug, roleTitle(r)]));
+  $("#rc-items").innerHTML = d.chats.length ? d.chats.map((ch) => `<div class="ci ${ch.id === S.rchat ? "on" : ""}" data-id="${ch.id}">${avatar(ch)}
+      <div style="min-width:0"><div class="nm ellipsis">${esc(ch.name || (ch.username ? "@" + ch.username : "#" + ch.id))}</div>
+        <div class="sub ellipsis">${esc(titles[ch.role] || ch.role)} · ${esc(ch.last_text || "")}</div></div>
+      <div class="col" style="align-items:flex-end;gap:4px">${chatStatusBadge(ch.status)}<span class="faint small">${fmtTime(ch.updated_at)}</span></div></div>`).join("")
+    : `<div class="empty"><b>${t("rc.none")}</b>${roles.filter((r) => r.enabled).length < 2 ? t("rc.none_hint") : ""}</div>`;
+  $$("#rc-items .ci").forEach((el) => el.onclick = () => { S.rchat = +el.dataset.id; $$("#rc-items .ci").forEach((x) => x.classList.toggle("on", x === el)); roleChatDetail(S.rchat); });
+  if (S.rchat && d.chats.some((x) => x.id === S.rchat)) roleChatDetail(S.rchat);
+}
+async function roleChatDetail(id) {
+  const box = $("#rc-detail");
+  box.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let d;
+  try { d = await api(`/api/role-chats/${id}`); } catch (e) { box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  const ch = d.chat;
+  const kind = {in: "candidate", out: "agent", manager: "hr"};
+  const who = {in: "", out: "AI", manager: t("rc.manager")};
+  box.innerHTML = `<div class="d-head">${avatar(ch, "lg")}<div class="grow" style="min-width:0"><div class="row wrap"><h2 style="margin:0">${esc(ch.name || "#" + ch.id)}</h2>${chatStatusBadge(ch.status)}${ch.ai_paused ? `<span class="badge warn">${t("rc.ai_paused")}</span>` : ""}</div>
+      <div class="facts"><span>${esc(d.role_title)}</span>${ch.username ? `<span>@${esc(ch.username)}</span>` : ""}<span>${esc(t("ch." + ch.channel) === "ch." + ch.channel ? ch.channel : t("ch." + ch.channel))}</span><span>${t("rc.turns", {n: ch.turns})}</span></div>
+      ${ch.note ? `<div class="notice warn small" style="margin-top:8px">${esc(ch.note)}</div>` : ""}</div></div>
+    <div class="d-actions"><button class="btn sm ${ch.ai_paused ? "primary" : ""}" id="rc-pause">${icon(ch.ai_paused ? "play" : "pause").replace("<svg", '<svg width="14" height="14"')} ${t(ch.ai_paused ? "rc.ai_resume" : "rc.ai_pause")}</button>
+      <a class="btn sm ghost" href="/api/role-chats/${ch.id}/export" download>${icon("dl").replace("<svg", '<svg width="14" height="14"')} ${t("rc.export")}</a>
+      <button class="btn sm ghost bad" id="rc-del">${t("rc.delete")}</button></div>
+    <div class="d-body"><div class="chat">${d.messages.map((x) => `<div class="msg ${kind[x.direction] || "candidate"}">${who[x.direction] ? `<div class="k">${who[x.direction]}</div>` : ""}${esc(x.text)}<div class="t">${fmtTime(x.created_at)}</div></div>`).join("") || `<div class="empty">${t("rc.no_msgs")}</div>`}</div>
+      ${d.items.length ? `<h3 style="margin:18px 0 8px">${t("roles.tab_items")}</h3>${d.items.map(itemRow).join("")}` : ""}</div>
+    ${d.can_send ? `<div class="composer"><textarea class="input grow" id="rc-text" rows="2" placeholder="${esc(t("rc.reply_ph"))}"></textarea><button class="btn primary" id="rc-send">${t("chat.send")}</button></div>`
+      : `<div class="composer"><div class="notice warn small grow">${t("rc.cant_send")}</div></div>`}`;
+  const body = $(".d-body", box); body.scrollTop = body.scrollHeight;
+  bindItemRows(box, () => roleChatDetail(id));
+  $("#rc-pause").onclick = async (e) => { if (await act(e.currentTarget, () => api(`/api/role-chats/${id}/pause`, {body: {paused: !ch.ai_paused}}), t(ch.ai_paused ? "rc.resumed" : "rc.paused"))) roleChatsTab(); };
+  $("#rc-del").onclick = async () => {
+    if (!await confirmBox(t("rc.delete_q"), t("rc.delete"), true)) return;
+    if (await act(null, () => api(`/api/role-chats/${id}`, {method: "DELETE"}), t("rc.deleted"))) { S.rchat = null; roleChatsTab(); }
+  };
+  if ($("#rc-send")) {
+    const send = async (e) => {
+      const ta = $("#rc-text"), text = ta.value.trim();
+      if (!text) return;
+      if (await act($("#rc-send"), () => api(`/api/role-chats/${id}/message`, {body: {text}}), t("rc.sent"))) roleChatDetail(id);
+    };
+    $("#rc-send").onclick = send;
+    $("#rc-text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  }
+}
+function itemRow(it) {
+  return `<div class="ritem" data-iid="${it.id}"><div class="ritem-ic">${REC_ICON[it.kind] || "•"}</div>
+    <div class="grow" style="min-width:0"><div class="row wrap"><b>${esc(it.title)}</b><span class="badge">${t("rk." + it.kind)}</span><span class="faint small">${fmtTime(it.created_at)}</span></div>
+      ${it.details ? `<div class="small">${esc(it.details)}</div>` : ""}${it.contact ? `<div class="small muted">${t("ri.contact")}: ${esc(it.contact)}</div>` : ""}</div>
+    <div class="seg sm">${["new", "done", "cancelled"].map((s) => `<button data-is="${s}" class="${it.status === s ? "on" : ""}">${t("ri.s_" + s)}</button>`).join("")}</div></div>`;
+}
+function bindItemRows(root, reload) {
+  $$(".ritem", root).forEach((el) => $$("[data-is]", el).forEach((b) => b.onclick = async () => {
+    if (b.classList.contains("on")) return;
+    if (await act(null, () => api(`/api/role-items/${el.dataset.iid}/status`, {body: {status: b.dataset.is}}))) reload();
+  }));
+}
+async function roleItemsTab() {
+  S.rif = S.rif || {status: "new", role: ""};
+  const roles = S.roles.roles.filter((r) => !r.hr);
+  const box = $("#role-body");
+  box.innerHTML = `<div class="card"><div class="card-h"><div class="seg" id="ri-st">${["new", "done", "cancelled", ""].map((s) => `<button data-s="${s}" class="${s === S.rif.status ? "on" : ""}">${s ? t("ri.s_" + s) : t("common.all")}</button>`).join("")}</div>
+      <span class="grow"></span><select class="input sm" id="ri-role" style="max-width:220px">${opt("", t("roles.all_roles"), !S.rif.role)}${roles.map((r) => opt(r.slug, roleTitle(r), r.slug === S.rif.role)).join("")}</select></div>
+    <div class="card-b" id="ri-list"><div class="empty">${t("common.loading")}</div></div></div>`;
+  $$("#ri-st button").forEach((b) => b.onclick = () => { S.rif.status = b.dataset.s; roleItemsTab(); });
+  $("#ri-role").onchange = (e) => { S.rif.role = e.target.value; roleItemsTab(); };
+  let d;
+  try { d = await api(`/api/role-items?status=${S.rif.status}&role=${encodeURIComponent(S.rif.role)}`); }
+  catch (e) { $("#ri-list").innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  const titles = Object.fromEntries(S.roles.roles.map((r) => [r.slug, roleTitle(r)]));
+  $("#ri-list").innerHTML = d.items.length ? d.items.map((it) => itemRow(it).replace('<div class="seg sm">',
+    `<div class="col" style="align-items:flex-end;gap:6px"><span class="faint small">${esc(titles[it.role] || it.role)}</span>${it.chat_id ? `<button class="btn sm ghost" data-chat="${it.chat_id}">${t("ri.open_chat")}</button>` : ""}</div><div class="seg sm">`)).join("")
+    : `<div class="empty"><b>${t("ri.none")}</b>${t("ri.none_hint")}</div>`;
+  bindItemRows($("#ri-list"), roleItemsTab);
+  $$("[data-chat]", $("#ri-list")).forEach((b) => b.onclick = () => { S.rchat = +b.dataset.chat; S.rcf = {role: "", status: ""}; go("#/roles/chats"); });
 }
 
 // ------------------------------------------------------------------ sozlamalar

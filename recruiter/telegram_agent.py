@@ -124,6 +124,7 @@ class TelegramAgent:
         self._running: set[int] = set()
         self._sending_until: dict[int, float] = {}
         self._sent: set[tuple[int, int]] = set()
+        self._role_tasks: dict[int, asyncio.Task] = {}   # 2.8.0: rol suhbatlari (savdo, kotib …) javob navbati
         self._last_outreach = 0.0
         self.calls = None   # jonli ovozli qo'ng'iroqlar (voicecall.CallManager), faqat yoqilgan bo'lsa
         self._call_loop: asyncio.Task | None = None   # rejalashtirilgan chiquvchi qo'ng'iroqlar (callsched.CallLoop)
@@ -145,6 +146,7 @@ class TelegramAgent:
         self.client.add_event_handler(self.on_incoming, events.NewMessage(incoming=True))
         self.client.add_event_handler(self.on_outgoing, events.NewMessage(outgoing=True))
         self.rec.senders["telegram"] = self.send_to_candidate
+        self.rec.role_senders["telegram"] = self.send_role_message
         self.rec.chat_cleaners["telegram"] = self.clear_chat
         self.rec.file_senders["telegram"] = self.send_file_to_candidate
         self.rec.voice_channels.add("telegram")
@@ -298,12 +300,30 @@ class TelegramAgent:
         cand = rec.db.find_candidate("telegram", sender.id)
         if cand is None and sender.username:
             cand = rec.db.find_candidate("telegram", f"@{sender.username.lower()}")
+        if cand is None:
+            chat = rec.role_chats.find("telegram", sender.id)
+            if chat is not None:                       # 2.8.0: mavjud rol suhbati (savdo, kotib …)
+                await self._on_role(event, sender, chat)
+                return
         if cand is None and not await self._is_new_chat(event):
             log.info("Agentdan oldingi chat (%s) — e'tiborsiz qoldirildi (TG_HANDLE_EXISTING_CHATS=false)", sender.id)
             return
+        pre = None
+        if cand is None and len(rec.roles.enabled_slugs()) > 1:
+            # 2.8.0: yangi suhbat — HR dan boshqa rollar ham yoqilgan: kim olib borishini birinchi xabar hal qiladi
+            pre = await self._extract(event, sender, "digest")
+            if not pre[0]:
+                return
+            if not REF_RE.search(pre[0]):              # e'lon havolasi (#P…) — doim HR
+                slug = await rec.route_new("telegram", pre[0])
+                if not rec.is_hr_role(slug):
+                    chat = rec.role_chats.open("telegram", sender.id, slug, name=tg_name(sender),
+                                               username=sender.username)
+                    await self._on_role(event, sender, chat, pre=pre)
+                    return
         if cand is None and rec.settings.tg_handle_existing:
             await self._import_history(sender)
-        text, kind, saved = await self._extract(event, sender, rec.file_mode(cand))
+        text, kind, saved = pre or await self._extract(event, sender, rec.file_mode(cand))
         if not text:
             return
         # e'londagi havola orqali kelgan (#P<id>): vakansiya va manba (qaysi kanal samarali) shu kod bo'yicha.
@@ -413,6 +433,51 @@ class TelegramAgent:
             store_file(self.rec, cid, path, kind, name)
         except Exception:  # noqa: BLE001
             log.exception("Fayl saqlanmadi: %s", path)
+
+    async def _on_role(self, event, sender: User, chat: dict, pre=None) -> None:
+        """2.8.0: HR bo'lmagan rol suhbati. Fayl o'qiladi (xulosasi AI'ga), o'zi saqlanmaydi."""
+        rec = self.rec
+        text, kind, saved = pre or await self._extract(event, sender, "digest")
+        for path, _k, _n in saved:     # maxfiylik: rol suhbatida fayl saqlanmaydi — faqat matni (xulosasi) qoladi
+            path.unlink(missing_ok=True)
+        if saved:
+            text = text.replace("HR uchun saqlandi", "saqlanmadi")
+        if not text:
+            return
+        contact = event.message.contact
+        if contact and getattr(contact, "user_id", None) == sender.id:
+            phone = normalize_phone(contact.phone_number, rec.cfg.company.phone_country_code)
+            if phone:
+                rec.role_chats.update(chat["id"], phone=phone)
+        rec.role_chats.add_message(chat["id"], "in", text, kind)
+        if chat["status"] == "closed":                 # yopilgan suhbatga qayta yozdi — yana ochamiz
+            chat = rec.role_chats.update(chat["id"], status="open", turns=0) or chat
+        if chat["status"] == "open" and not chat["ai_paused"] and not rec.paused:
+            self._schedule_role(chat["id"], event.chat_id)
+
+    def _schedule_role(self, chat_id: int, tg_chat_id: int) -> None:
+        task = self._role_tasks.get(chat_id)
+        if task and not task.done():
+            task.cancel()
+        self._role_tasks[chat_id] = asyncio.create_task(self._role_reply_later(chat_id, tg_chat_id))
+
+    async def _role_reply_later(self, chat_id: int, tg_chat_id: int) -> None:
+        try:
+            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+        except asyncio.CancelledError:
+            return
+        try:
+            try:
+                await self.client.send_read_acknowledge(tg_chat_id)
+            except Exception:  # noqa: BLE001
+                pass
+            await self.rec.role_process(chat_id)
+        except Exception:  # noqa: BLE001
+            log.exception("Rol suhbati #%s ga javob berishda xato", chat_id)
+
+    def is_role_busy(self, chat_id: int) -> bool:
+        t = self._role_tasks.get(chat_id)
+        return bool(t and not t.done())
 
     # ================================================================ javob navbati
     def _schedule(self, cid: int, chat_id: int) -> None:
@@ -551,6 +616,25 @@ class TelegramAgent:
             self._sent.add((m.chat_id, m.id))
         return str(msgs[0].id)
 
+    async def send_role_message(self, external_id: str, text: str) -> bool:
+        """2.8.0: rol suhbatiga matn (savdo, kotib …). Yetkazildimi."""
+        ent = await self.client.get_entity(int(external_id))
+        t = self.rec.cfg.company.reply_timing
+        delay = min(t.typing_max_seconds, max(t.typing_min_seconds, len(text) / 25))
+        try:
+            async with self.client.action(ent, "typing"):
+                await asyncio.sleep(delay)
+        except Exception:  # noqa: BLE001
+            pass
+        self._sending_until[ent.id] = time.time() + 15
+        try:
+            m = await _with_retry(lambda: self.client.send_message(ent, text, link_preview=False))
+        except (errors.UserIsBlockedError, errors.InputUserDeactivatedError, errors.UserPrivacyRestrictedError):
+            log.warning("Rol suhbati %s: xabar yetkazilmadi (bloklangan yoki o'chirilgan)", external_id)
+            return False
+        self._sent.add((m.chat_id, m.id))
+        return True
+
     # ================================================================ inson HR
     async def on_outgoing(self, event: events.NewMessage.Event) -> None:
         """HR shu akkauntdan nomzodga qo'lda yozsa — AI o'sha chatda to'xtaydi (inson nazorati ustun)."""
@@ -564,6 +648,12 @@ class TelegramAgent:
                 return
             cand = self.rec.db.find_candidate("telegram", chat_id)
             if not cand:
+                chat = self.rec.role_chats.find("telegram", chat_id)
+                if chat:   # 2.8.0: rahbar rol suhbatiga o'zi yozdi — AI shu suhbatda to'xtaydi
+                    self.rec.role_chats.add_message(chat["id"], "manager", event.raw_text or "[media]")
+                    if not chat["ai_paused"]:
+                        self.rec.role_chats.update(chat["id"], ai_paused=True)
+                        log.info("Rol suhbati #%s: rahbar qo'lda yozdi — AI to'xtatildi", chat["id"])
                 return
             self.rec.db.add_message(cand["id"], "hr", event.raw_text or "[media]", ext_id=event.id)
             if not cand["ai_paused"]:
