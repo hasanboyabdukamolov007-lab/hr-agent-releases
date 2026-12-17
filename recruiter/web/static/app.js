@@ -168,6 +168,7 @@ const IC = {
   back: '<path d="M15 18 9 12l6-6"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -1877,7 +1878,7 @@ async function roleItemsTab() {
 const SET_TABS = ["ai", "voice", "telegram", "channels", "company", "screening", "interface", "users", "account"];
 // ------------------------------------------------------------------ skillar (2.9.0)
 // Skill = rolga qo'shimcha ish usuli (Claude formati: SKILL.md). Shablonli skill AI'siz ham ishlaydi.
-const SK_TABS = ["skills", "runs", "plugins", "check"];
+const SK_TABS = ["skills", "runs", "plugins", "connectors", "check"];
 const isAdmin = () => ((S.me && S.me.user) || S.user || {}).role === "admin";
 const fileB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
 function pickFile(accept) {
@@ -1919,7 +1920,7 @@ async function pageSkills() {
   $$("[data-sk]", c).forEach((b) => b.onclick = () => go(b.dataset.sk === "skills" ? "#/skills" : "#/skills/" + b.dataset.sk));
   try {
     S.sk = await api("/api/skillpacks?lang=" + S.lang);
-    await ({skills: skillsTab, runs: runsTab, plugins: pluginsTab, check: checkTab})[tab]();
+    await ({skills: skillsTab, runs: runsTab, plugins: pluginsTab, connectors: connectorsTab, check: checkTab})[tab]();
   } catch (e) { if (e.status !== 401) $("#sk-body").innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; }
 }
 
@@ -1931,8 +1932,13 @@ function skillsTab() {
     ${D.ai ? "" : `<div class="notice warn small">${t("sk.no_ai")}</div>`}
     <div class="row between wrap"><div class="row wrap"><button class="btn primary" id="sk-up">${ic15("plus")} ${t("sk.upload")}</button>
       <span class="hint small faint">${t("sk.upload_hint")}</span></div><span class="faint small">${t("sk.count", {n: D.skills.length})}</span></div>
+    ${isAdmin() ? `<div class="card sk-video"><div class="card-b col gap">
+      <div class="row between wrap"><div class="col grow"><b>${ic15("film")} ${t("sk.video_title")}</b><span class="small muted">${t("sk.video_line")}</span></div>
+        <button class="btn" id="sk-vid">${ic15("film")} ${t("sk.video_btn")}</button></div>
+      <div id="sk-video" class="col"></div></div></div>` : ""}
     <div class="vacs roles-grid">${D.skills.map(skillCard).join("") || `<div class="empty">${t("sk.none")}</div>`}</div></div>`;
   $("#sk-up").onclick = (e) => skillUpload(e.currentTarget);
+  if ($("#sk-vid")) { $("#sk-vid").onclick = (e) => skillVideo(e.currentTarget); S.skVideoWasActive = false; skVideoLoad(); }
   $$(".sk-card").forEach((el) => {
     const s = D.skills.find((x) => x.slug === el.dataset.slug);
     const sw = $("[data-on]", el);
@@ -1962,6 +1968,7 @@ function skillCard(s) {
       <button class="btn sm" data-sa="view">${t("sk.view")}</button>
       <button class="btn sm" data-sa="roles">${t("sk.roles_btn")}</button>
       <a class="btn sm ghost" href="/api/skillpacks/${encodeURIComponent(s.slug)}/export" download>${t("sk.export")}</a>
+      ${admin && s.source !== "builtin" ? `<button class="btn sm" data-sa="edit">${t("sk.edit")}</button>` : ""}
       ${!s.approved && admin ? `<button class="btn sm primary" data-sa="approve">${t("sk.approve")}</button>` : ""}
       ${admin ? (s.source === "builtin" ? `<button class="btn sm ghost" data-sa="reset">${t("roles.reset")}</button>` : `<button class="btn sm ghost bad" data-sa="delete">${t("common.delete")}</button>`) : ""}
     </div></div></div>`;
@@ -1971,6 +1978,7 @@ async function skillAction(s, a, btn) {
   if (a === "view") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillViewer(full); return; }
   if (a === "fill") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillForm(full); return; }
   if (a === "roles") return skillRoles(s);
+  if (a === "edit") return skillEdit(s, btn);
   if (a === "approve") {
     if (!await confirmBox(esc(t("sk.approve_q", {name: s.name})) + (s.scripts.length ? `<br><br><span class="small">${esc(t("sk.scripts", {n: s.scripts.length}))}</span>` : ""), t("sk.approve"))) return;
     if (await act(btn, () => api(`/api/skillpacks/${slug}/approve`, {body: {}}), t("sk.approved"))) pageSkills();
@@ -1991,6 +1999,79 @@ async function skillUpload(btn) {
   if (res.skipped?.length) notes.push(t("sk.skipped", {n: res.skipped.length, files: res.skipped.slice(0, 5).join(", ")}));
   toast(t("sk.uploaded", {name: res.skill.name}) + (notes.length ? " " + notes.join(" ") : ""), "ok");
   pageSkills();
+}
+// ---- videodan skill (2.10.0): video → kadrlar + ovoz → AI → tasdiq kutayotgan qoralama
+const VIDEO_ACCEPT = ".mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.mpeg,.mpg,.wmv,video/*";
+const skvActive = (j) => j.status === "queued" || j.status === "working";
+const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
+function skVideoJob(j) {
+  let head;
+  if (skvActive(j)) head = `<span class="spin"></span> <span>${t("sk.video_stage_" + j.stage)}</span>`;
+  else if (j.status === "done") head = `<span class="badge ok">${t("sk.video_done")}</span> <b>${esc(j.skill_name || j.slug || "")}</b> <span class="small muted">${t("sk.video_done_hint")}</span>`;
+  else head = `<span class="badge bad">${t("sk.video_failed")}</span> <span class="small">${esc(j.error === "restart" ? t("sk.video_restart") : errText({detail: j.error || ""}))}</span>`;
+  const meta = [esc(j.filename), j.seconds ? mmss(j.seconds) : "", j.cost_usd ? "$" + j.cost_usd.toFixed(4) : ""].filter(Boolean).join(" · ");
+  const notes = j.status === "done" && j.notes.length ? `<div class="small muted">${j.notes.map(skVideoNote).join("<br>")}</div>` : "";
+  return `<div class="skv-job col"><div class="row wrap">${head}</div><div class="small faint">${meta}</div>${notes}</div>`;
+}
+function skVideoNote(n) {   // server izohni kod bilan yuboradi: "no_audio", "uncertain:3"
+  const [code, x] = n.split(":"), k = "sk.video_note_" + code, txt = t(k, {n: x});
+  return esc(txt === k ? n : txt);
+}
+async function skVideoLoad() {
+  if (!$("#sk-video")) return;
+  let D;
+  try { D = await api("/api/skill-video"); } catch { return; }
+  const box = $("#sk-video");
+  if (!box) return;   // foydalanuvchi boshqa sahifaga o'tib ketgan
+  S.skVideo = D;
+  box.innerHTML = D.jobs.slice(0, 5).map(skVideoJob).join("");
+  const active = D.jobs.some(skvActive);
+  if (S.skVideoWasActive && !active) { S.skVideoWasActive = false; return pageSkills(); }   // yangi qoralama skill ro'yxatda ko'rinsin
+  S.skVideoWasActive = active;
+  if (active) S.timers.push(setTimeout(skVideoLoad, 3000));
+}
+async function skillVideo(btn) {
+  const D = await act(btn, () => api("/api/skill-video"));
+  if (!D) return;
+  const m = modal(t("sk.video_title"), `<div class="col gap">
+    ${D.ai ? "" : `<div class="notice bad small">${t("sk.video_need_ai")}</div>`}
+    <div class="small">${t("sk.video_how")}</div>
+    <ol class="small sk-steps"><li>${t("sk.video_s1")}</li><li>${t("sk.video_s2")}</li><li>${t("sk.video_s3")}</li></ol>
+    <div class="notice warn small">${t("sk.video_privacy")}</div>
+    <div class="small faint">${esc(t("sk.video_limits", {mb: D.max_mb, min: D.max_minutes}))}</div>
+    <div id="skv-prog" class="small muted"></div></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="skv-pick" ${D.ai ? "" : "disabled"}>${t("sk.video_pick")}</button>`);
+  $("#skv-pick", m).onclick = async (e) => {
+    const f = await pickFile(VIDEO_ACCEPT);
+    if (!f) return;
+    const ext = (/\.[^.]+$/.exec(f.name)?.[0] || "").toLowerCase();
+    if (!D.ext.includes(ext)) return toast(t("err.video_type"), "bad");
+    if (f.size > D.max_mb * 1024 * 1024) return toast(t("err.video_too_big"), "bad");
+    $("#skv-prog", m).textContent = t("sk.video_sending", {name: f.name});
+    const res = await act(e.currentTarget, () => api(`/api/skill-video?name=${encodeURIComponent(f.name)}&lang=${S.lang}`, {raw: f, type: f.type || "application/octet-stream"}), t("sk.video_started"));
+    if (!res) { $("#skv-prog", m).textContent = ""; return; }
+    closeModal();
+    S.skVideoWasActive = true;
+    skVideoLoad();
+  };
+}
+// ---- SKILL.md / template.yaml tahriri (o'zgarsa — qayta tasdiq kerak)
+async function skillEdit(s, btn) {
+  const slug = encodeURIComponent(s.slug);
+  const f = await act(btn, () => api(`/api/skillpacks/${slug}/files`));
+  if (!f) return;
+  const m = modal(esc(t("sk.edit_title", {name: s.name})), `<div class="col gap">
+    <div class="notice warn small">${t("sk.edit_note")}</div>
+    <label class="col"><b class="small">SKILL.md</b><textarea class="input mono" rows="14" id="ske-md" spellcheck="false"></textarea></label>
+    <label class="col"><b class="small">template.yaml</b><span class="hint">${t("sk.edit_tpl_hint")}</span><textarea class="input mono" rows="10" id="ske-tpl" spellcheck="false"></textarea></label></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ske-save">${t("common.save")}</button>`, "wide");
+  $("#ske-md", m).value = f.skill_md;
+  $("#ske-tpl", m).value = f.template_yaml;
+  $("#ske-save", m).onclick = async (e) => {
+    const tpl = $("#ske-tpl", m).value;
+    const body = {skill_md: $("#ske-md", m).value, template_yaml: tpl.trim() ? tpl : null};
+    if (await act(e.currentTarget, () => api(`/api/skillpacks/${slug}/files`, {method: "PUT", body}), t("sk.edit_saved"))) { closeModal(); pageSkills(); }
+  };
 }
 function skillViewer(s) {
   const files = s.files.map((f) => `<span class="chip">${esc(f)}</span>`).join("");
@@ -2218,6 +2299,166 @@ function imgResult(r, name) {
     <div class="cost-rows">${facts.map(([k, v]) => `<div class="cost-row"><span class="grow">${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>
     ${r.issues.length ? `<ul class="sk-issues">${r.issues.map(issue).join("")}</ul>` : ""}
     <div class="small faint">${t("img.note")}</div></div>`;
+}
+
+// ---- 5) Konnektorlar (2.10.0): MCP orqali tashqi xizmatlar (CRM, Notion, Google Sheets…), rollar va rahbar tasdig'i
+// Havola matni: domen va yo'l (bir saytdagi ikki havola bir xil ko'rinmasin), uzun bo'lsa qisqartiriladi.
+const linkLabel = (u) => { const s = u.replace(/^https?:\/\//, "").replace(/\/$/, ""); return s.length > 48 ? s.slice(0, 47) + "…" : s; };
+const CONN_AUTH = ["oauth", "oauth_client", "token", "header", "none"];
+async function connectorsTab() {
+  if (!isAdmin()) { $("#sk-body").innerHTML = `<div class="notice">${t("cn.need_admin")}</div>`; return; }
+  S.cn = await api("/api/connectors?lang=" + S.lang);
+  const [calls, recent] = await Promise.all([api("/api/connector-calls?status=pending"), api("/api/connector-calls")]);
+  const D = S.cn;
+  const tplCard = (tp) => `<div class="card cn-tpl"><div class="card-b col gap">
+      <div class="row between"><b>${esc(tp.name || t("cn.custom"))}</b><span class="badge">${t("cn.auth_" + tp.auth)}</span></div>
+      <div class="small">${esc(tp.price)}</div>
+      <details class="more"><summary>${t("cn.steps")}</summary><ol class="small cn-steps">${tp.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+        ${tp.note ? `<div class="notice warn small">${esc(tp.note)}</div>` : ""}
+        <div class="small">${tp.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(l))}</a>`).join(" · ")}</div></details>
+      <div class="row between"><span class="faint small">${t("cn.checked", {d: tp.checked})}</span><button class="btn primary sm" data-add="${esc(tp.slug)}">${ic15("plus")} ${t("cn.add")}</button></div></div></div>`;
+  $("#sk-body").innerHTML = `<div class="col gap-lg">
+    <div class="notice small">${t("cn.explain")}</div>
+    ${calls.calls.length ? `<div class="card"><div class="card-h"><h2 class="grow">${t("cn.pending", {n: calls.calls.length})}</h2></div><div class="card-b col gap">${calls.calls.map(callRow).join("")}</div></div>` : ""}
+    <div class="card"><div class="card-h"><h2 class="grow">${t("cn.mine")}</h2><span class="faint small">${D.connectors.length}</span></div>
+      <div class="card-b col gap">${D.connectors.map(connRow).join("") || `<div class="empty">${t("cn.none")}</div>`}</div></div>
+    <div><h3 class="sk-h">${t("cn.templates")}</h3><div class="vacs roles-grid">${D.templates.map(tplCard).join("")}</div></div>
+    ${recent.calls.filter((c) => c.status !== "pending").length ? `<details class="more card"><summary class="card-b">${t("cn.history")}</summary><div class="card-b cost-rows">${recent.calls.filter((c) => c.status !== "pending").slice(0, 30).map((c) => `<div class="cost-row small"><span class="grow">№${c.id} · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code> · ${esc(skRole(c.role))}</span><span class="badge ${{done: "ok", failed: "bad", denied: "warn", expired: ""}[c.status] || ""}">${t("cn.st_" + c.status)}</span></div>`).join("")}</div></details>` : ""}
+  </div>`;
+  $$("[data-add]").forEach((b) => b.onclick = () => connForm(D.templates.find((x) => x.slug === b.dataset.add)));
+  $$("[data-call]").forEach((b) => b.onclick = async (e) => {
+    const [id, how] = b.dataset.call.split(":");
+    if (how === "approve" && !(await confirmBox(t("cn.approve_q"), t("cn.approve")))) return;
+    const r = await act(e.currentTarget, () => api(`/api/connector-calls/${id}/${how}`, {body: {}}));
+    if (r) { toast(t(how === "approve" ? (r.status === "done" ? "cn.approved" : "cn.approved_fail") : "cn.denied"), r.status === "failed" ? "bad" : "ok"); connectorsTab(); }
+  });
+  $$(".cn-row").forEach((el) => connRowBind(el, D.connectors.find((c) => String(c.id) === el.dataset.id)));
+  if (!S.cnMsg) {
+    S.cnMsg = true;
+    window.addEventListener("message", (e) => {
+      if (e.origin === location.origin && e.data === "hr-connector-done" && location.hash.startsWith("#/skills/connectors")) connectorsTab().catch(() => {});
+    });
+  }
+}
+function callRow(c) {
+  return `<div class="cn-call"><div class="row between wrap"><div><b>№${c.id}</b> · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code></div>
+      <span class="faint small">${esc(skRole(c.role))} · ${esc(fmtTime(c.requested_at))}</span></div>
+    <pre class="cn-args">${esc(JSON.stringify(c.args, null, 2).slice(0, 2000))}</pre>
+    <div class="row"><button class="btn primary sm" data-call="${c.id}:approve">${t("cn.approve")}</button><button class="btn sm" data-call="${c.id}:deny">${t("cn.deny")}</button>
+      <span class="hint small faint">${t("cn.pending_hint")}</span></div></div>`;
+}
+function connRow(c) {
+  const st = c.connected ? `<span class="badge ok">${t("cn.connected")}</span>` : `<span class="badge warn">${t("cn.not_connected")}</span>`;
+  const on = c.tools.filter((x) => x.on).length;
+  const oauth = c.auth === "oauth" || c.auth === "oauth_client";
+  return `<div class="cn-row" data-id="${c.id}"><div class="row between wrap">
+      <div class="col"><div class="row wrap"><b>${esc(c.name)}</b>${st}${c.enabled ? "" : `<span class="badge">${t("cn.off")}</span>`}</div>
+        <span class="faint small">${esc(c.url)} · ${t("cn.auth_" + c.auth)}${c.secret.set && c.secret.last4 ? ` · …${esc(c.secret.last4)}` : ""}</span>
+        ${c.last_error ? `<span class="small bad-t">${esc(errText({detail: "conn_" + c.last_error}))}</span>` : ""}</div>
+      <label class="switch" title="${t("cn.enabled")}"><input type="checkbox" data-en ${c.enabled ? "checked" : ""}><span></span></label></div>
+    <div class="row wrap">
+      ${oauth ? `<button class="btn ${c.connected ? "" : "primary"} sm" data-do="oauth">${t(c.connected ? "cn.reconnect" : "cn.connect")}</button>` : ""}
+      <button class="btn sm" data-do="sync">${ic15("refresh")} ${t("cn.sync")}</button>
+      <button class="btn sm" data-do="tools">${t("cn.tools", {on, n: c.tools.length})}</button>
+      <button class="btn sm" data-do="edit">${t("cn.edit")}</button>
+      ${c.connected || c.secret.set ? `<button class="btn sm" data-do="disconnect">${t("cn.disconnect")}</button>` : ""}
+      <button class="btn ghost sm" data-do="delete">${t("common.delete")}</button></div>
+    <div class="cn-tools hidden"></div></div>`;
+}
+function connRowBind(el, c) {
+  const reload = () => connectorsTab();
+  $("[data-en]", el).onchange = async (e) => { if (await act(null, () => api(`/api/connectors/${c.id}`, {method: "PUT", body: {enabled: e.target.checked}}))) reload(); };
+  $$("[data-do]", el).forEach((b) => b.onclick = async (e) => {
+    const btn = e.currentTarget, what = b.dataset.do;
+    if (what === "oauth") {
+      const w = window.open("about:blank", "hr_connector", "width=560,height=720");
+      const r = await act(btn, () => api(`/api/connectors/${c.id}/oauth`, {body: {}}));
+      if (!r) { if (w) w.close(); return; }
+      if (w) { w.location.href = r.url; toast(t("cn.oauth_opened")); } else { location.href = r.url; }
+    } else if (what === "sync") {
+      if (await act(btn, () => api(`/api/connectors/${c.id}/sync`, {body: {}}), t("cn.synced"))) reload();
+    } else if (what === "tools") {
+      const box = $(".cn-tools", el);
+      box.classList.toggle("hidden");
+      if (!box.classList.contains("hidden")) toolsEditor(box, c);
+    } else if (what === "edit") {
+      connForm(S.cn.templates.find((x) => x.slug === c.template) || S.cn.templates.find((x) => x.slug === "custom"), c);
+    } else if (what === "disconnect") {
+      if (await confirmBox(t("cn.disconnect_q", {name: esc(c.name)}), t("cn.disconnect"), true) &&
+          await act(btn, () => api(`/api/connectors/${c.id}/disconnect`, {body: {}}), t("cn.disconnected"))) reload();
+    } else if (what === "delete") {
+      if (await confirmBox(t("cn.delete_q", {name: esc(c.name)}), t("common.delete"), true) &&
+          await act(btn, () => api(`/api/connectors/${c.id}`, {method: "DELETE"}), t("cn.deleted"))) reload();
+    }
+  });
+}
+function toolsEditor(box, c) {
+  const roles = S.cn.roles.filter((r) => !r.hr);
+  if (!c.tools.length) { box.innerHTML = `<div class="notice small">${t(c.connected || c.auth === "none" || c.secret.set ? "cn.no_tools_sync" : "cn.no_tools_connect")}</div>`; return; }
+  box.innerHTML = `<div class="col gap"><div class="notice small">${t("cn.tools_explain")}</div>
+    ${roles.length ? "" : `<div class="notice warn small">${t("cn.no_roles")}</div>`}
+    <div class="cn-tool-list">${c.tools.map((x) => `<div class="cn-tool" data-tool="${esc(x.name)}">
+      <label class="row"><input type="checkbox" data-t-on ${x.on ? "checked" : ""}> <code>${esc(x.name)}</code>
+        <span class="badge ${x.write ? "warn" : "ok"}">${t(x.write ? "cn.write" : "cn.read")}</span></label>
+      ${x.description ? `<div class="small faint">${esc(x.description.slice(0, 240))}</div>` : ""}
+      <div class="row wrap small"><span class="faint">${t("cn.who")}:</span>
+        <label class="row"><input type="checkbox" data-t-all ${x.roles.includes("*") ? "checked" : ""}> ${t("sk.all_roles")}</label>
+        ${roles.map((r) => `<label class="row"><input type="checkbox" data-t-role="${esc(r.slug)}" ${x.roles.includes(r.slug) ? "checked" : ""}> ${esc(r.title)}</label>`).join("")}</div>
+      <label class="row small"><input type="checkbox" data-t-ap ${x.approval ? "checked" : ""} ${x.write ? "disabled" : ""}> ${t(x.write ? "cn.approval_locked" : "cn.approval")}</label></div>`).join("")}</div>
+    <div class="row"><button class="btn primary sm" data-t-save>${t("common.save")}</button></div></div>`;
+  $$(".cn-tool", box).forEach((row) => {
+    const all = $("[data-t-all]", row), each = $$("[data-t-role]", row);
+    const sync = () => each.forEach((r) => { r.disabled = all.checked; });
+    all.onchange = sync; sync();
+  });
+  $("[data-t-save]", box).onclick = async (e) => {
+    const rules = {};
+    $$(".cn-tool", box).forEach((row) => {
+      const all = $("[data-t-all]", row).checked;
+      rules[row.dataset.tool] = {on: $("[data-t-on]", row).checked, approval: $("[data-t-ap]", row).checked,
+        roles: all ? ["*"] : $$("[data-t-role]", row).filter((r) => r.checked).map((r) => r.dataset.tRole)};
+    });
+    const r = await act(e.currentTarget, () => api(`/api/connectors/${c.id}/rules`, {method: "PUT", body: {rules}}), t("cn.rules_saved"));
+    if (r) { Object.assign(c, r); toolsEditor(box, c); }
+  };
+}
+function connForm(tp, cur = null) {
+  const custom = !tp || tp.slug === "custom";
+  const auth0 = cur ? cur.auth : tp.auth;
+  const urlFixed = !custom && tp.url;
+  const m = modal(cur ? esc(cur.name) : t("cn.add_title", {name: esc(tp.name || t("cn.custom"))}), `<div class="col gap">
+    <label class="f">${t("cn.name")}<input class="input" id="cf-name" maxlength="80" value="${esc(cur ? cur.name : tp.name || "")}"></label>
+    <label class="f">${t("cn.url")}<input class="input" id="cf-url" maxlength="2000" spellcheck="false" placeholder="https://…" value="${esc(cur ? cur.url : tp.url || "")}" ${urlFixed ? "readonly" : ""}>
+      <span class="hint">${t(urlFixed ? "cn.url_fixed" : "cn.url_hint")}</span></label>
+    <label class="f">${t("cn.auth")}<select class="input" id="cf-auth" ${custom ? "" : "disabled"}>${CONN_AUTH.map((a) => opt(a, t("cn.auth_" + a), a === auth0)).join("")}</select></label>
+    <div id="cf-extra"></div>
+    <div class="small faint">${t("cn.secret_note")}</div></div>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="cf-save">${t("common.save")}</button>`);
+  const extra = () => {
+    const a = $("#cf-auth", m).value;
+    const keep = cur && cur.secret.set ? t("cn.keep_secret") : "";
+    $("#cf-extra", m).innerHTML =
+      a === "token" ? `<label class="f">${t("cn.token")}<input class="input" id="cf-secret" type="password" autocomplete="off" spellcheck="false" placeholder="${keep}"></label>`
+      : a === "header" ? `<div class="grid2"><label class="f">${t("cn.header_name")}<input class="input" id="cf-hname" maxlength="64" spellcheck="false" placeholder="x-api-key" value="${esc(cur?.header_name || "")}"></label>
+          <label class="f">${t("cn.header_value")}<input class="input" id="cf-secret" type="password" autocomplete="off" spellcheck="false" placeholder="${keep}"></label></div>`
+      : a === "oauth_client" ? `<div class="notice small">${t("cn.redirect_hint")}<br><code class="cn-copy">${esc(S.cn.redirect_uri)}</code></div>
+          <label class="f">${t("cn.client_id")}<input class="input" id="cf-cid" spellcheck="false" placeholder="${cur?.client?.own ? t("cn.keep_secret") : ""}"></label>
+          <label class="f">${t("cn.client_secret")}<input class="input" id="cf-csec" type="password" autocomplete="off" spellcheck="false" placeholder="${cur?.client?.own ? t("cn.keep_secret") : ""}"></label>`
+      : a === "oauth" ? `<div class="notice small">${t("cn.oauth_hint")}</div>`
+      : `<div class="notice warn small">${t("cn.none_hint")}</div>`;
+  };
+  $("#cf-auth", m).onchange = extra; extra();
+  $("#cf-save", m).onclick = async (e) => {
+    const v = (id) => ($(id, m)?.value || "").trim();
+    const body = {name: v("#cf-name"), url: v("#cf-url"), auth: $("#cf-auth", m).value, header_name: v("#cf-hname"),
+      secret: v("#cf-secret"), client_id: v("#cf-cid"), client_secret: v("#cf-csec")};
+    const r = await act(e.currentTarget, () => cur ? api(`/api/connectors/${cur.id}`, {method: "PUT", body})
+      : api("/api/connectors", {body: {...body, template: tp.slug}}), t("cn.saved"));
+    if (!r) return;
+    closeModal();
+    if (!cur && r.auth !== "oauth" && r.auth !== "oauth_client") await act(null, () => api(`/api/connectors/${r.id}/sync`, {body: {}}));
+    connectorsTab();
+  };
 }
 
 async function pageSettings() {

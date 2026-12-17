@@ -22,7 +22,9 @@ from .roles import RoleBook
 from .roles.chats import RoleChats
 from .router import Router
 from .settings import Settings, load_settings
+from .connectors import ConnectorBook
 from .skillpacks import SkillBook
+from .skillpacks.video import VideoJobs
 from .skillpacks.runs import SkillRuns, TemplateDialog
 from .sourcer import Sourcer
 from .stages import EVALUATED
@@ -82,8 +84,10 @@ class Recruiter:
         self.role_agent = RoleAgent(self)
         # 2.9.0: skillar (Claude uslubidagi SKILL.md + APIsiz shablonlar) va shablon natijalari
         self.skillpacks = SkillBook(db, settings.workspace_dir)
+        self.video_jobs = VideoJobs(db, settings.workspace_dir)   # 2.10.0: videodan skill
         self.skillpacks_runs = SkillRuns(db, settings.workspace_dir)
         self.template_dialog = TemplateDialog(self)
+        self.connectors = ConnectorBook(db, settings.workspace_dir)   # 2.10.0: MCP konnektorlar
         # kanal -> rol suhbatiga yuborish: sender(tashqi_id, matn) → yetkazildimi
         self.role_senders: dict[str, Callable[[str, str], Awaitable[bool]]] = {}
         self._role_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)

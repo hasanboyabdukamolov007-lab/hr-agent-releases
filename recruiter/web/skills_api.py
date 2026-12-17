@@ -5,11 +5,14 @@ Fayllar JSON ichida base64 ko'rinishida keladi (panelning boshqa yuklashlari kab
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import uuid
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -19,6 +22,9 @@ from ..skillpacks import SkillError, unpack_zip
 from ..skillpacks.handoff import TARGETS, handoff, targets
 from ..skillpacks.imagecheck import ImageCheckError, Target, check_image
 from ..skillpacks.plugins import EXT, PluginError, export_plugin, import_plugin
+from ..skillpacks.video import MAX_SECONDS as MAX_VIDEO_SECONDS
+from ..skillpacks.video import MAX_VIDEO_BYTES, VIDEO_EXT, VideoError, check_duration, probe
+from ..llm_errors import owner_paused
 from ..skillpacks.template import LANGS, active_questions, load_template, summary, tr, validate_all
 
 MAX_B64 = 60_000_000
@@ -54,6 +60,11 @@ class PluginExportIn(BaseModel):
     author: str = Field(default="", max_length=120)
     roles: list[str] = Field(default_factory=list, max_length=100)
     skills: list[str] = Field(default_factory=list, max_length=200)
+
+
+class SkillFilesIn(BaseModel):
+    skill_md: str = Field(min_length=1, max_length=200_000)
+    template_yaml: str | None = Field(default=None, max_length=200_000)
 
 
 class PluginImportIn(FileIn):
@@ -189,6 +200,78 @@ def register(app: FastAPI, *, agent_of: Callable, current_user: Callable, admin_
     def skill_export(slug: str, agent=Depends(agent_of)) -> Response:
         skill_or_404(agent, slug)
         return _download(book(agent).export(slug), f"{slug}.zip", "application/zip")
+
+    # ------------------------------------------------------------------ 2.10.0: SKILL.md / template.yaml tahriri
+    @app.get("/api/skillpacks/{slug}/files")
+    def skill_files(slug: str, _: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
+        skill_or_404(agent, slug)
+        return book(agent).files(slug)
+
+    @app.put("/api/skillpacks/{slug}/files")
+    def skill_files_save(slug: str, body: SkillFilesIn, user: dict = Depends(admin_only),
+                         agent=Depends(agent_of)) -> dict:
+        skill_or_404(agent, slug)
+        try:
+            sk = book(agent).update_files(slug, body.skill_md, body.template_yaml)
+        except SkillError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True, "skill": skill_json(sk, _lang(user))}
+
+    # ------------------------------------------------------------------ 2.10.0: videodan skill
+    def video_job_json(job: dict, agent) -> dict:
+        d = {k: job[k] for k in ("id", "filename", "status", "stage", "seconds", "cost_usd", "slug", "error",
+                                 "created_at", "updated_at")}
+        d["notes"] = [n for n in (job.get("notes") or "").split("\n") if n]
+        sk = book(agent).get(job["slug"]) if job.get("slug") else None
+        d["skill_name"] = sk.name if sk else None
+        return d
+
+    @app.get("/api/skill-video")
+    def video_jobs(_: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
+        rec = agent.rec
+        return {"jobs": [video_job_json(j, agent) for j in rec.video_jobs.recent()],
+                "ai": bool(rec.llm.available()), "max_mb": MAX_VIDEO_BYTES // (1024 * 1024),
+                "max_minutes": MAX_VIDEO_SECONDS // 60, "ext": list(VIDEO_EXT)}
+
+    @app.post("/api/skill-video")
+    async def video_upload(request: Request, name: str = "video.mp4", lang: str | None = None,
+                           user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
+        rec, jobs = agent.rec, agent.rec.video_jobs
+        filename = Path(name.replace("\\", "/")).name[:200] or "video.mp4"
+        if Path(filename).suffix.lower() not in VIDEO_EXT:
+            raise HTTPException(400, "video_type")
+        if not rec.llm.available():
+            raise HTTPException(409, "no_ai")
+        if owner_paused(rec.db):
+            raise HTTPException(409, "ai_paused")
+        if jobs.busy():
+            raise HTTPException(409, "video_busy")
+        if int(request.headers.get("content-length") or 0) > MAX_VIDEO_BYTES:
+            raise HTTPException(413, "video_too_big")
+        jobs.tmp.mkdir(parents=True, exist_ok=True)
+        tmp = jobs.tmp / f"upload-{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+        size = 0
+        try:
+            with tmp.open("wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_VIDEO_BYTES:
+                        raise HTTPException(413, "video_too_big")
+                    f.write(chunk)
+            if size == 0:
+                raise HTTPException(400, "bad_file")
+            try:
+                check_duration(await asyncio.to_thread(probe, tmp))
+            except VideoError as e:
+                raise HTTPException(400, str(e)) from e
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        job_id = jobs.create(filename, _lang(user, lang))
+        path = jobs.path_for(job_id, filename)
+        tmp.replace(path)
+        jobs.start(job_id, path, rec=rec)
+        return {"ok": True, "job": video_job_json(jobs.get(job_id), agent)}
 
     # ------------------------------------------------------------------ shablon natijalari
     def run_or_404(agent, run_id: int) -> dict:
