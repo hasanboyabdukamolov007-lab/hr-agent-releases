@@ -30,6 +30,8 @@ from .sourcer import Sourcer
 from .stages import EVALUATED
 
 log = logging.getLogger("recruiter.core")
+# 2.11.0: hujjat yubora oladigan kanal turlari (channels.base.FILE_KINDS + Telegram akkaunt va simulyator)
+FILE_CHANNELS = frozenset({"simulator", "telegram", "tgbot", "whatsapp", "messenger", "email"})
 
 # Kanal yuboruvchisi: sender(nomzod, matn) → tashqi xabar ID si (yoki None);
 # ovozli kanal: sender(nomzod, matn, voice=True) → (ID, ovoz bilan yuborildimi)
@@ -104,6 +106,7 @@ class Recruiter:
         self.interviewer = Interviewer(self.view, self.db, self.llm, self.skills)
         self.interviewer.form_file = screening.form_path(self.cfg, self.settings.config_dir)
         self.interviewer.cfg_rev = self.cfg_rev
+        self.interviewer.file_ok = self.can_send_file   # 2.11.0: kanal fayl yubora oladimi (Instagram, veb-chat — yo'q)
         if self.interviewer.form_file is None:   # anketa fayli yuklanmagan — agent uni so'ramasin
             self.interviewer.system = prompts.interviewer_system(self.view, self.skills, form_ready=False)
         self.evaluator = Evaluator(self.view, self.db, self.llm, self.skills, lang=self.settings.report_lang)
@@ -487,6 +490,8 @@ class Recruiter:
         cand = self.db.get_candidate(cid)
         if not cand:
             return "no_candidate"
+        if not self.can_send_file(cand["channel"]):
+            return "no_file_channel"      # 2.11.0: bu kanal orqali fayl yuborib bo'lmaydi — yozuv soxta "yuborildi" bo'lmasin
         prog = dict(cand.get("progress") or {})
         prog.update(form="sent", form_sent_at=now_iso(), form_turns=0, form_manual=True)
         discipline.open_item(prog, "form", self.cfg)   # 2.6.0: muddat (standart, nomzod keyin aniqlashtiradi)
@@ -500,10 +505,24 @@ class Recruiter:
         """Nomzodga fayl (anketa). Kanal fayl yubora olmasa — faqat bazaga yoziladi (simulyator)."""
         sender = self.file_senders.get(cand["channel"])
         ext_id = None
+        if not self.can_send_file(cand["channel"]):
+            # 2.11.0: kanal fayl yubora olmaydi — "yuborildi" deb yozmaymiz, qayta urinish halqasi ham bo'lmasin
+            self._form_unsent(cand, "kanal fayl yubora olmaydi")
+            return False
+        if sender is None and cand["channel"] != "simulator":
+            log.warning("Fayl yuborilmadi #%s: %s kanali ulanmagan", cand["id"], cand["channel"])
+            prog = dict((self.db.get_candidate(cand["id"]) or {}).get("progress") or {})
+            prog.pop("form", None)            # kanal qayta ulanganda yuboriladi
+            self.db.update_candidate(cand["id"], progress=prog)
+            return False
         try:
             if sender is not None:
                 ext_id = await sender(cand, path, caption)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            code = getattr(e, "code", "")
+            if code in ("not_supported", "file_too_large"):
+                self._form_unsent(cand, str(e) or code)
+                return False
             log.exception("Fayl yuborilmadi #%s: %s", cand["id"], path)
             prog = dict((self.db.get_candidate(cand["id"]) or {}).get("progress") or {})
             prog.pop("form", None)            # keyingi navbatda qayta urinamiz
@@ -512,6 +531,22 @@ class Recruiter:
         self.db.add_message(cand["id"], "agent", f"[Fayl yuborildi: {path.name}]", kind="file", ext_id=ext_id)
         self.db.log(cand["id"], "form_sent", path.name)
         return True
+
+    @staticmethod
+    def can_send_file(channel: str) -> bool:
+        """Shu turdagi kanal nomzodga fayl (anketa) yubora oladimi (ulanganligidan qat'i nazar).
+        Instagram Direct, veb-chat va YouTube izohlari hujjat qabul qilmaydi."""
+        return channel in FILE_CHANNELS
+
+    def _form_unsent(self, cand: dict, why: str) -> None:
+        """Anketa bu kanal orqali yetib bormaydi: "o'tkazib yuborildi" deb belgilanadi (har navbatda qayta urinmaydi)."""
+        log.warning("Anketa yuborilmadi #%s (%s): %s", cand["id"], cand["channel"], why)
+        prog = dict((self.db.get_candidate(cand["id"]) or {}).get("progress") or {})
+        prog["form"] = "skipped"
+        prog["form_unsent"] = why[:200]
+        prog.pop("form_manual", None)
+        self.db.update_candidate(cand["id"], progress=prog)
+        self.db.log(cand["id"], "form_unsent", why[:200])
 
     # ------------------------------------------------------------ baholash
     def _set_eval_pending(self, cid: int, pending: bool) -> None:

@@ -517,3 +517,11 @@ textarea.mono{line-height:1.5}
 .skv-job{gap:2px;padding:8px 0;border-top:1px solid var(--line)}
 .skv-job .row{gap:6px;align-items:center}
 .skv-job .spin{width:13px;height:13px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;display:inline-block}
+/* 2.11.0: aloqa kanallari */
+.ib-ch .card-b{gap:9px}
+.ib-copy{display:flex;gap:8px;align-items:center;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.ib-copy code{flex:1;font-size:12.5px;min-width:0}
+.ib-guide{display:flex;flex-direction:column;gap:8px}
+.ib-guide[open]>summary{margin-bottom:6px}
+.ib-cm{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-direction:column;gap:6px}
+@media (max-width:700px){.ib .grid2,.modal .grid2{grid-template-columns:1fr}}

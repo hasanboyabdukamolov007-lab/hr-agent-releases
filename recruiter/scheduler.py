@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import adplace, cleanup, discipline, hiring, interviews, planner, reports, screening, upkeep
 from .db import parse_iso
@@ -21,9 +21,13 @@ RECOVER_EVERY = timedelta(minutes=30)   # bitta nomzodga fon javobi urinishlari 
 
 
 class Scheduler:
-    def __init__(self, rec: "Recruiter", telegram: "TelegramAgent | None" = None, interval: float = 60):
+    hub = None                                           # 2.11.0: kanallar markazi (bo'lmasa — faqat Telegram)
+
+    def __init__(self, rec: "Recruiter", telegram: "TelegramAgent | None" = None, interval: float = 60,
+                 hub=None):
         self.rec = rec
         self.telegram = telegram
+        self.hub = hub                                   # 2.11.0: boshqa kanallar (WhatsApp, Instagram, bot …)
         self.interval = interval
         self._role_recover_at: dict[int, datetime] = {}   # 2.8.0: rol suhbati → oxirgi fon urinishi
 
@@ -60,12 +64,15 @@ class Scheduler:
             await planner.tick(self.rec, link)          # rahbar topshiriqlari: rejaning navbatdagi qadami
         except Exception:  # noqa: BLE001
             log.exception("Rejalar bajarilishida xato")
-        if self.telegram is not None:
+        if self.telegram is not None or self.hub is not None:
             await self._recover_unanswered()
             await self._recover_role_chats()
             c = self.rec.cfg.company
             if within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end):
                 await self._followups()
+        if self.telegram is not None:
+            c = self.rec.cfg.company
+            if within_hours(c.utc_offset_hours, c.working_hours.start, c.working_hours.end):
                 await self._rejections()
                 if getattr(self.telegram, "calls", None) is not None:   # jonli qo'ng'iroqlar yoqilgan bo'lsa
                     try:
@@ -129,7 +136,8 @@ class Scheduler:
             self.rec.db.update_candidate(cand["id"], progress=prog)   # oldin yozamiz: ikki marta yuborilmasin
             for item in items:
                 self.rec.db.log(cand["id"], "deadline_missed", item)
-                if cand.get("opted_out") or cand.get("ai_paused") or cand.get("stage") not in IN_PROGRESS:
+                if (cand.get("opted_out") or cand.get("ai_paused") or cand.get("stage") not in IN_PROGRESS
+                        or not self._reachable(cand)):
                     continue
                 try:
                     await self.rec.deliver(cand, discipline.missed_text(self.rec.cfg, item, dues[item],
@@ -171,45 +179,72 @@ class Scheduler:
         qayta chaqirilmasin)."""
         now = datetime.now(timezone.utc)
         # 2.5.0: butun baza emas — faqat oxirgi xabari nomzodniki bo'lishi mumkin bo'lganlar
-        for c in self.rec.db.candidates_maybe_unanswered("telegram"):
-            prog = c.get("progress") or {}
-            if not self.rec.should_reply(c) or prog.get("fails", 0) >= 3:
-                continue
-            last = parse_iso(c.get("last_candidate_at"))
-            if not last or now - last < RECOVER_AFTER or self.telegram.is_busy(c["id"]):  # type: ignore[union-attr]
-                continue
-            tried = parse_iso(prog.get("recover_at"))
-            if tried and now - tried < RECOVER_EVERY:
-                continue
-            if self.rec.has_unanswered(c["id"], c):
-                log.info("Javobsiz xabar: nomzod #%s", c["id"])
-                self.rec.db.update_candidate(c["id"], progress={**prog, "recover_at": now.isoformat(timespec="seconds")})
-                try:
-                    await self.rec.process(c["id"])
-                except Exception:  # noqa: BLE001 — bitta nomzod xatosi boshqalarini to'xtatmasin
-                    log.exception("Javobsiz xabarga javob berilmadi: nomzod #%s", c["id"])
-                if self.rec.llm.blocked():
+        for channel, busy in self._channels(role=False):
+            for c in self.rec.db.candidates_maybe_unanswered(channel):
+                if await self._recover_one(c, busy, now):
                     return
+
+    def _channels(self, *, role: bool) -> list[tuple[str, Any]]:
+        """2.11.0: javob berish mumkin bo'lgan kanallar va «hozir javob yozilyaptimi» tekshiruvi."""
+        out: list[tuple[str, Any]] = []
+        name = "is_role_busy" if role else "is_busy"
+        if self.telegram is not None:
+            out.append(("telegram", lambda i, t=self.telegram: getattr(t, name)(i)))
+        if self.hub is not None:
+            for kind in self.hub.active_kinds():
+                out.append((kind, lambda i, h=self.hub: getattr(h, name)(i)))
+        return out
+
+    def _reachable(self, c: dict) -> bool:
+        """2.11.0: o'zimiz boshlaydigan xabar (eslatma, muddat) kanal oynasi ochiq bo'lsagina yuboriladi —
+        WhatsApp/Instagram 24 soatdan keyin yozishga ruxsat bermaydi."""
+        from .channels.hub import CHAT_KINDS
+        ch = c.get("channel") or ""
+        if ch not in CHAT_KINDS:
+            return True
+        return self.hub is not None and self.hub.can_reply(ch, c.get("external_id") or "")
+
+    async def _recover_one(self, c: dict, busy, now: datetime) -> bool:
+        """Bitta nomzod. True — AI limiti tugadi, to'xtash kerak."""
+        prog = c.get("progress") or {}
+        if not self.rec.should_reply(c) or prog.get("fails", 0) >= 3 or prog.get("channel_hold"):
+            return False
+        last = parse_iso(c.get("last_candidate_at"))
+        if not last or now - last < RECOVER_AFTER or busy(c["id"]):
+            return False
+        tried = parse_iso(prog.get("recover_at"))
+        if tried and now - tried < RECOVER_EVERY:
+            return False
+        if not self.rec.has_unanswered(c["id"], c):
+            return False
+        log.info("Javobsiz xabar: nomzod #%s", c["id"])
+        self.rec.db.update_candidate(c["id"], progress={**prog, "recover_at": now.isoformat(timespec="seconds")})
+        try:
+            await self.rec.process(c["id"])
+        except Exception:  # noqa: BLE001 — bitta nomzod xatosi boshqalarini to'xtatmasin
+            log.exception("Javobsiz xabarga javob berilmadi: nomzod #%s", c["id"])
+        return self.rec.llm.blocked()
 
     async def _recover_role_chats(self) -> None:
         """2.8.0: rol suhbatlarida (savdo, kotib …) javobsiz qolgan xabarlar — pauza tugagach yoki xatodan keyin."""
         if self.rec.paused or self.rec.llm.blocked():
             return
         now = datetime.now(timezone.utc)
-        for chat in self.rec.role_chats.maybe_unanswered("telegram"):
-            last = parse_iso(chat.get("last_in_at"))
-            if not last or now - last < RECOVER_AFTER or self.telegram.is_role_busy(chat["id"]):  # type: ignore[union-attr]
-                continue
-            tried = self._role_recover_at.get(chat["id"])
-            if tried and now - tried < RECOVER_EVERY:
-                continue
-            self._role_recover_at[chat["id"]] = now
-            try:
-                await self.rec.role_process(chat["id"])
-            except Exception:  # noqa: BLE001
-                log.exception("Rol suhbati #%s: javobsiz xabarga javob berilmadi", chat["id"])
-            if self.rec.llm.blocked():
-                return
+        for channel, busy in self._channels(role=True):
+            for chat in self.rec.role_chats.maybe_unanswered(channel):
+                last = parse_iso(chat.get("last_in_at"))
+                if not last or now - last < RECOVER_AFTER or busy(chat["id"]):
+                    continue
+                tried = self._role_recover_at.get(chat["id"])
+                if tried and now - tried < RECOVER_EVERY:
+                    continue
+                self._role_recover_at[chat["id"]] = now
+                try:
+                    await self.rec.role_process(chat["id"])
+                except Exception:  # noqa: BLE001
+                    log.exception("Rol suhbati #%s: javobsiz xabarga javob berilmadi", chat["id"])
+                if self.rec.llm.blocked():
+                    return
 
     async def _followups(self) -> None:
         f = self.rec.cfg.company.followup
@@ -217,7 +252,7 @@ class Scheduler:
         # 2.5.0: faqat eslatma vaqti kelganlar (SQL'da saralanadi, har daqiqada butun baza o'qilmaydi)
         idle_h = min(f.after_hours, f.unresponsive_after_hours)
         for c in self.rec.db.candidates_idle(IN_PROGRESS, now - timedelta(hours=idle_h)):
-            if c["ai_paused"] or c["opted_out"]:
+            if c["ai_paused"] or c["opted_out"] or not self._reachable(c):
                 continue
             last_msg = self.rec.db.last_message(c["id"])
             if not last_msg or last_msg["role"] not in ("agent", "hr"):
