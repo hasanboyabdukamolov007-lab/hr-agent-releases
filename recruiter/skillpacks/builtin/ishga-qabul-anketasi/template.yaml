@@ -1,0 +1,61 @@
+title: {uz: Ishga qabul anketasi, ru: Анкета приёма на работу, en: Hiring form}
+audience: manager
+use_in_chat: never
+record: task
+questions:
+  - id: full_name
+    ask: {uz: "Xodimning F.I.Sh.", ru: "ФИО сотрудника", en: "Employee's full name"}
+  - id: position
+    ask: {uz: "Lavozim", ru: "Должность", en: "Position"}
+  - id: department
+    required: false
+    ask: {uz: "Bo'lim", ru: "Отдел", en: "Department"}
+  - id: phone
+    type: phone
+    ask: {uz: "Telefon", ru: "Телефон", en: "Phone"}
+  - id: email
+    type: email
+    required: false
+    ask: {uz: "Email", ru: "Email", en: "Email"}
+  - id: start
+    type: date
+    ask: {uz: "Ishni boshlash sanasi", ru: "Дата начала работы", en: "Start date"}
+  - id: probation
+    type: choice
+    ask: {uz: "Sinov muddati", ru: "Испытательный срок", en: "Probation period"}
+    options:
+      - {value: "0", label: {uz: "Yo'q", ru: "Нет", en: "None"}}
+      - {value: "1", label: {uz: "1 oy", ru: "1 месяц", en: "1 month"}}
+      - {value: "2", label: {uz: "2 oy", ru: "2 месяца", en: "2 months"}}
+      - {value: "3", label: {uz: "3 oy", ru: "3 месяца", en: "3 months"}}
+  - id: schedule
+    required: false
+    ask: {uz: "Ish tartibi (masalan: 5/2, 9:00-18:00)", ru: "График (например: 5/2, 9:00-18:00)", en: "Schedule (for example: 5/2, 9:00-18:00)"}
+  - id: mentor
+    required: false
+    ask: {uz: "Murabbiy (ustoz) xodim", ru: "Наставник", en: "Mentor"}
+  - id: notes
+    type: long
+    required: false
+    ask: {uz: "Izoh", ru: "Примечание", en: "Notes"}
+document:
+  format: docx
+  filename: "Anketa-{full_name}"
+  title: {uz: "Ishga qabul anketasi", ru: "Анкета приёма на работу", en: "Hiring form"}
+  sections:
+    - rows:
+        - [{uz: "F.I.Sh.", ru: "ФИО", en: "Full name"}, "{full_name}"]
+        - [{uz: Lavozim, ru: Должность, en: Position}, "{position}"]
+        - [{uz: "Bo'lim", ru: Отдел, en: Department}, "{department}"]
+        - [{uz: Telefon, ru: Телефон, en: Phone}, "{phone}"]
+        - [Email, "{email}"]
+        - [{uz: "Boshlash sanasi", ru: "Дата начала", en: "Start date"}, "{start}"]
+        - [{uz: "Sinov muddati", ru: "Испытательный срок", en: "Probation"}, "{probation}"]
+        - [{uz: "Ish tartibi", ru: "График", en: "Schedule"}, "{schedule}"]
+        - [{uz: Murabbiy, ru: Наставник, en: Mentor}, "{mentor}"]
+        - [{uz: Izoh, ru: Примечание, en: Notes}, "{notes}"]
+    - text: {uz: "Rahbar imzosi: ____________    Sana: {date}", ru: "Подпись руководителя: ____________    Дата: {date}", en: "Manager's signature: ____________    Date: {date}"}
+prompt:
+  uz: "{company} ga yangi xodim {full_name} ({position}) {start} dan ishga kiryapti. Uning birinchi haftasi uchun kunma-kun moslashuv rejasini tuzib ber. Ish tartibi: {schedule}. Murabbiy: {mentor}."
+  ru: "В {company} с {start} выходит новый сотрудник {full_name} ({position}). Составь план адаптации на первую неделю по дням. График: {schedule}. Наставник: {mentor}."
+  en: "{full_name} joins {company} as {position} on {start}. Draft a day-by-day onboarding plan for their first week. Schedule: {schedule}. Mentor: {mentor}."

@@ -1,0 +1,43 @@
+title: {uz: Uchrashuv bayonnomasi, ru: Протокол встречи, en: Meeting minutes}
+audience: manager
+use_in_chat: never
+record: task
+questions:
+  - id: topic
+    ask: {uz: "Mavzu", ru: "Тема", en: "Topic"}
+  - id: when
+    type: date
+    ask: {uz: "Sana", ru: "Дата", en: "Date"}
+  - id: people
+    type: long
+    ask: {uz: "Qatnashchilar", ru: "Участники", en: "Attendees"}
+  - id: decisions
+    type: long
+    ask: {uz: "Qabul qilingan qarorlar", ru: "Принятые решения", en: "Decisions"}
+  - id: tasks
+    type: long
+    required: false
+    ask: {uz: "Topshiriqlar (kim, nima, qachongacha)", ru: "Задачи (кто, что, к какому сроку)", en: "Action items (who, what, by when)"}
+  - id: next
+    type: date
+    required: false
+    ask: {uz: "Keyingi uchrashuv sanasi", ru: "Дата следующей встречи", en: "Next meeting date"}
+document:
+  format: docx
+  filename: "Bayonnoma-{when}"
+  title: {uz: "Uchrashuv bayonnomasi: {topic}", ru: "Протокол встречи: {topic}", en: "Meeting minutes: {topic}"}
+  sections:
+    - rows:
+        - [{uz: Sana, ru: Дата, en: Date}, "{when}"]
+        - [{uz: Qatnashchilar, ru: Участники, en: Attendees}, "{people}"]
+    - heading: {uz: Qarorlar, ru: Решения, en: Decisions}
+      text: "{decisions}"
+    - heading: {uz: Topshiriqlar, ru: Задачи, en: Action items}
+      when: {}
+      text: "{tasks}"
+    - rows:
+        - [{uz: "Keyingi uchrashuv", ru: "Следующая встреча", en: "Next meeting"}, "{next}"]
+prompt:
+  uz: "Quyidagi uchrashuv bayonnomasini tartibga keltir: qarorlarni raqamlangan ro'yxat qil, topshiriqlarni «Kim — Nima — Muddat» jadvaliga o'tkaz, mas'ul yoki muddati yo'q topshiriqlarni alohida belgilab qo'y. O'zingdan qaror qo'shma.\nMavzu: {topic}\nSana: {when}\nQatnashchilar: {people}\nQarorlar: {decisions}\nTopshiriqlar: {tasks}"
+  ru: "Приведи в порядок протокол встречи: решения нумерованным списком, задачи таблицей «Кто — Что — Срок», задачи без ответственного или срока отметь отдельно. Не добавляй своих решений.\nТема: {topic}\nДата: {when}\nУчастники: {people}\nРешения: {decisions}\nЗадачи: {tasks}"
+  en: "Tidy up these meeting minutes: number the decisions, put action items in a «Who — What — By when» table, and flag items with no owner or date. Don't add decisions of your own.\nTopic: {topic}\nDate: {when}\nAttendees: {people}\nDecisions: {decisions}\nAction items: {tasks}"

@@ -22,6 +22,8 @@ from .roles import RoleBook
 from .roles.chats import RoleChats
 from .router import Router
 from .settings import Settings, load_settings
+from .skillpacks import SkillBook
+from .skillpacks.runs import SkillRuns, TemplateDialog
 from .sourcer import Sourcer
 from .stages import EVALUATED
 
@@ -78,6 +80,10 @@ class Recruiter:
         self.role_chats = RoleChats(db)
         self.router = Router(self.roles, db, llm)
         self.role_agent = RoleAgent(self)
+        # 2.9.0: skillar (Claude uslubidagi SKILL.md + APIsiz shablonlar) va shablon natijalari
+        self.skillpacks = SkillBook(db, settings.workspace_dir)
+        self.skillpacks_runs = SkillRuns(db, settings.workspace_dir)
+        self.template_dialog = TemplateDialog(self)
         # kanal -> rol suhbatiga yuborish: sender(tashqi_id, matn) → yetkazildimi
         self.role_senders: dict[str, Callable[[str, str], Awaitable[bool]]] = {}
         self._role_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
