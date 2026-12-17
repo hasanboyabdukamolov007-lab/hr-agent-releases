@@ -45,6 +45,7 @@ function errText(e) {
   const code = d.split(":")[0];
   const known = t("err." + code);
   if (known !== "err." + code) return known;
+  if (code.startsWith("hl_eleven_")) { const k = "err.ph_" + code.slice(10); if (t(k) !== k) return t(k); }   // qoʻllanma ovozi: ElevenLabs xatolari qoʻngʻiroq xatolari bilan bir xil
   if (Array.isArray(e?.detail) || d.startsWith("[{")) return t("err.form");
   return d.length > 220 ? d.slice(0, 220) + "…" : d;
 }
@@ -170,6 +171,7 @@ const IC = {
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   inbox: '<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
+  book: '<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H11v17H5.5A1.5 1.5 0 0 1 4 18.5zM20 4.5A1.5 1.5 0 0 0 18.5 3H13v17h5.5a1.5 1.5 0 0 0 1.5-1.5z"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -252,7 +254,7 @@ function renderAuth() {
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
   ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
-  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"],
+  ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"], ["help", "book", "nav.help"],
 ];
 async function startShell() {
   try { S.me = await api("/api/me"); } catch (e) {
@@ -328,7 +330,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings, help: pageHelp})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -1589,7 +1591,7 @@ function rolesTab() {
   const roleOpts = (sel, withAuto) => (withAuto ? opt("", t("roles.route_auto"), !sel) : "") + on.map((r) => opt(r.slug, roleTitle(r), r.slug === sel)).join("");
   const chLabel = (ch) => t("ch." + ch) === "ch." + ch ? ch : t("ch." + ch);
   $("#role-body").innerHTML = `<div class="col gap-lg">
-    <div class="notice small">${t("roles.explain")}</div>
+    <div class="notice small">${t("roles.explain")} ${guideBtn("roles")}</div>
     <div class="card"><div class="card-h"><h2 class="grow">${t("roles.routing")}</h2>${on.length < 2 ? `<span class="badge">${t("roles.only_one")}</span>` : ""}</div>
       <div class="card-b col"><div class="grid2">
         <label class="f">${t("roles.default")}<select class="input" id="rt-def">${roleOpts(rt.default)}</select><span class="hint">${t("roles.default_hint")}</span></label>
@@ -1929,12 +1931,12 @@ async function pageSkills() {
 function skillsTab() {
   const D = S.sk;
   $("#sk-body").innerHTML = `<div class="col gap-lg">
-    <div class="notice small">${t("sk.explain")}</div>
+    <div class="notice small">${t("sk.explain")} ${guideBtn("skills")}</div>
     ${D.ai ? "" : `<div class="notice warn small">${t("sk.no_ai")}</div>`}
     <div class="row between wrap"><div class="row wrap"><button class="btn primary" id="sk-up">${ic15("plus")} ${t("sk.upload")}</button>
       <span class="hint small faint">${t("sk.upload_hint")}</span></div><span class="faint small">${t("sk.count", {n: D.skills.length})}</span></div>
     ${isAdmin() ? `<div class="card sk-video"><div class="card-b col gap">
-      <div class="row between wrap"><div class="col grow"><b>${ic15("film")} ${t("sk.video_title")}</b><span class="small muted">${t("sk.video_line")}</span></div>
+      <div class="row between wrap"><div class="col grow"><b>${ic15("film")} ${t("sk.video_title")} ${guideBtn("video-skill")}</b><span class="small muted">${t("sk.video_line")}</span></div>
         <button class="btn" id="sk-vid">${ic15("film")} ${t("sk.video_btn")}</button></div>
       <div id="sk-video" class="col"></div></div></div>` : ""}
     <div class="vacs roles-grid">${D.skills.map(skillCard).join("") || `<div class="empty">${t("sk.none")}</div>`}</div></div>`;
@@ -2206,7 +2208,7 @@ async function runsTab() {
 function pluginsTab() {
   const D = S.sk;
   const roles = D.roles.filter((r) => !r.hr), skills = D.skills.filter((s) => s.approved);
-  $("#sk-body").innerHTML = `<div class="col gap-lg"><div class="notice small">${t("pl.explain", {ext: D.plugin_ext})}</div>
+  $("#sk-body").innerHTML = `<div class="col gap-lg"><div class="notice small">${t("pl.explain", {ext: D.plugin_ext})} ${guideBtn("plugins")}</div>
     <div class="card"><div class="card-h"><h2 class="grow">${t("pl.import")}</h2></div><div class="card-b col">
       <div class="row wrap"><button class="btn primary" id="pl-pick">${ic15("plus")} ${t("pl.pick")}</button><span class="hint small faint">${t("pl.import_hint")}</span></div>
       <div id="pl-report"></div></div></div>
@@ -2319,7 +2321,7 @@ async function connectorsTab() {
         <div class="small">${tp.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(l))}</a>`).join(" · ")}</div></details>
       <div class="row between"><span class="faint small">${t("cn.checked", {d: tp.checked})}</span><button class="btn primary sm" data-add="${esc(tp.slug)}">${ic15("plus")} ${t("cn.add")}</button></div></div></div>`;
   $("#sk-body").innerHTML = `<div class="col gap-lg">
-    <div class="notice small">${t("cn.explain")}</div>
+    <div class="notice small">${t("cn.explain")} ${guideBtn("connectors")}</div>
     ${calls.calls.length ? `<div class="card"><div class="card-h"><h2 class="grow">${t("cn.pending", {n: calls.calls.length})}</h2></div><div class="card-b col gap">${calls.calls.map(callRow).join("")}</div></div>` : ""}
     <div class="card"><div class="card-h"><h2 class="grow">${t("cn.mine")}</h2><span class="faint small">${D.connectors.length}</span></div>
       <div class="card-b col gap">${D.connectors.map(connRow).join("") || `<div class="empty">${t("cn.none")}</div>`}</div></div>
@@ -2567,7 +2569,7 @@ async function setProviders(box, pickBox, ai) {
     <div class="hint small">${t("pv.per_m", {date: esc(P.checked)})}</div>`;
   const pnote = (p) => { const k = "pv.note_" + p.id; return t(k) === k ? p.note : t(k); };
   const status = (p) => p.has_key ? `<span class="badge ok">✓ ${t("pv.saved")} ${esc(p.masked)}</span>` : `<span class="badge">${t("pv.no_key")}</span>`;
-  const row = (p) => `<details class="prov" data-p="${esc(p.id)}"><summary><b>${esc(pname(p))}</b>${status(p)}<span class="grow"></span>${p.models.length ? `<span class="small faint">${t("pv.models_n", {n: p.models.length})}</span>` : ""}</summary><div class="prov-b">
+  const row = (p) => `<details class="prov" data-p="${esc(p.id)}"><summary><b>${esc(pname(p))}</b>${guideBtn("ai-" + p.id)}${status(p)}<span class="grow"></span>${p.models.length ? `<span class="small faint">${t("pv.models_n", {n: p.models.length})}</span>` : ""}</summary><div class="prov-b">
     ${pnote(p) ? `<div class="hint">${esc(pnote(p))}</div>` : ""}
     ${p.id === "gemini" ? `<div class="notice">${t("pv.gemini_below")}</div>` : `
     <label class="f">${t("ai.key")}<span class="hint">${p.has_key ? t("ai.key_saved") : t("pv.key_hint")}</span></label>
@@ -2578,7 +2580,7 @@ async function setProviders(box, pickBox, ai) {
     <div class="row">${p.key_url ? `<a class="btn sm" href="${esc(p.key_url)}" target="_blank" rel="noopener">${t("ai.get_key")} ↗</a>` : ""}${p.pricing_url ? `<a class="btn sm" href="${esc(p.pricing_url)}" target="_blank" rel="noopener">${t("pv.prices")} ↗</a>` : ""}</div>
     ${mtable(p)}</div></details>`;
   const keyed = P.providers.filter((p) => p.has_key).length;
-  box.innerHTML = cardSec(t("pv.title"), t("pv.sub"), `<div class="hint">${t("pv.count", {n: keyed, all: P.providers.length})}</div>
+  box.innerHTML = cardSec(t("pv.title") + guideBtn("ai-openai"), t("pv.sub"), `<div class="hint">${t("pv.count", {n: keyed, all: P.providers.length})}</div>
     <div class="provs">${P.providers.map(row).join("")}</div><div class="small faint">${t("pv.privacy")}</div>`);
   const showCheck = (d, r) => {
     const out = $(".pv-check", d);
@@ -2631,7 +2633,7 @@ async function setProviders(box, pickBox, ai) {
     if (!seen && cur) html = opt(cur, label(cur), true) + html;
     return html;
   };
-  pickBox.innerHTML = cardSec(t("pv.pick_title"), t("pv.pick_sub"), `<div class="grid2">
+  pickBox.innerHTML = cardSec(t("pv.pick_title") + guideBtn("ai-models"), t("pv.pick_sub"), `<div class="grid2">
     <label class="f">${t("ai.model")}<span class="hint">${t("pv.main_hint")}</span><select class="input" id="pv-main">${options(P.model || "auto", "main")}</select><input class="input hidden" id="pv-main-x" list="pv-ml" spellcheck="false" placeholder="${t("pv.type_ph")}"></label>
     <label class="f">${t("ai.chat_model")}<span class="hint">${t("pv.fast_hint")}</span><select class="input" id="pv-fast">${options(P.chat_model || "auto", "fast")}</select><input class="input hidden" id="pv-fast-x" list="pv-ml" spellcheck="false" placeholder="${t("pv.type_ph")}"></label>
     <label class="f">${t("ai.budget")}<span class="hint">${t("ai.budget_hint")}</span><input class="input" id="pv-budget" type="number" min="0" max="99999" step="0.5" placeholder="${t("ai.budget_none")}" value="${ai.daily_budget > 0 ? esc(ai.daily_budget) : ""}"></label>
@@ -2724,7 +2726,7 @@ function setTelegram(el, st) {
   const tg = st.telegram;
   if (tg.connected) {
     const me = tg.me || {};
-    el.innerHTML = cardSec(t("tg.title"), t("tg.sub"), `
+    el.innerHTML = cardSec(t("tg.title") + guideBtn("telegram-account"), t("tg.sub"), `
       <div class="row gap-lg"><div class="ava lg" style="background:#229ED9">${esc(initials(me.name || "TG"))}</div>
         <div class="grow"><b>${esc(me.name || "—")}</b><div class="muted small">${me.username ? "@" + esc(me.username) + " · " : ""}${esc(me.phone ? "+" + String(me.phone).replace(/^\+/, "") : "")}</div></div>
         <span class="badge ${tg.state === "on" ? "ok" : tg.state === "error" ? "bad" : "warn"}">${t("tg.s_" + tg.state)}</span></div>
@@ -2738,7 +2740,7 @@ function setTelegram(el, st) {
     };
     return;
   }
-  el.innerHTML = cardSec(t("tg.title"), t("tg.sub"), `
+  el.innerHTML = cardSec(t("tg.title") + guideBtn("telegram-account"), t("tg.sub"), `
     <div class="notice small">${t("tg.howto")}</div>
     <div class="steps"><b id="tg-s1">1. ${t("tg.step1")}</b> → <span id="tg-s2">2. ${t("tg.step2")}</span> → <span id="tg-s3">3. ${t("tg.step3")}</span></div>
     <div id="tg-form"></div>`);
@@ -3373,7 +3375,7 @@ function chCard(ch) {
   const onlyOauth = ch.kind === "youtube" && ch.missing.length && ch.missing.every((f) => f === "oauth");
   const anySecret = Object.values(ch.secret || {}).some((s) => s.set);
   return `<div class="card ib-ch" data-kind="${esc(ch.kind)}"><div class="card-b col gap">
-    <div class="row between"><div class="row wrap"><b>${chTitle(ch.kind)}</b>${chBadge(ch)}</div>
+    <div class="row between"><div class="row wrap"><b>${chTitle(ch.kind)}</b>${guideBtn(ch.kind)}${chBadge(ch)}</div>
       <label class="switch" title="${t("ib.enabled")}"><input type="checkbox" data-en ${ch.enabled ? "checked" : ""}><span></span></label></div>
     <div class="small">${t("ib.d_" + ch.kind)}</div>
     ${who ? `<div class="small"><span class="faint">${t("ib.account")}:</span> ${esc(who)}</div>` : ""}
@@ -3489,7 +3491,7 @@ function tunnelCard(D) {
   const st = T.running ? (T.public_base ? ["ok", "ib.tn_on"] : ["warn", "ib.tn_starting"])
     : T.mode === "manual" && T.public_url ? ["info", "ib.tn_manual_on"] : ["", "ib.tn_off"];
   const needs = D.channels.some((ch) => ch.needs_public && ch.enabled);
-  return `<div class="card" id="ib-tn"><div class="card-h"><div class="grow"><h2>${t("ib.tn_title")}</h2><div class="sub">${t("ib.tn_sub")}</div></div>
+  return `<div class="card" id="ib-tn"><div class="card-h"><div class="grow"><h2>${t("ib.tn_title")} ${guideBtn("tunnel")}</h2><div class="sub">${t("ib.tn_sub")}</div></div>
       <span class="badge ${st[0]}">${t(st[1])}</span></div>
     <div class="card-b col gap">
       ${needs && !D.urls.public ? `<div class="notice warn small">${t("ib.tn_needed")}</div>` : ""}
@@ -3687,7 +3689,7 @@ function phNumberCard(D) {
       <button class="btn primary sm" id="ph-num-add">${t("ph.number_add")}</button></div>
     <div class="card-b col gap">
       <div class="small faint">${t("ph.options_intro")} ${phSrc(G)}</div>
-      ${G.options.map((o) => `<details class="more ib-guide"><summary><b>${esc(o.name)}</b> — ${esc(o.best)}</summary>
+      ${G.options.map((o) => `<details class="more ib-guide"><summary><b>${esc(o.name)}</b>${PH_GUIDE.has(o.id) ? guideBtn("phone-" + o.id) : ""} — ${esc(o.best)}</summary>
         <div class="small"><b>${t("ib.price")}:</b> ${esc(o.price)}</div>${phSteps(o.steps)}${phLinks(o.links)}</details>`).join("")}
     </div></div>`;
 }
@@ -3709,7 +3711,7 @@ function phCallCard(D) {
 
 function phWebhookCard(D) {
   const G = D.guides;
-  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.webhook")}</h2><div class="sub">${t("ph.webhook_sub")}</div></div>
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.webhook")} ${guideBtn("phone-webhook")}</h2><div class="sub">${t("ph.webhook_sub")}</div></div>
       <span class="badge ${D.webhook ? "ok" : ""}">${t(D.webhook ? "ph.webhook_on" : "ph.webhook_off")}</span></div>
     <div class="card-b col gap">
       ${phSteps(G.webhook)}
@@ -3720,7 +3722,7 @@ function phWebhookCard(D) {
     </div></div>`;
 }
 
-const phLegalCard = (G) => `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.legal")}</h2></div></div>
+const phLegalCard = (G) => `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.legal")} ${guideBtn("phone-legal")}</h2></div></div>
   <div class="card-b"><ul class="small ph-legal">${G.legal.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`;
 
 function phSettingsFields() {
@@ -3851,7 +3853,7 @@ function phNumberForm(D) {
     const opts = G.options.filter((o) => prov === "twilio" ? o.id === "twilio" : o.id !== "twilio");
     $("#pn-body").innerHTML = `<div class="grid2">${PH_NUM_FIELDS[prov].map(field).join("")}</div>
       ${prov === "sip_trunk" ? `<div class="small"><span class="faint">${t("ph.inbound_uri_hint")}</span></div>${chCopy(`+998XXXXXXXXX@${G.sip_host}:5060;transport=tcp`)}` : ""}
-      ${opts.map((o) => `<details class="more ib-guide" ${opts.length === 1 ? "open" : ""}><summary><b>${esc(o.name)}</b> — ${esc(o.best)}</summary>
+      ${opts.map((o) => `<details class="more ib-guide" ${opts.length === 1 ? "open" : ""}><summary><b>${esc(o.name)}</b>${PH_GUIDE.has(o.id) ? guideBtn("phone-" + o.id) : ""} — ${esc(o.best)}</summary>
         <div class="small"><b>${t("ib.price")}:</b> ${esc(o.price)} ${phSrc(G)}</div>${phSteps(o.steps)}${phLinks(o.links)}</details>`).join("")}`;
     chBindCopy($("#pn-body"));
   };
@@ -3932,7 +3934,7 @@ async function setEleven(box) {
   try { D = await api("/api/phone"); } catch (e) { if (box.isConnected && e.status !== 401) box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
   if (!box.isConnected) return;
   const s = D.settings;
-  box.innerHTML = cardSec(t("ph.el_title"), D.key.set ? t("ph.key_saved", {l: esc(D.key.last4 || "")}) : t("ph.el_sub"), `<div class="col gap">
+  box.innerHTML = cardSec(t("ph.el_title") + guideBtn("elevenlabs"), D.key.set ? t("ph.key_saved", {l: esc(D.key.last4 || "")}) : t("ph.el_sub"), `<div class="col gap">
     <div class="keyrow"><input class="input grow" id="el-key" type="password" autocomplete="off" spellcheck="false" placeholder="${D.key.set ? "••••••••••••••••" : "sk_…"}">
       <button class="btn primary" id="el-save">${t("ph.key_save")}</button>
       <a class="btn" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">${t("ai.get_key")}</a></div>
@@ -3949,6 +3951,91 @@ async function setEleven(box) {
     const r = await phAct(null, () => api("/api/phone/settings", {method: "PUT", body: {fields: {voice_messages: on}}}), t("common.saved"));
     if (!r) e.target.checked = !on;
   });
+}
+
+// ------------------------------------------------------------------ qo'llanmalar (2.13.0)
+// Matn serverdan keladi (recruiter/help, 4 tilda). Ovoz va video mijozning o'z kaliti bilan yaratiladi va keshlanadi.
+const PH_GUIDE = new Set(["twilio", "zadarma", "telnyx"]);
+const guideBtn = (slug) => `<a class="guide-q" href="#/help/${esc(slug)}" title="${esc(t("hl.open_guide"))}" aria-label="${esc(t("hl.open_guide"))}">?</a>`;
+const hlEst = (e) => !e ? "" : e.engine === "eleven"
+  ? t("hl.est_eleven", {c: e.chars, s: Math.round(e.seconds)})
+  : t("hl.est_gemini", {s: Math.round(e.seconds), u: usd(e.usd)});
+
+async function pageHelp() {
+  const c = $("#content");
+  if (S.param) return helpDetail(c, S.param);
+  if (!S.hl || S.hl.lang !== S.lang) c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  try { S.hl = Object.assign(await api("/api/help?lang=" + S.lang), {lang: S.lang}); }
+  catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "help" || S.param) return;
+  const D = S.hl;
+  c.innerHTML = `<div class="col gap-lg hl">
+    <div class="hl-head"><div class="grow"><div class="notice small">${t("hl.explain")}</div></div>
+      <input class="input hl-search" id="hl-q" type="search" placeholder="${esc(t("hl.search"))}" autocomplete="off"></div>
+    <div id="hl-groups"></div></div>`;
+  const draw = () => {
+    const q = $("#hl-q").value.trim().toLowerCase();
+    const hit = (g) => !q || (g.title + " " + g.summary).toLowerCase().includes(q);
+    const html = D.groups.map((gr) => {
+      const items = D.guides.filter((g) => g.group === gr.id && hit(g));
+      return items.length ? `<div class="card"><div class="card-h"><h2>${esc(gr.title)}</h2></div><div class="card-b hl-list">
+        ${items.map((g) => `<a class="hl-item" href="#/help/${esc(g.slug)}"><span class="hl-ic">${ic15(IC[g.icon] ? g.icon : "file")}</span>
+          <span class="grow"><b>${esc(g.title)}</b><span class="small muted">${esc(g.summary)}</span></span>
+          <span class="faint small nowrap">${t("hl.steps", {n: g.steps})}</span></a>`).join("")}</div></div>` : "";
+    }).join("");
+    $("#hl-groups").innerHTML = html || `<div class="card"><div class="empty">${t("hl.nothing")}</div></div>`;
+  };
+  $("#hl-q").oninput = draw;
+  draw();
+}
+
+async function helpDetail(c, slug) {
+  c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let D;
+  try { D = await api(`/api/help/${encodeURIComponent(slug)}?lang=${S.lang}`); }
+  catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div><p><a href="#/help">${t("hl.back")}</a></p>`; return; }
+  if (S.page !== "help" || S.param !== slug) return;
+  const g = D.guide;
+  $("#page-title").textContent = g.title;
+  c.innerHTML = `<div class="col gap-lg hl hl-detail">
+    <div class="row gap"><a class="btn ghost sm" href="#/help">${ic15("back")} ${t("hl.back")}</a><span class="grow"></span>
+      ${g.route ? `<a class="btn sm" href="${esc(g.route)}">${ic15("bolt")} ${t("hl.open_panel")}</a>` : ""}</div>
+    <div class="card"><div class="card-b col gap">
+      <div class="muted">${esc(g.summary)}</div>
+      <ol class="hl-steps">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+      ${g.note ? `<div class="notice warn small">${esc(g.note)}</div>` : ""}
+      ${g.links.length ? `<div class="small"><b>${t("hl.links")}:</b> ${g.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>`).join(" · ")}</div>` : ""}
+      ${g.price ? `<div class="small"><b>${t("ib.price")}:</b> ${esc(g.price)}</div>` : ""}
+      <div class="small faint">${t("cn.checked", {d: g.checked})}</div></div></div>
+    <div class="card" id="hl-media"></div></div>`;
+  helpMedia($("#hl-media"), slug, D);
+}
+
+function helpMedia(box, slug, D) {
+  const m = D.media, est = hlEst(D.estimate);
+  const player = m ? `${m.video ? `<video class="hl-video" controls preload="metadata" src="${esc(m.video)}"></video>` : ""}
+      <audio class="hl-audio" controls preload="none" src="${esc(m.audio)}"></audio>
+      ${m.current ? "" : `<div class="notice warn small">${t("hl.stale")}</div>`}` : "";
+  let actions = "";
+  if (D.can_build && D.estimate) {
+    actions = `<div class="row gap wrap">
+      ${!m || !m.current ? `<button class="btn primary" id="hl-audio">${ic15("speaker")} ${t("hl.make_audio")}</button>` : ""}
+      ${!m || !m.current || !m.video ? `<button class="btn" id="hl-video">${ic15("film")} ${t("hl.make_video")}</button>` : ""}</div>
+      ${!m || !m.current ? `<div class="small faint">${est}</div>` : ""}
+      ${!m || !m.current || !m.video ? `<div class="small faint">${t("hl.video_note")}</div>` : ""}`;
+  } else if (!m || !m.current) {
+    actions = `<div class="small muted">${D.can_build ? t("hl.no_voice") : t("hl.ask_admin")}</div>`;
+  }
+  box.innerHTML = `<div class="card-h"><div class="grow"><h2>${t("hl.media_title")}</h2><div class="sub">${t("hl.media_sub")}</div></div></div>
+    <div class="card-b col gap">${player}${actions}</div>`;
+  const make = (kind) => async (e) => {
+    const r = await act(e.currentTarget, () => api(`/api/help/${encodeURIComponent(slug)}/${kind}?lang=${S.lang}`, {body: {}}),
+      kind === "video" ? t("hl.video_ready") : t("hl.audio_ready"));
+    if (r && box.isConnected) helpMedia(box, slug, Object.assign({}, D, {media: r.media}));
+  };
+  const a = $("#hl-audio", box), v = $("#hl-video", box);
+  if (a) a.onclick = make("audio");
+  if (v) v.onclick = make("video");
 }
 
 boot();

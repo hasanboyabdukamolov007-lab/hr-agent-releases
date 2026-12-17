@@ -551,3 +551,23 @@ table.t tr.clickable{cursor:pointer}
 table.t tr.clickable:hover td{background:var(--panel-2)}
 @media (max-width:900px){.ph-steps{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:520px){.ph-steps{grid-template-columns:1fr}.ph-voice{flex-wrap:wrap}}
+
+/* ---------- Qo'llanmalar (3.0, 6-faza) ---------- */
+.guide-q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;border-radius:50%;border:1px solid var(--line);background:var(--panel-2);color:var(--text-2);font:600 11.5px/1 var(--font);vertical-align:1px;flex:none}
+.guide-q:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-2)}
+.nowrap{white-space:nowrap}
+.hl{max-width:980px}
+.hl-head{display:flex;gap:12px;align-items:flex-start}
+.hl-search{width:260px;flex:none}
+.hl-list{display:flex;flex-direction:column;gap:2px;padding-top:8px;padding-bottom:8px}
+.hl-item{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:var(--r);color:var(--text)}
+.hl-item:hover{background:var(--panel-2)}
+.hl-item .grow{display:flex;flex-direction:column;min-width:0}
+.hl-ic{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--r);background:var(--accent-2);color:var(--accent);flex:none}
+.hl-steps{margin:4px 0;padding-left:0;list-style:none;counter-reset:hl;display:flex;flex-direction:column;gap:10px}
+.hl-steps li{counter-increment:hl;display:flex;gap:12px;align-items:flex-start;font-size:15px;line-height:1.5}
+.hl-steps li:before{content:counter(hl);flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-weight:600;font-size:13px;margin-top:-1px}
+:root.dark .hl-steps li:before{color:#0b1530}
+.hl-video{width:100%;max-width:860px;aspect-ratio:16/9;border-radius:var(--r);background:#000}
+.hl-audio{width:100%;max-width:520px}
+@media (max-width:700px){.hl-head{flex-direction:column}.hl-search{width:100%}}

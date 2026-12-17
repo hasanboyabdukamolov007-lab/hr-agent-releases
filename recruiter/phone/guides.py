@@ -96,7 +96,7 @@ OPTIONS = [
                 "Sign up at twilio.com, verify your phone and email, top up the balance.",
                 "Console → Phone Numbers → Buy a number: pick a number marked «Voice» and buy it.",
                 "Copy the Account SID and Auth Token from the Console home page.",
-                "On this page, «Connect number» → Twilio: enter the number (with +), Account SID and Auth Token.",
+                "On this page, «Connect a number» → Twilio: enter the number (with +), Account SID and Auth Token.",
                 "To call Uzbekistan, enable Uzbekistan in Twilio: Voice → Settings → Geo permissions.",
             ],
         },
@@ -144,7 +144,7 @@ OPTIONS = [
                 "My PBX → Extensions: create an extension and get its SIP password.",
                 "On that extension, «Call forwarding» → «External server (SIP URI)»: "
                 "+998XXXXXXXXX@sip.rtc.elevenlabs.io:5060;transport=tcp (use your own number).",
-                "On this page, «Connect number» → SIP trunk: number (+998…), address pbx.zadarma.com, transport TCP, "
+                "On this page, «Connect a number» → SIP trunk: number (+998…), address pbx.zadarma.com, transport TCP, "
                 "encryption «off», username — the extension, password — its SIP password.",
                 "For outgoing calls, get a Zadarma number that allows them or use Twilio for outbound.",
             ],
@@ -189,7 +189,7 @@ OPTIONS = [
                 "Voice → SIP Trunking → «Create SIP Connection», type FQDN. «Add FQDN»: sip.rtc.elevenlabs.io.",
                 "Outbound Calls Authentication: Credentials — set a username and password. Inbound: Destination "
                 "Number Format +E.164, transport TCP. Pick an Outbound Voice Profile and assign the number in Numbers.",
-                "On this page, «Connect number» → SIP trunk: number, address sip.telnyx.com (the address Telnyx "
+                "On this page, «Connect a number» → SIP trunk: number, address sip.telnyx.com (the address Telnyx "
                 "shows), transport TCP, the same username and password.",
             ],
         },
@@ -222,7 +222,7 @@ OPTIONS = [
             "en": [
                 "Contact the operator: «we need a SIP trunk for our number, TCP or TLS, G.711 or G.722 codec».",
                 "Ask them to route inbound calls to +998XXXXXXXXX@sip.rtc.elevenlabs.io:5060;transport=tcp.",
-                "Enter the SIP address, username and password they give you in «Connect number» → SIP trunk here.",
+                "Enter the SIP address, username and password they give you in «Connect a number» → SIP trunk here.",
             ],
         },
     },
@@ -276,7 +276,7 @@ LEGAL = {
         "At the start of every call the agent says it is an AI and that the call is recorded — this can't be "
         "turned off.",
         "Outbound calls only to people who agreed: a candidate (left their number), someone who called you, or a "
-        "number you marked «consent given». Don't use it for mass sales calls.",
+        "number you marked «Has consent». Don't use it for mass sales calls.",
         "Anyone who says «don't call» is added to the do-not-call list automatically.",
         "Calls are made only during working hours and within the daily limit.",
         "Records are deleted after the period set in the panel. ElevenLabs servers are abroad: Uzbekistan requires "

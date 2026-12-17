@@ -17,7 +17,7 @@ datas = [
 datas += collect_data_files("imageio_ffmpeg")          # ovozli xabarlar uchun ffmpeg
 datas += collect_data_files("telethon")
 
-hidden = collect_submodules("recruiter") + collect_submodules("uvicorn") + ["webview", "pystray", "pystray._win32", "PIL.Image", "PIL.ImageDraw"]
+hidden = collect_submodules("recruiter") + collect_submodules("uvicorn") + ["webview", "pystray", "pystray._win32", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFont"]
 binaries = []
 
 # 2.7.0: Claude (Anthropic) SDK va kalit shifrlash — kodda kechiktirib import qilinadi, shuning uchun aniq yig'iladi.
