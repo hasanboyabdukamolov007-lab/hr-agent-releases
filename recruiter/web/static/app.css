@@ -511,3 +511,9 @@ textarea.mono{line-height:1.5}
 .cn-tool label.row{gap:6px}
 .cn-copy{user-select:all;word-break:break-all}
 .bad-t{color:var(--bad)}
+/* 2.10.0: videodan skill */
+.sk-video .card-b{gap:10px}
+.sk-steps{margin:0;padding-left:20px;line-height:1.6}
+.skv-job{gap:2px;padding:8px 0;border-top:1px solid var(--line)}
+.skv-job .row{gap:6px;align-items:center}
+.skv-job .spin{width:13px;height:13px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;display:inline-block}

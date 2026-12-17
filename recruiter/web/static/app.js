@@ -168,6 +168,7 @@ const IC = {
   back: '<path d="M15 18 9 12l6-6"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -1931,8 +1932,13 @@ function skillsTab() {
     ${D.ai ? "" : `<div class="notice warn small">${t("sk.no_ai")}</div>`}
     <div class="row between wrap"><div class="row wrap"><button class="btn primary" id="sk-up">${ic15("plus")} ${t("sk.upload")}</button>
       <span class="hint small faint">${t("sk.upload_hint")}</span></div><span class="faint small">${t("sk.count", {n: D.skills.length})}</span></div>
+    ${isAdmin() ? `<div class="card sk-video"><div class="card-b col gap">
+      <div class="row between wrap"><div class="col grow"><b>${ic15("film")} ${t("sk.video_title")}</b><span class="small muted">${t("sk.video_line")}</span></div>
+        <button class="btn" id="sk-vid">${ic15("film")} ${t("sk.video_btn")}</button></div>
+      <div id="sk-video" class="col"></div></div></div>` : ""}
     <div class="vacs roles-grid">${D.skills.map(skillCard).join("") || `<div class="empty">${t("sk.none")}</div>`}</div></div>`;
   $("#sk-up").onclick = (e) => skillUpload(e.currentTarget);
+  if ($("#sk-vid")) { $("#sk-vid").onclick = (e) => skillVideo(e.currentTarget); S.skVideoWasActive = false; skVideoLoad(); }
   $$(".sk-card").forEach((el) => {
     const s = D.skills.find((x) => x.slug === el.dataset.slug);
     const sw = $("[data-on]", el);
@@ -1962,6 +1968,7 @@ function skillCard(s) {
       <button class="btn sm" data-sa="view">${t("sk.view")}</button>
       <button class="btn sm" data-sa="roles">${t("sk.roles_btn")}</button>
       <a class="btn sm ghost" href="/api/skillpacks/${encodeURIComponent(s.slug)}/export" download>${t("sk.export")}</a>
+      ${admin && s.source !== "builtin" ? `<button class="btn sm" data-sa="edit">${t("sk.edit")}</button>` : ""}
       ${!s.approved && admin ? `<button class="btn sm primary" data-sa="approve">${t("sk.approve")}</button>` : ""}
       ${admin ? (s.source === "builtin" ? `<button class="btn sm ghost" data-sa="reset">${t("roles.reset")}</button>` : `<button class="btn sm ghost bad" data-sa="delete">${t("common.delete")}</button>`) : ""}
     </div></div></div>`;
@@ -1971,6 +1978,7 @@ async function skillAction(s, a, btn) {
   if (a === "view") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillViewer(full); return; }
   if (a === "fill") { const full = await act(btn, () => api(`/api/skillpacks/${slug}?lang=${S.lang}`)); if (full) skillForm(full); return; }
   if (a === "roles") return skillRoles(s);
+  if (a === "edit") return skillEdit(s, btn);
   if (a === "approve") {
     if (!await confirmBox(esc(t("sk.approve_q", {name: s.name})) + (s.scripts.length ? `<br><br><span class="small">${esc(t("sk.scripts", {n: s.scripts.length}))}</span>` : ""), t("sk.approve"))) return;
     if (await act(btn, () => api(`/api/skillpacks/${slug}/approve`, {body: {}}), t("sk.approved"))) pageSkills();
@@ -1991,6 +1999,79 @@ async function skillUpload(btn) {
   if (res.skipped?.length) notes.push(t("sk.skipped", {n: res.skipped.length, files: res.skipped.slice(0, 5).join(", ")}));
   toast(t("sk.uploaded", {name: res.skill.name}) + (notes.length ? " " + notes.join(" ") : ""), "ok");
   pageSkills();
+}
+// ---- videodan skill (2.10.0): video → kadrlar + ovoz → AI → tasdiq kutayotgan qoralama
+const VIDEO_ACCEPT = ".mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.mpeg,.mpg,.wmv,video/*";
+const skvActive = (j) => j.status === "queued" || j.status === "working";
+const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
+function skVideoJob(j) {
+  let head;
+  if (skvActive(j)) head = `<span class="spin"></span> <span>${t("sk.video_stage_" + j.stage)}</span>`;
+  else if (j.status === "done") head = `<span class="badge ok">${t("sk.video_done")}</span> <b>${esc(j.skill_name || j.slug || "")}</b> <span class="small muted">${t("sk.video_done_hint")}</span>`;
+  else head = `<span class="badge bad">${t("sk.video_failed")}</span> <span class="small">${esc(j.error === "restart" ? t("sk.video_restart") : errText({detail: j.error || ""}))}</span>`;
+  const meta = [esc(j.filename), j.seconds ? mmss(j.seconds) : "", j.cost_usd ? "$" + j.cost_usd.toFixed(4) : ""].filter(Boolean).join(" · ");
+  const notes = j.status === "done" && j.notes.length ? `<div class="small muted">${j.notes.map(skVideoNote).join("<br>")}</div>` : "";
+  return `<div class="skv-job col"><div class="row wrap">${head}</div><div class="small faint">${meta}</div>${notes}</div>`;
+}
+function skVideoNote(n) {   // server izohni kod bilan yuboradi: "no_audio", "uncertain:3"
+  const [code, x] = n.split(":"), k = "sk.video_note_" + code, txt = t(k, {n: x});
+  return esc(txt === k ? n : txt);
+}
+async function skVideoLoad() {
+  if (!$("#sk-video")) return;
+  let D;
+  try { D = await api("/api/skill-video"); } catch { return; }
+  const box = $("#sk-video");
+  if (!box) return;   // foydalanuvchi boshqa sahifaga o'tib ketgan
+  S.skVideo = D;
+  box.innerHTML = D.jobs.slice(0, 5).map(skVideoJob).join("");
+  const active = D.jobs.some(skvActive);
+  if (S.skVideoWasActive && !active) { S.skVideoWasActive = false; return pageSkills(); }   // yangi qoralama skill ro'yxatda ko'rinsin
+  S.skVideoWasActive = active;
+  if (active) S.timers.push(setTimeout(skVideoLoad, 3000));
+}
+async function skillVideo(btn) {
+  const D = await act(btn, () => api("/api/skill-video"));
+  if (!D) return;
+  const m = modal(t("sk.video_title"), `<div class="col gap">
+    ${D.ai ? "" : `<div class="notice bad small">${t("sk.video_need_ai")}</div>`}
+    <div class="small">${t("sk.video_how")}</div>
+    <ol class="small sk-steps"><li>${t("sk.video_s1")}</li><li>${t("sk.video_s2")}</li><li>${t("sk.video_s3")}</li></ol>
+    <div class="notice warn small">${t("sk.video_privacy")}</div>
+    <div class="small faint">${esc(t("sk.video_limits", {mb: D.max_mb, min: D.max_minutes}))}</div>
+    <div id="skv-prog" class="small muted"></div></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="skv-pick" ${D.ai ? "" : "disabled"}>${t("sk.video_pick")}</button>`);
+  $("#skv-pick", m).onclick = async (e) => {
+    const f = await pickFile(VIDEO_ACCEPT);
+    if (!f) return;
+    const ext = (/\.[^.]+$/.exec(f.name)?.[0] || "").toLowerCase();
+    if (!D.ext.includes(ext)) return toast(t("err.video_type"), "bad");
+    if (f.size > D.max_mb * 1024 * 1024) return toast(t("err.video_too_big"), "bad");
+    $("#skv-prog", m).textContent = t("sk.video_sending", {name: f.name});
+    const res = await act(e.currentTarget, () => api(`/api/skill-video?name=${encodeURIComponent(f.name)}&lang=${S.lang}`, {raw: f, type: f.type || "application/octet-stream"}), t("sk.video_started"));
+    if (!res) { $("#skv-prog", m).textContent = ""; return; }
+    closeModal();
+    S.skVideoWasActive = true;
+    skVideoLoad();
+  };
+}
+// ---- SKILL.md / template.yaml tahriri (o'zgarsa — qayta tasdiq kerak)
+async function skillEdit(s, btn) {
+  const slug = encodeURIComponent(s.slug);
+  const f = await act(btn, () => api(`/api/skillpacks/${slug}/files`));
+  if (!f) return;
+  const m = modal(esc(t("sk.edit_title", {name: s.name})), `<div class="col gap">
+    <div class="notice warn small">${t("sk.edit_note")}</div>
+    <label class="col"><b class="small">SKILL.md</b><textarea class="input mono" rows="14" id="ske-md" spellcheck="false"></textarea></label>
+    <label class="col"><b class="small">template.yaml</b><span class="hint">${t("sk.edit_tpl_hint")}</span><textarea class="input mono" rows="10" id="ske-tpl" spellcheck="false"></textarea></label></div>`,
+  `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ske-save">${t("common.save")}</button>`, "wide");
+  $("#ske-md", m).value = f.skill_md;
+  $("#ske-tpl", m).value = f.template_yaml;
+  $("#ske-save", m).onclick = async (e) => {
+    const tpl = $("#ske-tpl", m).value;
+    const body = {skill_md: $("#ske-md", m).value, template_yaml: tpl.trim() ? tpl : null};
+    if (await act(e.currentTarget, () => api(`/api/skillpacks/${slug}/files`, {method: "PUT", body}), t("sk.edit_saved"))) { closeModal(); pageSkills(); }
+  };
 }
 function skillViewer(s) {
   const files = s.files.map((f) => `<span class="chip">${esc(f)}</span>`).join("");
