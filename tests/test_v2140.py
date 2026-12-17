@@ -471,7 +471,9 @@ def test_cli(tmp_path, capsys):
     secret = tmp_path / "seller.key"
     assert cli.main(["keygen", "--out", str(secret)]) == 0
     pub = capsys.readouterr().out.split()[-1]
-    assert lic.parse_public_key(pub) and oct(secret.stat().st_mode & 0o777) == "0o600"
+    assert lic.parse_public_key(pub)
+    if os.name != "nt":                     # Windows'da POSIX ruxsat bitlari yo'q
+        assert oct(secret.stat().st_mode & 0o777) == "0o600"
     assert cli.main(["keygen", "--out", str(secret)]) == 2                  # ustiga yozmaydi
     assert "--force" in capsys.readouterr().err
     assert cli.main(["issue", "--key", str(secret), "--company", "Nur Print", "--plan", "biznes",

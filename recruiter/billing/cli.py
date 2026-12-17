@@ -42,9 +42,13 @@ def cmd_keygen(a) -> int:
         print(f"{out} allaqachon bor. Ustidan yozish uchun --force qo'shing.", file=sys.stderr)
         return 2
     sk, pk = L.generate_keypair()
-    out.write_text(f"# HR-Agent sotuvchi yopiq kaliti. Hech kimga bermang.\n{sk}\n", encoding="utf-8")
+    # Fayl boshidanoq faqat egasiga ochiq bo'lib yaratiladi (POSIX). Windows'da
+    # bu bitlar ishlamaydi: u yerda kalitni foydalanuvchi papkasida saqlang.
+    fd = os.open(str(out), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"# HR-Agent sotuvchi yopiq kaliti. Hech kimga bermang.\n{sk}\n")
     try:
-        os.chmod(out, 0o600)
+        os.chmod(out, 0o600)                # --force bilan eski fayl ustiga yozilganda ham
     except OSError:
         pass
     print(f"Yopiq kalit: {out}")
