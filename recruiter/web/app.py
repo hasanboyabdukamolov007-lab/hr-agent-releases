@@ -37,7 +37,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import channels_api, connectors_api, phone_api, skills_api
+from . import channels_api, connectors_api, help_api, phone_api, skills_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -1231,6 +1231,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                           workspaces=list_workspaces)
     phone_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
                        workspaces=list_workspaces)
+    help_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")

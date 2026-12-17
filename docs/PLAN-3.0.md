@@ -153,7 +153,7 @@ pul o'tkazish, shartnoma imzolash, narxni tasdiqlash kabi qadamlar faqat rahbar 
 
 Testlar: router, har rol uchun «oltin» suhbatlar (kutilgan xulq), rahbarga uzatish, pauza.
 
-### Faza 3 — Skillar, shablonlar, konnektorlar, plaginlar, prompt topshirish → v2.9.0
+### Faza 3 — Skillar, shablonlar, konnektorlar, plaginlar, prompt topshirish → v2.9.0 + v2.10.0
 **3.1. Skill yuklash.** Claude skill formati: papka yoki `.zip` ichida `SKILL.md` (frontmatter: `name`, `description`) + qo'shimcha fayllar.
 - Panel: «Skill yuklash» → tekshiruv (o'lcham ≤ 20 MB, zip-slip himoyasi, faqat matn/rasm/hujjat fayllari) → qaysi rollarga ulanishini tanlash.
 - **Skill ichidagi skriptlar hech qachon ishga tushirilmaydi** (xavfsizlik). Ular faqat matn sifatida o'qiladi. Buni foydalanuvchiga ochiq aytamiz.
@@ -185,7 +185,7 @@ Bu qadam API kalit talab qiladi; tayyor bo'lgan shablon keyin API'siz ishlaydi.
 - Yuborish tugmasini **foydalanuvchi o'zi** bosadi, javobni o'zi qaytarib qo'yadi («Javobni joylash» maydoni).
 - Kursor/brauzerni avtomatlashtirib iste'molchi AI ilovalarini boshqarish **qilinmaydi** (8-bo'lim).
 
-### Faza 4 — Kanallar → v2.10.0
+### Faza 4 — Kanallar → v2.11.0
 Har kanal — `recruiter/channels/<nom>.py`, bitta interfeys: `start()`, `stop()`, `send_text()`, `send_file()`, `send_voice()`, `health()`.
 Hammasi pauzaga bo'ysunadi va har kanal uchun «faqat birinchi yozganga javob» rejimi bor.
 
@@ -215,7 +215,7 @@ Ma'lumot modeli: `contacts` (bitta odam, bir necha kanalda), `threads` (kontakt 
 
 Testlar: har adapter uchun soxta API, webhook imzo tekshiruvi, 24 soat oynasi qoidasi, pauza, takroriy xabar (idempotentlik).
 
-### Faza 5 — Oddiy telefon qo'ng'iroqlari → v2.11.0
+### Faza 5 — Oddiy telefon qo'ng'iroqlari → v2.12.0
 **Yo'l:** ElevenLabs Agents (ovozli agent platformasi) + telefon raqami (Twilio yoki SIP trunk).
 Dastur ElevenLabs API orqali agentni o'zi yaratadi va yangilab turadi: rol ko'rsatmasi, kompaniya bilimi, tanlangan ovoz, til.
 Qo'ng'iroq tugagach, yozuv va xulosani olib, kontakt tarixiga yozadi, kerak bo'lsa rahbarga xabar beradi.
@@ -240,7 +240,7 @@ Chiquvchi qo'ng'iroqlar — faqat oldin aloqa qilgan yoki rozilik bergan odamlar
 ElevenLabs ovozlari: Sozlamalar → «Ovoz» bo'limida ElevenLabs kaliti, ovozni tanlash va eshitib ko'rish;
 ovozli xabarlar, qo'ng'iroqlar va qo'llanma audiolari shu ovozda. Kalit bo'lmasa — hozirgi Gemini TTS.
 
-### Faza 6 — Qo'llanmalar: matn + audio + video → v2.12.0
+### Faza 6 — Qo'llanmalar: matn + audio + video → v2.13.0
 Maqsad: «5 yoshli bola ham tushunsin».
 
 - **Qo'llanmalar markazi** (panelda yangi sahifa) + har sozlama yonida «?» tugmasi → shu sozlamaning qo'llanmasi.
@@ -251,6 +251,12 @@ Maqsad: «5 yoshli bola ham tushunsin».
 - Tashqi saytdagi qadamlar (Meta, Google, Twilio kabi) — rasmiy sahifa havolasi + skrinshot o'rniga aniq matnli ko'rsatma (ularning ekranlari tez o'zgaradi, eskirgan video aldaydi).
 - ElevenLabs krediti ishlatiladi (oz miqdor, faqat qo'llanmalar uchun); qancha ketgani PR'da yoziladi.
 - Sifat tekshiruvi: har audio qayta tinglanadi (STT bilan matnga solishtiriladi), har video kadrma-kadr ko'riladi; xato bo'lsa qayta yasaladi.
+
+**Amalda qanday qilindi (2.13.0) va nega rejadan farq qiladi:**
+- Yo'riqnomalar matni `recruiter/help/` da (panel, kanallar, telefon va konnektorlar yo'riqnomalari bitta markazga yig'iladi) — `docs/guides/*.md` o'rniga: panel bilan bitta joyda turadi, testlar tugma nomlari mosligini tekshiradi.
+- Ovoz va video oldindan yasab repoga qo'yilmaydi: admin panelda tugmani bosganda **mijozning o'z kaliti** bilan (ElevenLabs ovozi tanlangan bo'lsa — u, aks holda Gemini) yaratiladi, narx oldindan ko'rsatiladi, fayl keshlanadi, matn o'zgarsa «yangilash» taklif qilinadi. Shu sabab ElevenLabs krediti sarflanmadi.
+- Video — ekran yozuvi emas, har qadam uchun aniq slayd (panel uslubida) + ovoz + subtitr (MP4). Ekran yozuvi panel o'zgarganda eskiradi va soxta ma'lumot bilan demo rejim talab qiladi; slayd har doim matn bilan mos.
+- STT bilan avtomatik solishtirish qilinmadi (kredit sarflaydi); ovoz qadam matnidan to'g'ridan-to'g'ri yasaladi, havolalar va fayl yo'llari ovozda o'qilmaydi.
 
 ### Faza 7 — Tariflar, to'lov, panel, yakuniy tekshiruv → v3.0.0
 **7.1. Tariflar shabloni** (Sozlamalar → Tariflar, hammasi tahrirlanadi):
@@ -411,10 +417,10 @@ Bosqichlar va PR'lar:
 | 0 | Reja | — |
 | 1 | AI provayderlar + kalitlar xavfsizligi | 2.7.0 |
 | 2 | Rollar + universal agent | 2.8.0 |
-| 3 | Skillar, shablonlar, video, konnektorlar, plaginlar, prompt topshirish | 2.9.0 |
-| 4 | Kanallar | 2.10.0 |
-| 5 | Telefon + ElevenLabs ovozlari | 2.11.0 |
-| 6 | Qo'llanmalar | 2.12.0 |
+| 3 | Skillar, shablonlar, video, konnektorlar, plaginlar, prompt topshirish | 2.9.0 + 2.10.0 |
+| 4 | Kanallar | 2.11.0 |
+| 5 | Telefon + ElevenLabs ovozlari | 2.12.0 |
+| 6 | Qo'llanmalar | 2.13.0 |
 | 7 | Tariflar, to'lov, panel, yakuniy tekshiruv | 3.0.0 |
 
 Versiyalar raqamli: yangilagich (`updater.py`, `^v?(\d+)\.(\d+)\.(\d+)$`) va Inno o'rnatuvchisi faqat `X.Y.Z` ni tushunadi, `-alpha` kabi qo'shimchalar bilan yangilanish ishlamaydi. Shuning uchun har faza 2.7.0 dan boshlab raqamli versiya oladi, oxirgisi 3.0.0.
