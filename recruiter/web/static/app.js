@@ -1756,7 +1756,7 @@ function renderDetail() {
   const score = ev ? Math.round(ev.total) : null;
   const ringC = score == null ? "var(--line)" : score >= 70 ? "#22c55e" : score >= 50 ? "#f59e0b" : "#ef4444";
   const contact = [c.phone && `📞 ${esc(c.phone)}`, c.username && `<a href="https://t.me/${esc(c.username)}" target="_blank" rel="noopener">@${esc(c.username)}</a>`].filter(Boolean).join(" · ");
-  const tabs = [["summary", t("cand.t_summary")], ["chat", t("cand.t_chat"), d.messages.length], ["files", t("cand.t_files"), d.files.length], ["history", t("cand.t_history")]];
+  const tabs = [["summary", t("cand.t_summary")], ["chat", t("cand.t_chat"), d.messages.length], ...(c.form_mode === "online" || c.form_link ? [["anketa", t("cand.t_anketa")]] : []), ["files", t("cand.t_files"), d.files.length], ["history", t("cand.t_history")]];
   const H = S.hotkeys;
   $("#cand-detail").innerHTML = `
     <div class="d-head">${avatar(c, "lg")}
@@ -1825,6 +1825,8 @@ function renderDetail() {
     };
     send.onclick = doSend;
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); } };
+  } else if (S.dtab === "anketa") {
+    renderAnketa(body, c.id);
   } else if (S.dtab === "files") {
     body.innerHTML = d.files.length ? `<div class="files">${d.files.map((f) => `<a class="file" href="/api/files/${f.id}" title="${esc(f.name)}">
         ${f.kind === "photo" ? `<img src="/api/files/${f.id}?inline=true" alt="">` : `<span class="ic">${esc((f.name.split(".").pop() || f.kind).slice(0, 4).toUpperCase())}</span>`}
@@ -1833,6 +1835,33 @@ function renderDetail() {
   } else {
     body.innerHTML = `<div class="card">${d.events.map((e) => `<div class="feed"><div class="it"><span class="when" style="width:110px">${fmtFull(e.created_at)}</span><span class="grow"><b>${esc(evLabel(e.kind))}</b> <span class="muted">${esc(e.detail || "")}</span></span></div></div>`).join("") || `<div class="empty">—</div>`}</div>`;
   }
+}
+async function renderAnketa(body, id) {
+  body.innerHTML = `<div class="empty">…</div>`;
+  let A;
+  try { A = await api(`/api/candidates/${id}/anketa`); } catch (e) { body.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.sel !== id || S.dtab !== "anketa") return;
+  const ev = A.eval;
+  const head = `<div class="card card-b"><div class="row between wrap"><h3>${t("ank.title")}</h3><span class="badge">${esc(t("ank.st_" + A.status))}</span></div>
+    ${A.submitted_at ? `<div class="small faint">${t("ank.signed", {n: A.signed_name || "—", d: fmtFull(A.submitted_at)})}</div>` : ""}
+    <div class="row wrap" style="margin-top:10px">
+      ${A.link ? `<input class="input sm grow" readonly value="${esc(A.link)}" id="ank-link"><button class="btn sm" id="ank-copy">${t("ank.copy")}</button>` : `<span class="small faint">${t("ank.no_link")}</span>`}
+      ${A.file_id ? `<a class="btn sm" href="/api/files/${+A.file_id}">${t("ank.docx")}</a>` : ""}</div></div>`;
+  const score = ev ? `<div class="card card-b"><div class="row between"><h3>${t("ank.score")}</h3><b style="font-size:22px">${ev.score}/100</b></div>
+    ${(ev.parts || []).map((p) => `<div class="crit"><div><div>${esc(p.label)}</div><div class="c">${esc(p.note || "")}</div></div><b>${p.points}/${p.max}</b></div>`).join("")}
+    ${(ev.flags || []).length ? `<div class="notice warn small" style="margin-top:8px">${(ev.flags || []).map(esc).join("<br>")}</div>` : ""}
+    <div class="small faint" style="margin-top:8px">${t("ank.meta", {m: A.meta.minutes, p: A.meta.paste, b: A.meta.blur})} ${t("ank.fair")}</div></div>` : "";
+  const hr = ` <span class="badge warn">${t("ank.hr_only")}</span>`;
+  const item = (it, secSens) => {
+    const lab = `<dt>${esc(it.label)}${it.sens && !secSens ? hr : ""}</dt>`;
+    if (it.kind === "table") return it.rows.length ? `${lab}<dd><table class="t small"><thead><tr>${it.cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${it.rows.map((r) => `<tr>${r.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></dd>` : "";
+    return it.value ? `${lab}<dd style="white-space:pre-wrap">${esc(it.value)}</dd>` : "";
+  };
+  const ans = (A.view || []).map((s) => [s, s.items.map((it) => item(it, s.sens)).join("")]).filter(([, h]) => h)
+    .map(([s, h]) => `<div class="card card-b"><h3>${esc(s.title)}${s.sens ? hr : ""}</h3><dl class="kv">${h}</dl></div>`).join("");
+  body.innerHTML = `<div class="col gap-lg">${head}${score}${ans || (A.status === "submitted" ? "" : `<div class="empty">${t("ank.empty")}</div>`)}</div>`;
+  const cp = $("#ank-copy", body);
+  if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(A.link); toast(t("ank.copied")); } catch { $("#ank-link", body).select(); } };
 }
 function sourceLabel(c) {
   const s = c.source || "";
@@ -3565,6 +3594,13 @@ async function setScreening(el) {
       <label class="f">${t("scr.offtopic")}<span class="hint">${t("scr.offtopic_hint")}</span><input class="input" id="scr-ot" type="number" min="1" max="10" value="${R.offtopic_limit}"></label>`) +
     cardSec(t("scr.form_title"), t("scr.form_sub"), `
       ${sw("scr-fe", R.form_enabled, t("scr.form_enabled"))}
+      <label class="f">${t("scr.form_mode")}<span class="hint">${t("scr.form_mode_hint")}</span><select class="input" id="scr-fmode">${["online", "file"].map((x) => opt(x, t("scr.fmode_" + x), x === (R.form_mode || "online"))).join("")}</select></label>
+      ${(R.form_mode || "online") === "online" ? `
+        ${R.public_url ? "" : `<div class="notice warn small">${t("scr.form_no_public")}</div>`}
+        <div class="col"><b>${t("scr.form_sections")}</b><span class="hint small">${t("scr.form_sections_hint")}</span>
+          ${(R.anketa_sections || []).map((s) => `<label class="row small"><input type="checkbox" data-fsec="${esc(s.id)}" ${(R.form_sections_off || []).includes(s.id) ? "" : "checked"} ${s.required ? "disabled" : ""}>${esc(s.title)}</label>`).join("")}</div>
+        <div class="row"><a class="btn sm" href="/api/screening/anketa/preview" target="_blank" rel="noopener">${t("scr.form_preview")}</a></div>
+        <div class="hint small">${t("scr.form_file_fallback")}</div>` : ""}
       ${form}
       <div class="row"><input type="file" id="scr-file" accept=".doc,.docx,.pdf,.rtf,.odt,.txt,.xls,.xlsx,.jpg,.jpeg,.png" class="hidden"><button class="btn sm" type="button" id="scr-fup">${R.form ? t("scr.form_replace") : t("scr.form_upload")}</button></div>
       <label class="f">${t("scr.form_message")}<span class="hint">${t("scr.form_message_hint")}</span>${ta("scr-fm", R.form_message)}</label>
@@ -3617,7 +3653,8 @@ async function setScreening(el) {
       note: $("[data-k=note]", b).value}));
     const body = {text_first: $("#scr-tf", el).checked, order: v("scr-or"), incoming_calls: v("scr-in"), call_text: v("scr-ct"),
       ignore_unsuitable: $("#scr-ig", el).checked, offtopic_limit: num(v("scr-ot")),
-      form_enabled: $("#scr-fe", el).checked, form_message: v("scr-fm"),
+      form_enabled: $("#scr-fe", el).checked, form_message: v("scr-fm"), form_mode: v("scr-fmode"),
+      ...($$("[data-fsec]", el).length ? {form_sections_off: $$("[data-fsec]", el).filter((c) => !c.checked && !c.disabled).map((c) => c.dataset.fsec)} : {}),
       tests_enabled: $("#scr-te", el).checked, tests: readRows("scr-tests", el), tests_message: v("scr-tm"),
       reminder_call: $("#scr-re", el).checked, reminder_after_hours: num(v("scr-rh")),
       reminder_stages: $$("[data-rs]", el).filter((c) => c.checked).map((c) => c.dataset.rs), filters,

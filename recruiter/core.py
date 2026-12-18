@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import configio, discipline, interviews, prompts, reports, screening
+from . import anketa, configio, discipline, interviews, prompts, reports, screening
 from .address import render as render_address
 from .agent import RoleAgent
 from .config import AppConfig, load_config
@@ -93,6 +93,7 @@ class Recruiter:
         # kanal -> rol suhbatiga yuborish: sender(tashqi_id, matn) → yetkazildimi
         self.role_senders: dict[str, Callable[[str, str], Awaitable[bool]]] = {}
         self._role_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.forms = anketa.FormStore(db)   # 3.6.0: onlayn anketa kalitlari va javoblari
         self.paused = False   # panel: "0" tugmasi — AI vaqtincha to'xtaydi (xabarlar saqlanadi, keyin javob beriladi)
         self._build()
 
@@ -107,8 +108,15 @@ class Recruiter:
         self.interviewer.form_file = screening.form_path(self.cfg, self.settings.config_dir)
         self.interviewer.cfg_rev = self.cfg_rev
         self.interviewer.file_ok = self.can_send_file   # 2.11.0: kanal fayl yubora oladimi (Instagram, veb-chat — yo'q)
-        if self.interviewer.form_file is None:   # anketa fayli yuklanmagan — agent uni so'ramasin
-            self.interviewer.system = prompts.interviewer_system(self.view, self.skills, form_ready=False)
+        self.interviewer.form_online = self.form_online
+        self.interviewer.form_link = self.form_link
+        if self.interviewer.form_file is None:
+            noform = prompts.interviewer_system(self.view, self.skills, form_ready=False)
+            if self.form_configured():
+                # 3.6.0: onlayn anketa tanlangan — ochiq manzil bor paytda anketa bosqichi bor, yo'q paytda yo'q
+                self.interviewer.system_noform = noform
+            else:                         # anketa fayli ham, onlayn anketa ham yo'q — agent uni so'ramasin
+                self.interviewer.system = noform
         self.evaluator = Evaluator(self.view, self.db, self.llm, self.skills, lang=self.settings.report_lang)
         self.sourcer = Sourcer(self.view, self.db, self.llm)
         self.intake = Intake(self.llm, self.skills)
@@ -141,7 +149,7 @@ class Recruiter:
     def admin_prompt(self, chat: bool = False) -> str:
         """Rahbar agentining tizim matni — har chaqiruvda JORIY sozlamalardan (manzil render qilingan nusxa)."""
         return prompts.admin_system(self.view, self.settings.report_lang, chat=chat,
-                                    form_ready=self.interviewer.form_file is not None,
+                                    form_ready=self.form_configured(), form_online=bool(self.form_online()),
                                     live_calls=self.live_calls_on(), identity=self.owner_identity())
 
     def main_role(self):
@@ -507,15 +515,103 @@ class Recruiter:
         self.db.add_message(cand["id"], role, text, kind="voice" if voice and kind == "text" else kind, ext_id=ext_id)
         return bool(voice)
 
+    # --------------------------------------------------------- 3.6.0: onlayn anketa
+    def form_configured(self) -> bool:
+        """Anketa bosqichi umuman sozlanganmi: fayl yuklangan yoki onlayn anketa tanlangan."""
+        s = self.cfg.company.screening
+        return self.interviewer.form_file is not None or (s.form_enabled and s.form_mode == "online")
+
+    def form_online(self) -> str:
+        """Onlayn anketa hozir ishlaydimi → ochiq manzil (bo'lmasa ""). Tunnel o'chiq bo'lsa — fayl usuli."""
+        s = self.cfg.company.screening
+        if not (s.form_enabled and s.form_mode == "online"):
+            return ""
+        from .channels.tunnel import TUNNEL
+        return TUNNEL.public_base() or ""
+
+    def form_link(self, cid: int, prog: dict | None = None) -> str:
+        """Nomzodning shaxsiy anketa havolasi. prog berilsa — kalit shu lug'atga yoziladi (chaqiruvchi saqlaydi)."""
+        base = self.form_online()
+        if not base:
+            return ""
+        return f"{base}/f/{self.settings.workspace}/{self.forms.token(cid, prog)}"
+
+    async def anketa_submitted(self, cid: int) -> dict | None:
+        """Nomzod onlayn anketani yubordi: Word hujjat, baho, profil, HR'ga xabar va agentning keyingi qadami."""
+        cand = self.db.get_candidate(cid)
+        d = self.forms.get(cid)
+        if not cand or not d.get("submitted_at"):
+            return None
+        s = self.cfg.company.screening
+        off = s.form_sections_off
+        answers, meta, lang = d.get("answers") or {}, d.get("meta") or {}, d.get("lang") or "uz"
+        v = self.cfg.vacancy(cand.get("vacancy"))
+        ev = anketa.evaluate(answers, meta, v, off)
+        d["eval"] = ev
+        path = None
+        try:
+            data = anketa.build_docx(answers, company=self.cfg.company.name, lang=lang, off=off,
+                                     signed_name=d.get("signed_name", ""), submitted_at=d.get("submitted_at", ""),
+                                     vacancy=v.title if v else "")
+            folder = self.settings.files_dir / str(cid)
+            folder.mkdir(parents=True, exist_ok=True)
+            name = f"anketa-{cid}.docx"
+            path = folder / name
+            path.write_bytes(data)
+            if not d.get("file_id"):
+                d["file_id"] = self.db.add_file(cid, "document", name, str(path.relative_to(self.settings.files_dir)),
+                                                len(data))
+        except Exception as e:  # noqa: BLE001 — hujjat chiqmasa ham javoblar va baho saqlanadi
+            log.error("Anketa hujjati tuzilmadi #%s: %s", cid, e)
+            path = None
+        self.forms.set(cid, d)
+        ts = now_iso()
+        prof = dict(cand.get("profile") or {})
+        for k, val in anketa.profile_facts(answers).items():
+            prof[k] = {"value": val, "evidence": "onlayn anketa", "at": ts}
+        prog = dict(cand.get("progress") or {})
+        first = prog.get("form") != "received"
+        prog.update(form="received", form_mode="online", anketa_score=ev["score"])
+        discipline.complete(prog, "form")
+        upd: dict = {"profile": prof, "progress": prog}
+        if answers.get("full_name") and not cand.get("full_name"):
+            upd["full_name"] = answers["full_name"][:120]
+        if answers.get("phone") and not cand.get("phone"):
+            from .textutil import normalize_phone
+            upd["phone"] = normalize_phone(answers["phone"], self.cfg.company.phone_country_code) or answers["phone"]
+        self.db.update_candidate(cid, **upd)
+        self.db.log(cid, "form_received", f"onlayn anketa, ball {ev['score']}/100")
+        if not first:
+            return ev
+        self.db.add_message(cid, "candidate", "[Nomzod onlayn anketani to'ldirib yubordi]", kind="form")
+        await self.notify(f"📝 {reports.display_name(cand)} (#{cid}) onlayn anketani to'ldirdi.\n\n"
+                          + anketa.summary_text(ev) + "\n\nBaho faqat ishga aloqador javoblardan (AI'siz) hisoblandi; "
+                          "yakuniy qarorni siz qilasiz.", files=[path] if path else None)
+        try:
+            await self.process(cid)   # agent minnatdorchilik bildirib, keyingi bosqichga o'tadi
+        except Exception as e:  # noqa: BLE001
+            log.warning("Anketadan keyingi javob #%s: %s", cid, e)
+        return ev
+
     async def send_form(self, cid: int) -> str:
         """Rahbar buyrug'i bilan anketani nomzodga yuborish (avtomatik bosqichni kutmasdan).
         → "sent" | "no_file" | "no_candidate" | "failed"."""
-        path = self.interviewer.form_file
-        if path is None:
-            return "no_file"
         cand = self.db.get_candidate(cid)
         if not cand:
             return "no_candidate"
+        if self.interviewer.online_ok(cand["channel"]):   # 3.6.0: onlayn havola
+            prog = dict(cand.get("progress") or {})
+            link = self.form_link(cid, prog)
+            prog.update(form="sent", form_mode="online", form_sent_at=now_iso(), form_turns=0, form_manual=True)
+            discipline.open_item(prog, "form", self.cfg)
+            self.db.update_candidate(cid, progress=prog)
+            msg = self.cfg.company.screening.form_message.strip()
+            lang = cand.get("language") or "uz"
+            await self.deliver(cand, (msg + "\n\n" if msg else "") + anketa.link_line(lang, link))
+            return "sent"
+        path = self.interviewer.form_file
+        if path is None:
+            return "no_file"
         if not self.can_send_file(cand["channel"]):
             return "no_file_channel"      # 2.11.0: bu kanal orqali fayl yuborib bo'lmaydi — yozuv soxta "yuborildi" bo'lmasin
         prog = dict(cand.get("progress") or {})

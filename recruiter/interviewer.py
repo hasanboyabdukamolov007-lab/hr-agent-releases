@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import discipline, integrity, prompts
+from . import anketa, discipline, integrity, prompts
 from .config import AppConfig, Vacancy
 from .db import DB, now_iso
 from .llm import LLM
@@ -17,6 +17,8 @@ from .stages import EVALUATED, label
 from .textutil import human_now, match_vacancy, normalize_phone, short, to_latin
 
 log = logging.getLogger("recruiter.interviewer")
+VOICE_ONLY = {"phone", "call", "voice"}   # 3.6.0: ovozli kanallarda havola berilmaydi
+PAPER_KINDS = {"photo", "resume", "document", "file"}
 
 ROLE_MAP = {"candidate": "user", "agent": "assistant", "hr": "assistant"}
 CALL_END = "[Telefon qo'ng'irog'i yakunlandi"
@@ -65,12 +67,16 @@ class Interviewer:
         self.db = db
         self.llm = llm
         self.system = prompts.interviewer_system(cfg, skills or {})
+        self.system_noform = ""     # 3.6.0: anketa bosqichi hozir yo'q bo'lsa ishlatiladigan matn (core o'rnatadi)
         self.greeting = prompts.default_greeting(cfg)
         self.aliases = {v.slug: [v.title, *v.aliases] for v in cfg.open_vacancies()}
         self.all_aliases = {v.slug: [v.title, *v.aliases] for v in cfg.vacancies.values()}
         self.form_file: Path | None = None   # yuklangan anketa (Recruiter._build o'rnatadi)
         self.cfg_rev: str = ""                # sozlamalar oxirgi o'zgargan vaqt (Recruiter._build o'rnatadi)
         self.file_ok = lambda channel: True   # 2.11.0: kanal fayl yubora oladimi (Recruiter._build o'rnatadi)
+        # 3.6.0: onlayn anketa — ochiq manzil bormi va nomzod havolasi (Recruiter._build o'rnatadi)
+        self.form_online = lambda: False
+        self.form_link = lambda cid, prog=None: ""
 
     # ------------------------------------------------------------------ reja
     @staticmethod
@@ -80,13 +86,35 @@ class Interviewer:
         Amaliy test savollari boshlangan eski suhbat buzilmaydi."""
         return bool(prog.get("flow2") or not prog.get("agent_turns") or not prog.get("test_asked"))
 
+    def online_ok(self, channel: str | None = None) -> bool:
+        """3.6.0: anketa onlayn havola bilan beriladimi (sozlama + ochiq manzil; ovozli qo'ng'iroqda — yo'q)."""
+        return bool(self.form_online()) and (channel or "") not in VOICE_ONLY
+
+    def _paper_form(self, cid: int) -> bool:
+        """Nomzod so'nggi xabarlarida fayl yoki rasm yubordimi (qog'ozda to'ldirilgan anketa bo'lishi mumkin)."""
+        msgs = self.db.get_messages(cid)[-6:]
+        return any(m["role"] == "candidate" and m.get("kind") in PAPER_KINDS for m in msgs)
+
+    def form_ready(self, channel: str | None = None) -> bool:
+        """Anketani shu kanal orqali berib bo'ladimi: onlayn havola yoki fayl (kanal fayl yubora olsa)."""
+        if self.online_ok(channel):
+            return True
+        return self.form_file is not None and (channel is None or self.file_ok(channel))
+
+    def active_system(self, channel: str | None = None) -> str:
+        """3.6.0: shu kanal uchun hozirgi tizim matni (anketa bosqichi hozir yo'q bo'lsa — anketasiz nusxa)."""
+        return self.system_noform if self.system_noform and not self.form_ready(channel) else self.system
+
     def form_due(self, prog: dict, channel: str | None = None) -> bool:
         s = self.cfg.company.screening
-        if channel is not None and not self.file_ok(channel):   # 2.11.0: kanal fayl yubora olmaydi — anketa bosqichi yo'q
-            return False
         if prog.get("form_manual") and prog.get("form") == "sent":   # rahbar o'zi yubordi — javobini kutamiz
-            return self.form_file is not None and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT
-        return (self.new_flow(prog) and s.form_enabled and self.form_file is not None
+            return ((self.form_file is not None or prog.get("form_mode") == "online")
+                    and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT)
+        if prog.get("form") == "sent" and prog.get("form_mode") == "online":   # havola berilgan — javobini kutamiz
+            return s.form_enabled and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT
+        if not self.form_ready(channel):   # 2.11.0: kanal fayl yubora olmaydi va onlayn havola yo'q — bosqich yo'q
+            return False
+        return (self.new_flow(prog) and s.form_enabled
                 and prog.get("form") not in ("received", "refused", "skipped")
                 and int(prog.get("form_turns", 0)) < PHASE_TURN_LIMIT)
 
@@ -162,10 +190,17 @@ class Interviewer:
         nxt = {**cand, "progress": prog}
         return self._instruction(nxt, self.plan(nxt), first=False)
 
-    def _form_send_text(self) -> str:
+    def _form_send_text(self, online: bool = False) -> str:
         s = self.cfg.company.screening
         honest = (" Ma'lumotlar to'g'ri va haqqoniy bo'lishi kerakligini, ular suhbatda tekshirilishini bir gapda, "
                   "do'stona eslat." if s.honesty_check else "")
+        if online:
+            return ("Anketa ONLAYN to'ldiriladi: nomzodning shaxsiy havolasi SHU xabaringning oxiriga avtomatik qo'shiladi "
+                    "(havolani o'zing yozma va uydirma). Nomzoddan havolani ochib, savollarga birma-bir javob berishini va "
+                    "oxirida «Anketani yuborish» tugmasini bosishini so'ra; javoblar avtomatik saqlanishini, telefonda "
+                    "10–15 daqiqa olishini ayt. Nima uchun kerakligini samimiy, chiroyli tushuntir. Ma'no shu: \""
+                    + s.form_message.strip() + "\"." + honest + discipline.ask_text(self.cfg, "form")
+                    + " Bu xabarda boshqa savol berma.")
         return ("Ishga qabul anketasi fayli SHU xabaringdan keyin avtomatik ilova qilinadi (o'zing fayl yubora olmaysan, "
                 "havola berma). Nomzoddan anketani to'ldirib, fayl yoki aniq rasm ko'rinishida yuborishini so'ra va "
                 f"nima uchun kerakligini samimiy, chiroyli tushuntir. Ma'no shu: \"{s.form_message.strip()}\"."
@@ -198,7 +233,8 @@ class Interviewer:
                 pass   # vakansiya aniqlangach — darhol birlamchi savollar (pastdagi umumiy ko'rsatma)
             elif self.form_due(prog, str(cand.get("channel") or "")):
                 return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, vakansiyani "
-                              "1–2 gapda tanishtir va anketa bosqichini boshla: " + self._form_send_text())
+                              "1–2 gapda tanishtir va anketa bosqichini boshla: "
+                              + self._form_send_text(self.online_ok(str(cand.get("channel") or ""))))
             elif self.ext_pending(prog):
                 return ask + ("Agar nomzod xabaridan vakansiya allaqachon aniq bo'lsa — vacancy ni belgila, "
                               "vakansiyani 1–2 gapda tanishtir va keyingi qadamni bajar: "
@@ -211,8 +247,19 @@ class Interviewer:
                 head = (f"Birinchi javobing — avval qisqa salomlash va tanishtirish: \"{self.greeting}\". "
                         if first else "")
                 step = "Endi anketa bosqichi. " if self.filters_first() else "Vakansiya aniqlandi. Endi anketa bosqichi. "
-                return head + step + self._form_send_text()
+                return head + step + self._form_send_text(self.online_ok(str(cand.get("channel") or "")))
             nxt = self._next_after(cand, form="received")
+            if prog.get("form_mode") == "online":
+                link = self.form_link(cand["id"]) if cand.get("id") is not None else ""
+                return ("Nomzodga onlayn anketa havolasi berilgan" + (f" ({link})" if link else "") + ". Nomzod anketani "
+                        "yuborsa, tizim buni o'zi qayd etadi va sen bu haqda alohida xabar olasan. Shuning uchun "
+                        "form_status=received QO'YMA — faqat nomzod anketani qog'ozda to'ldirib, fayl yoki rasm yuborgan "
+                        "bo'lsa qo'y (shunda qisqa minnatdorchilik bildir va SHU xabarda keyingi qadamni bajar: " + nxt + "). "
+                        "Nomzod «to'ldirdim» desa-yu, tizimda hali qayd yo'q — havoladagi oxirgi sahifada «Anketani "
+                        "yuborish» tugmasini bosishini muloyim so'ra. Havola ochilmasa yoki savol bo'lsa — qisqa yordam ber "
+                        "(havolani aynan shu ko'rinishda qayta berishing mumkin). Anketani to'ldirishdan aniq bosh tortsa — "
+                        "majburlama: form_status=refused, hr_note ga yoz va keyingi qadamga o't. Anketadagi shaxsiy "
+                        "ma'lumotlarni (millati, sog'lig'i, sudlanganlik, oila a'zolari) muhokama qilma va facts ga yozma.")
             return ("Nomzoddan to'ldirilgan anketani kutyapmiz (anketa fayli unga avval yuborilgan). Oxirgi xabar(lar)da "
                     "to'ldirilgan anketa bo'lsa (fayl yoki rasm, yoki barcha bandlarga matnli javob) — form_status="
                     "received, qisqa minnatdorchilik bildir va SHU xabarning o'zida keyingi qadamni bajar: " + nxt +
@@ -435,7 +482,7 @@ class Interviewer:
 
         # Suhbat — tezkor "chat" modelida (Sozlamalar → AI): nomzod javobni soniyalarda oladi va arzon.
         # Yakuniy baholash baribir asosiy (kuchliroq) modelda bo'ladi (evaluator).
-        turn = await self.llm.parse(system=self.system, messages=messages, schema=InterviewTurn,
+        turn = await self.llm.parse(system=self.active_system(cand.get("channel")), messages=messages, schema=InterviewTurn,
                                     purpose="interview", effort="medium", max_tokens=6000,
                                     fast=True, hedge=15.0)
         return self.apply(cand, plan, turn, custom=bool(next_step), verify=verify)
@@ -496,11 +543,14 @@ class Interviewer:
         prog["test_asked"] = asked + newly
 
         # 2.4.0 tartibi: anketa, onlayn testlar, mavzudan chetga chiqish
-        attach, alert = None, ""
+        attach, alert, link_text = None, "", ""
         s = self.cfg.company.screening
         replied = bool(turn.reply.strip())
         if self.new_flow(prog):
             prog["flow2"] = True
+        if turn.form_status == "received" and prog.get("form_mode") == "online" and prog.get("form") == "sent" \
+                and not self._paper_form(cid):
+            turn.form_status = "none"   # 3.6.0: onlayn anketani tizim o'zi qayd etadi — AI "to'ldirdim" so'ziga ishonmaydi
         if turn.form_status in ("received", "refused") and prog.get("form") != "received":
             prog["form"] = turn.form_status
             self.db.log(cid, "form_" + turn.form_status, "")
@@ -543,14 +593,21 @@ class Interviewer:
             form_step = plan.phase == "form" or ((ext_done or screen_to_form) and turn.status == "continue")
         else:
             form_step = plan.phase == "form" or (plan.phase == "identify" and vac is not None)
-        send_form = (not custom and replied and turn.status == "continue" and self.form_file is not None and prog.get("form") is None
+        chan = str(cand.get("channel") or "")
+        send_form = (not custom and replied and turn.status == "continue" and self.form_ready(chan) and prog.get("form") is None
                      and form_step and self.form_due(prog, str(cand.get("channel") or "")))
         opened: set[str] = set()
         if send_form:
-            prog["form"] = "sent"
+            link = self.form_link(cid, prog) if self.online_ok(chan) else ""
+            if link:
+                prog["form_mode"] = "online"
+                link_text = anketa.link_line(turn.language, link)
+            else:
+                prog["form_mode"] = "file"
+                attach = self.form_file
+            prog["form"] = "sent" if (link or attach is not None) else None
             prog["form_sent_at"] = now_iso()
-            attach = self.form_file
-            if discipline.open_item(prog, "form", self.cfg, agreed=turn.deadline_until, reason=turn.deadline_reason):
+            if prog["form"] and discipline.open_item(prog, "form", self.cfg, agreed=turn.deadline_until, reason=turn.deadline_reason):
                 opened.add("form")
         if not custom and replied and s.tests_enabled and s.tests and prog.get("flow2"):
             if plan.phase == "ext_tests":
@@ -642,7 +699,10 @@ class Interviewer:
         if status == "continue" and not finished and stage in ("screening", "testing") \
                 and self.plan(updated).phase == "closing":
             finished = True
-        return TurnResult(reply=turn.reply.strip(), status=status, stage=stage, finished=finished, turn=turn,
+        reply = turn.reply.strip()
+        if link_text and reply:
+            reply += "\n\n" + link_text   # 3.6.0: havola AI matniga emas, tizimga bog'liq — doim to'g'ri va to'liq
+        return TurnResult(reply=reply, status=status, stage=stage, finished=finished, turn=turn,
                           attach=attach, alert=alert)
 
     # ----------------------------------------------------------- maxsus holat

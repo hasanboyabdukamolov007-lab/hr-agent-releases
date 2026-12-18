@@ -38,7 +38,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name, key_off_setting, provider_key_source, read_provider_key)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import agents_api, billing_api, channels_api, connectors_api, contacts_api, help_api, phone_api, skills_api, ustoz_api
+from . import agents_api, anketa_api, billing_api, channels_api, connectors_api, contacts_api, help_api, phone_api, skills_api, ustoz_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -301,6 +301,9 @@ class ScreeningIn(BaseModel):
     head_hr_name: str | None = None
     head_hr_contact: str | None = None
     interview_reminder: bool | None = None
+    # 3.6.0: onlayn anketa
+    form_mode: str | None = None
+    form_sections_off: list[str] | None = Field(default=None, max_length=20)
 
 
 class FormUploadIn(BaseModel):
@@ -929,7 +932,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         v = rec.cfg.vacancy(c.get("vacancy"))
         crit = {k.id: {"title": k.title, "weight": k.weight} for k in v.criteria} if v else {}
         return {"candidate": {**_row(c), "profile": c.get("profile") or {}, "source_text": c.get("source_text"),
-                              "interview_at": c.get("interview_at"), "language": c.get("language")},
+                              "interview_at": c.get("interview_at"), "language": c.get("language"),
+                              "form_mode": (c.get("progress") or {}).get("form_mode") or "",
+                              "form_link": bool((c.get("progress") or {}).get("form_token"))},
                 "vacancy_title": v.title if v else None, "criteria": crit,
                 "evaluation": rec.db.latest_evaluation(cid),
                 "messages": [m for m in rec.db.get_messages(cid) if m["role"] != "note"][-200:],
@@ -1242,6 +1247,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                           workspaces=list_workspaces)
     phone_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
                        workspaces=list_workspaces)
+    anketa_api.register(app, agent_of=agent_of, admin_only=admin_only, runtime_get=rt.get,
+                        workspaces=list_workspaces)
     help_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
     billing_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
     ustoz_api.register(app, agent_of=agent_of, admin_only=admin_only)
@@ -2039,8 +2046,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         rec = agent.rec
         s = rec.cfg.company.screening
         fp = screening.form_path(rec.cfg, rec.settings.config_dir)
+        from .. import anketa as _ank
         return {**s.model_dump(mode="json"),
                 "form": {"name": fp.name, "size": fp.stat().st_size} if fp else None,
+                "anketa_sections": [{"id": x["id"], "title": _ank.tr(x["title"], "uz"),
+                                     "required": x["id"] in _ank.REQUIRED_SECTIONS} for x in _ank.sections()],
+                "anketa_online": bool(rec.form_online()) if s.form_mode == "online" else False,
+                "public_url": bool(TUNNEL.public_base()),
                 "stage_choices": list(screening.REMINDER_STAGE_CHOICES),
                 "live_calls": bool(live_settings(agent.workspace).get("live_calls")),
                 "vacancies": [{"slug": v.slug, "title": v.title, "status": v.status,
@@ -2069,6 +2081,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             raise HTTPException(400, "bad_points")
         if body.late_penalty is not None and not 0 <= body.late_penalty <= 20:
             raise HTTPException(400, "bad_points")
+        if body.form_mode is not None and body.form_mode not in ("online", "file"):
+            raise HTTPException(400, "bad_request")
+        sections_off = None
+        if body.form_sections_off is not None:
+            from .. import anketa as _ank
+            valid = {x["id"] for x in _ank.sections()} - _ank.REQUIRED_SECTIONS
+            sections_off = [x for x in dict.fromkeys(body.form_sections_off) if x in valid]
         head_contact = None
         if body.head_hr_contact is not None:
             head_contact = body.head_hr_contact.strip()
@@ -2109,7 +2128,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             for k in ("text_first", "form_enabled", "tests_enabled", "reminder_call", "ignore_unsuitable",
                       "incoming_calls", "order", "reminder_after_hours", "offtopic_limit", "deadlines",
                       "deadline_hours", "deadline_max_days", "punctual_bonus", "late_penalty", "honesty_check",
-                      "interview_reminder"):
+                      "interview_reminder", "form_mode"):
                 val = getattr(body, k)
                 if val is not None:
                     setattr(s, k, val)
@@ -2121,6 +2140,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 s.head_hr_contact = head_contact
             if tests is not None:
                 s.tests = tests
+            if sections_off is not None:
+                s.form_sections_off = sections_off
             if body.reminder_stages is not None:
                 s.reminder_stages = [x for x in screening.REMINDER_STAGE_CHOICES if x in body.reminder_stages]
             for slug, flt in filters.items():
