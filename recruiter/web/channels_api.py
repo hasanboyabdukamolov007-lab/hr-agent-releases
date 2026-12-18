@@ -65,6 +65,16 @@ def is_public(request: Request) -> bool:
     return bool(own) and host == own
 
 
+LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def same_pc(request: Request) -> bool:
+    """3.9.2: panel dastur o'rnatilgan kompyuterning o'zida ochilganmi (127.0.0.1, tunnel emas).
+    Faqat shunda server shu kompyuterda ilova/brauzer ochishi mumkin."""
+    host = request.client.host if request.client else ""
+    return host in LOOPBACK and not is_public(request)
+
+
 def public_allowed(path: str) -> bool:
     return path.startswith(PUBLIC_PREFIXES)
 

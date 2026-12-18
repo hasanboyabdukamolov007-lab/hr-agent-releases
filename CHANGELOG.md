@@ -2,6 +2,17 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.9.2 — Prompt tugmasi kompyuterdagi AI ilovasini ochadi
+
+- «Claude'da ochish» va «ChatGPT'da ochish» endi avval kompyuterga o'rnatilgan ilovani ochadi, prompt yozish maydonida turadi:
+  - Claude Desktop — rasmiy `claude://claude.ai/new?q=...` havolasi (Anthropic yordam maqolasi «Open Claude Desktop with a link»: Windows, macOS, Linux; matn ~14 000 belgigacha; o'zi yubormaydi).
+  - ChatGPT ilovasi — rasmiy `codex://threads/new?prompt=...` havolasi (OpenAI: ChatGPT desktop app → Commands; maydonni to'ldiradi, yubormaydi).
+- Gemini Windows ilovasiga havola orqali matn berib bo'lmaydi: matn nusxalanadi, oynada «Alt+Space → Ctrl+V → Enter» va «Brauzerda ochish» tugmasi chiqadi.
+- Ilova topilmasa — brauzerda ochiladi va bu ochiq aytiladi («ilova topilmadi, brauzer oynasiga qarang»).
+- Har safar aniq oyna chiqadi: nima ochildi va qaysi tugmani bosish kerak (tekshiring → Enter, yoki Ctrl+V → Enter).
+- Panel shu kompyuterda ochilgan bo'lsa, ilovani dastur o'zi ochadi; internet (tunnel) orqali kirilganda dastur hech narsa ochmaydi, oynada «ilovada ochish» va «brauzerda ochish» havolalari bo'ladi.
+- Hech narsa o'zi yuborilmaydi: Enter/«Yuborish»ni foydalanuvchi bosadi.
+
 ## 3.9.1 — Dizayner maketni mijozga o'zi yuboradi
 
 - Dizayner agent maket tayyorlagach, «Tasdiqlash» da ruxsat bersangiz, panelda «Maketni mijozga yuborish» oynasi ochiladi:

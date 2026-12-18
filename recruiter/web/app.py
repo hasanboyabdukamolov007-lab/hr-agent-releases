@@ -1652,18 +1652,20 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"voice_mode": agent.rec.cfg.company.voice.owner}
 
     @app.post("/api/claude-prompts/{pid}/handoff")
-    def claude_prompt_handoff(pid: int, body: dict, user: dict = Depends(current_user),
+    def claude_prompt_handoff(pid: int, body: dict, request: Request, user: dict = Depends(current_user),
                               agent: Agent = Depends(agent_of)) -> dict:
-        """3.4.0: agent yozgan promptni ChatGPT/Claude'da ochish havolasi (prompt maydonga yozilgan, Enter — sizda)."""
+        """3.4.0: agent yozgan promptni ChatGPT/Claude'da ochish (prompt maydonga yozilgan, Enter — sizda).
+        3.9.2: shu kompyuterda ilova bo'lsa — ilovaning o'zi ochiladi (open=true)."""
         from .. import claude_bridge
-        from ..skillpacks.handoff import TARGETS, handoff
+        from ..skillpacks.handoff import TARGETS
         target = str(body.get("target") or "")
         if target not in TARGETS:
             raise HTTPException(400, "bad_target")
         row = claude_bridge.queue(agent.rec.db).get(pid)
         if not row or row["created_by"] != panelchat.owner_key(user["id"]):   # faqat o'z suhbatidagi prompt
             raise HTTPException(404, "not_found")
-        return {**handoff(target, row["prompt"]), "prompt": row["prompt"]}
+        return skills_api.handoff_reply(request, target, row["prompt"], open_now=bool(body.get("open")),
+                                        where=str(body.get("where") or "auto")[:10])
 
     @app.delete("/api/chat")
     def chat_clear(user: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:

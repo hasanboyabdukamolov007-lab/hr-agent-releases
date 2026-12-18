@@ -2963,17 +2963,89 @@ function bindHandoff(root, run) {
   $$("[data-ho]", root).forEach((b) => b.onclick = (e) => handoffOpen(e.currentTarget, `/api/skill-runs/${run.id}/handoff`, b.dataset.ho));
 }
 // 3.4.0: umumiy — promptni ChatGPT/Claude'da maydonga yozilgan holda ochadi (Enter'ni foydalanuvchi bosadi)
+// 3.9.2: avval kompyuterdagi ilova (Claude Desktop, ChatGPT ilovasi). Panel shu kompyuterda bo'lsa ilovani server
+// ochadi; ilova yo'q bo'lsa — brauzer. Har safar aniq oyna chiqadi: nima ochildi va qaysi tugmani bosish kerak.
+// Hech narsa o'zi yuborilmaydi: Enter/«Yuborish» — foydalanuvchida.
+async function copyPrompt(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { return false; }
+}
 async function handoffOpen(btn, path, target) {
-    const w = window.open("about:blank", "_blank");   // brauzer bloklamasligi uchun oyna bosish paytida ochiladi
-    const r = await act(btn, () => api(path, {body: {target}}));
-    if (!r) { if (w) w.close(); return; }
-    if (r.copy) {
-      let ok = false;
-      try { await navigator.clipboard.writeText(r.prompt); ok = true; } catch (err) { ok = false; }
-      toast(ok ? t("sk.copied_paste", {name: r.name}) : t("sk.copy_failed"), ok ? "ok" : "bad");
-      if (!ok) skPromptBox(r.prompt);
-    } else toast(t("sk.opened_send", {name: r.name}), "ok");
-    if (w) { w.opener = null; w.location.href = r.url; } else window.open(r.url, "_blank", "noopener");
+  const r = await act(btn, () => api(path, {body: {target}}));
+  if (!r) return;
+  const app = r.app || {};
+  if (!r.local) return handoffRemote(path, r);
+  if (!app.url) {                       // Gemini: havola orqali prompt berib bo'lmaydi — nusxa + Alt+Space
+    const ok = await copyPrompt(r.prompt);
+    return handoffNotice(path, r, {mode: "hint", copied: ok});
+  }
+  const viaApp = r.installed === true;
+  const needCopy = viaApp ? app.copy : r.copy;
+  const copied = needCopy ? await copyPrompt(r.prompt) : null;
+  const o = await act(btn, () => api(path, {body: {target, open: true, where: viaApp ? "app" : "browser"}}));
+  if (!o) return;
+  if (o.opened === "app") return handoffNotice(path, r, {mode: "app", copied});
+  if (viaApp) {                         // ilova topildi-yu, ochilmadi — brauzerga o'tamiz
+    const ok2 = r.copy && copied === null ? await copyPrompt(r.prompt) : copied;
+    const b = await act(btn, () => api(path, {body: {target, open: true, where: "browser"}}));
+    if (b && b.opened === "browser") return handoffNotice(path, r, {mode: "browser", why: "app_failed", copied: r.copy ? ok2 : null});
+    return handoffRemote(path, r, true);
+  }
+  if (o.opened === "browser") return handoffNotice(path, r, {mode: "browser", why: r.installed === false ? "no_app" : "unknown", copied});
+  return handoffRemote(path, r, true);
+}
+function hoSteps(list) {
+  return `<ol class="ho-steps">${list.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>`;
+}
+function hoPromptBox(prompt, copied) {
+  if (copied !== false) return "";
+  return `<div class="notice bad small">${esc(t("sk.copy_failed"))}</div><textarea class="input" rows="6" readonly id="ho-p">${esc(prompt)}</textarea>`;
+}
+function handoffNotice(path, r, {mode, why = "", copied = null}) {
+  const app = r.app || {}, an = app.name || r.name;
+  let title, lead, steps;
+  const paste = copied === null ? [] : [t("ho.step_paste")];
+  if (mode === "app") {
+    title = t("ho.app_opened", {app: an});
+    lead = copied === null ? t("ho.lead_prefilled") : t("ho.lead_copied");
+    steps = copied === null ? [t("ho.step_check"), t("ho.step_enter")] : [...paste, t("ho.step_enter")];
+  } else if (mode === "browser") {
+    title = t("ho.browser_opened", {name: r.name});
+    lead = t(why === "no_app" ? "ho.no_app" : why === "app_failed" ? "ho.app_failed" : "ho.unknown_app", {app: an});
+    steps = copied === null ? [t("ho.step_check"), t("ho.step_enter")] : [...paste, t("ho.step_enter")];
+  } else {
+    title = t("ho.hint_title", {app: an});
+    lead = copied === false ? "" : t("ho.lead_hint");
+    steps = [t("ho.step_alt_space", {app: an}), t("ho.step_paste"), t("ho.step_enter")];
+  }
+  const back = mode === "browser" ? "" : `<button class="btn" data-ho-browser>${ic15("eye")} ${esc(t("ho.open_browser"))}</button>`;
+  const m = modal(esc(title), `<div class="col gap">
+      ${lead ? `<p class="ho-lead">${esc(lead)}</p>` : ""}${hoSteps(steps)}${hoPromptBox(r.prompt, copied)}
+      <p class="hint small">${esc(t("ho.never_sends"))}</p></div>`,
+    `${back}<button class="btn primary" data-close>${esc(t("ho.got_it"))}</button>`, "ho-modal");
+  const ta = $("#ho-p", m); if (ta) { ta.focus(); ta.select(); }
+  const bb = $("[data-ho-browser]", m);
+  if (bb) bb.onclick = async () => {
+    const ok = r.copy ? await copyPrompt(r.prompt) : null;
+    const b = await act(bb, () => api(path, {body: {target: r.target, open: true, where: "browser"}}));
+    if (b && b.opened === "browser") handoffNotice(path, r, {mode: "browser", why: mode === "app" ? "app_failed" : "unknown", copied: r.copy ? ok : null});
+    else handoffRemote(path, r, true);
+  };
+}
+// Internet orqali kirilgan (yoki server hech narsa ocholmagan): foydalanuvchi o'z kompyuterida bosadigan havolalar
+async function handoffRemote(path, r, failed = false) {
+  const app = r.app || {}, an = app.name || r.name;
+  const copied = (r.copy || app.copy || !app.url) ? await copyPrompt(r.prompt) : null;
+  const steps = [];
+  if (copied) steps.push(t("ho.step_paste"));
+  steps.push(t("ho.step_enter"));
+  const appBtn = app.url ? `<a class="btn primary" href="${esc(app.url)}" data-ho-app>${ic15("send")} ${esc(t("ho.open_app", {app: an}))}</a>` : "";
+  const webBtn = `<a class="btn${app.url ? "" : " primary"}" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${ic15("eye")} ${esc(t("ho.open_browser"))}</a>`;
+  const m = modal(esc(t("ho.remote_title", {name: r.name})), `<div class="col gap">
+      <p class="ho-lead">${esc(failed ? t("ho.open_failed") : t(app.url ? "ho.remote_hint" : "ho.remote_hint_noapp", {app: an}))}</p>
+      ${hoSteps(steps)}${hoPromptBox(r.prompt, copied)}
+      <p class="hint small">${esc(t("ho.never_sends"))}</p></div>`,
+    `${webBtn}${appBtn}`, "ho-modal");
+  const ta = $("#ho-p", m); if (ta) { ta.focus(); ta.select(); }
 }
 function skPromptBox(prompt) {
   const m = modal(t("sk.prompt"), `<textarea class="input" rows="12" readonly id="skp">${esc(prompt)}</textarea>`, `<button class="btn primary" data-close>${t("common.close")}</button>`, "wide");

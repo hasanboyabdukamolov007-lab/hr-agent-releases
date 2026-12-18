@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..roles import RoleError, slugify
 from ..skillpacks import SkillError, unpack_zip
+from ..skillpacks import handoff as handoff_mod
 from ..skillpacks.handoff import TARGETS, handoff, targets
 from ..skillpacks.imagecheck import ImageCheckError, Target, check_image
 from ..skillpacks.plugins import EXT, PluginError, export_plugin, import_plugin
@@ -51,6 +52,28 @@ class RunIn(BaseModel):
 
 class HandoffIn(BaseModel):
     target: str
+    open: bool = False                                  # 3.9.2: shu kompyuterda ilovani/brauzerni server ochsin
+    where: str = Field(default="auto", max_length=10)   # auto | app | browser
+
+
+def handoff_reply(request: Request, target: str, prompt: str, *, open_now: bool = False, where: str = "auto") -> dict:
+    """3.9.2: prompt uzatish javobi — ikkala endpoint uchun bitta.
+
+    local=True — panel shu kompyuterda: `installed` ilova bor-yo'qligini aytadi, open=True bo'lsa server ilovani
+    (bo'lmasa brauzerni) ochadi va `opened` qaytaradi. Internet orqali kirilganda server hech narsa ochmaydi.
+    Hech narsa yuborilmaydi: Enter/«Yuborish» — foydalanuvchida.
+    """
+    from .channels_api import same_pc
+    out = {**handoff(target, prompt), "prompt": prompt, "local": same_pc(request)}
+    out["installed"] = handoff_mod.installed(target) if out["local"] else None
+    out["opened"] = None
+    if open_now:
+        if not out["local"]:
+            raise HTTPException(403, "not_local")
+        if where not in ("auto", "app", "browser"):
+            raise HTTPException(400, "bad_request")
+        out["opened"] = handoff_mod.open_on_pc(target, prompt, where)
+    return out
 
 
 class PluginExportIn(BaseModel):
@@ -326,15 +349,15 @@ def register(app: FastAPI, *, agent_of: Callable, current_user: Callable, admin_
         return FileResponse(p, filename=p.name.split("-", 1)[-1])
 
     @app.post("/api/skill-runs/{run_id}/handoff")
-    def run_handoff(run_id: int, body: HandoffIn, agent=Depends(agent_of)) -> dict:
+    def run_handoff(run_id: int, body: HandoffIn, request: Request, agent=Depends(agent_of)) -> dict:
         run = run_or_404(agent, run_id)
         if body.target not in TARGETS:
             raise HTTPException(400, "bad_target")
         if not run.get("prompt"):
             raise HTTPException(400, "no_prompt")
-        out = handoff(body.target, run["prompt"])
+        out = handoff_reply(request, body.target, run["prompt"], open_now=body.open, where=body.where)
         agent.rec.skillpacks_runs.update(run_id, external=body.target)
-        return {**out, "prompt": run["prompt"]}
+        return out
 
     @app.delete("/api/skill-runs/{run_id}")
     def run_delete(run_id: int, agent=Depends(agent_of)) -> dict:
