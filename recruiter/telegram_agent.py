@@ -147,6 +147,8 @@ class TelegramAgent:
         self.client.add_event_handler(self.on_outgoing, events.NewMessage(outgoing=True))
         self.rec.senders["telegram"] = self.send_to_candidate
         self.rec.role_senders["telegram"] = self.send_role_message
+        self.rec.role_file_senders["telegram"] = self.send_role_file
+        self.rec.greet_resolver = self.resolve_contact    # 3.9.0: tabrik kontaktlarini topish
         self.rec.chat_cleaners["telegram"] = self.clear_chat
         self.rec.file_senders["telegram"] = self.send_file_to_candidate
         self.rec.voice_channels.add("telegram")
@@ -217,6 +219,30 @@ class TelegramAgent:
             self.head_hr, self.head_hr_id = ent, int(ent.id)
         except Exception as e:  # noqa: BLE001
             log.error("Bosh HR kontakti topilmadi: %s (%s) — Sozlamalar → Saralash'da tekshiring", ref, e)
+
+    async def resolve_contact(self, ref: str, name: str = "") -> tuple[int, str] | None:
+        """3.9.0: tabrik kontakti (@username, t.me havola, telefon yoki Telegram ID) → (ID, ko'rinadigan ism)."""
+        ref = (ref or "").strip()
+        if not ref:
+            return None
+        if ref.lstrip("-").isdigit() and len(ref.lstrip("-")) < 11:
+            ent = await self.client.get_entity(int(ref))
+        else:
+            from .callsched import parse_contact
+            kind, val = parse_contact(ref)
+            if kind == "username":
+                ent = await self.client.get_entity(val)
+            else:
+                res = await self.client(functions.contacts.ImportContactsRequest([types.InputPhoneContact(
+                    client_id=random.randrange(1 << 30), phone=val, first_name=(name or "Kontakt")[:60],
+                    last_name="")]))
+                if not res.users:
+                    return None
+                ent = res.users[0]
+        if getattr(ent, "bot", False) or not hasattr(ent, "first_name"):
+            return None                       # tabrik faqat odamga (guruh, kanal yoki botga emas)
+        shown = " ".join(x for x in (getattr(ent, "first_name", ""), getattr(ent, "last_name", "")) if x)
+        return int(ent.id), shown or name
 
     async def send_head_hr(self, text: str) -> bool:
         """Bosh HR'ga xabar (shablon matn). → yetkazildimi."""
@@ -305,6 +331,9 @@ class TelegramAgent:
             if chat is not None:                       # 2.8.0: mavjud rol suhbati (savdo, kotib …)
                 await self._on_role(event, sender, chat)
                 return
+        if cand is None and not rec.accepts_new():     # 3.9.0: faqat Tabrikchi — begonaga javob yo'q
+            log.info("Begona xabar (%s): agentda yangi suhbat oladigan rol yo'q — e'tiborsiz", sender.id)
+            return
         if cand is None and not await self._is_new_chat(event):
             log.info("Agentdan oldingi chat (%s) — e'tiborsiz qoldirildi (TG_HANDLE_EXISTING_CHATS=false)", sender.id)
             return
@@ -463,7 +492,7 @@ class TelegramAgent:
 
     async def _role_reply_later(self, chat_id: int, tg_chat_id: int) -> None:
         try:
-            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+            await asyncio.sleep(self.rec.reply_delay(role=True))
         except asyncio.CancelledError:
             return
         try:
@@ -489,7 +518,7 @@ class TelegramAgent:
 
     async def _reply_later(self, cid: int, chat_id: int) -> None:
         try:
-            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+            await asyncio.sleep(self.rec.reply_delay())
         except asyncio.CancelledError:
             return
         self._running.add(cid)
@@ -562,8 +591,7 @@ class TelegramAgent:
             note = await self._voice_note(ent, text)
             if note is not None:
                 return await self._deliver(cand, ent, text, note), True
-        t = self.rec.cfg.company.reply_timing
-        delay = min(t.typing_max_seconds, max(t.typing_min_seconds, len(text) / 25))
+        delay = self.rec.typing_delay(text)
         try:
             async with self.client.action(ent, "typing"):
                 await asyncio.sleep(delay)
@@ -619,8 +647,7 @@ class TelegramAgent:
     async def send_role_message(self, external_id: str, text: str) -> bool:
         """2.8.0: rol suhbatiga matn (savdo, kotib …). Yetkazildimi."""
         ent = await self.client.get_entity(int(external_id))
-        t = self.rec.cfg.company.reply_timing
-        delay = min(t.typing_max_seconds, max(t.typing_min_seconds, len(text) / 25))
+        delay = self.rec.typing_delay(text)
         try:
             async with self.client.action(ent, "typing"):
                 await asyncio.sleep(delay)
@@ -632,6 +659,31 @@ class TelegramAgent:
         except (errors.UserIsBlockedError, errors.InputUserDeactivatedError, errors.UserPrivacyRestrictedError):
             log.warning("Rol suhbati %s: xabar yetkazilmadi (bloklangan yoki o'chirilgan)", external_id)
             return False
+        self._sent.add((m.chat_id, m.id))
+        return True
+
+    async def send_role_file(self, external_id: str, path: Path, caption: str = "") -> bool:
+        """3.9.1: rol suhbatiga fayl (rahbar panelda tasdiqlagan maket). PNG/JPG rasm bo'lib, PDF hujjat bo'lib
+        boradi. Yetkazildimi."""
+        ent = await self.client.get_entity(int(external_id))
+        photo = Path(path).suffix.lower() in (".png", ".jpg", ".jpeg")
+        self._sending_until[ent.id] = time.time() + 30
+
+        async def go():
+            async with self.client.action(ent, "photo" if photo else "document"):
+                return await self.client.send_file(ent, str(path), caption=caption or None, force_document=not photo)
+
+        try:
+            m = await _with_retry(go)
+        except errors.FloodWaitError as e:
+            await asyncio.sleep(min(e.seconds + 1, 300))
+            m = await _with_retry(go)
+        except (errors.UserIsBlockedError, errors.InputUserDeactivatedError, errors.UserPrivacyRestrictedError):
+            log.warning("Rol suhbati %s: fayl yetkazilmadi (bloklangan yoki o'chirilgan)", external_id)
+            return False
+        except errors.PhotoInvalidDimensionsError:   # juda cho'zinchoq rasm — hujjat bo'lib ketadi
+            m = await _with_retry(lambda: self.client.send_file(ent, str(path), caption=caption or None,
+                                                                force_document=True))
         self._sent.add((m.chat_id, m.id))
         return True
 

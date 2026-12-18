@@ -174,6 +174,7 @@ const IC = {
   inbox: '<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
   book: '<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H11v17H5.5A1.5 1.5 0 0 1 4 18.5zM20 4.5A1.5 1.5 0 0 0 18.5 3H13v17h5.5a1.5 1.5 0 0 0 1.5-1.5z"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5"/>',
+  gift: '<path d="M20 12v9H4v-9M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
 
@@ -332,11 +333,11 @@ function renderAuth() {
 
 // ------------------------------------------------------------------ qobiq
 const PAGES = [
-  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["contacts", "user", "nav.contacts"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
+  ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["contacts", "user", "nav.contacts"], ["greet", "gift", "nav.greet"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
   ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"], ["ustoz", "check", "nav.ustoz"], ["help", "book", "nav.help"],
 ];
 // 3.3.0: bo'limlar guruhlangan — har guruhning o'z rangi (bosmaxona CMYK bo'yoqlari)
-const NAV_GROUPS = [["ish", ["home", "chat", "tasks", "approvals"]], ["odam", ["candidates", "contacts", "inbox", "calls"]],
+const NAV_GROUPS = [["ish", ["home", "chat", "tasks", "approvals"]], ["odam", ["candidates", "contacts", "greet", "inbox", "calls"]],
   ["sozla", ["vacancies", "roles", "skills", "settings"]], ["yordam", ["ustoz", "help"]]];
 const secOf = (page) => (NAV_GROUPS.find((g) => g[1].includes(page)) || NAV_GROUPS[0])[0];
 function navHtml() {
@@ -426,7 +427,7 @@ function route() {
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" || page === "contacts" ? " flush" : "");
   if (page !== "chat") recStop(false);
-  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings, help: pageHelp, ustoz: pageUstoz, contacts: pageContacts})[page]();
+  ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings, help: pageHelp, ustoz: pageUstoz, contacts: pageContacts, greet: pageGreet})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -2962,7 +2963,7 @@ function bindHandoff(root, run) {
   $$("[data-ho]", root).forEach((b) => b.onclick = (e) => handoffOpen(e.currentTarget, `/api/skill-runs/${run.id}/handoff`, b.dataset.ho));
 }
 // 3.4.0: umumiy — promptni ChatGPT/Claude'da maydonga yozilgan holda ochadi (Enter'ni foydalanuvchi bosadi)
-// 3.8.5: avval kompyuterdagi ilova (Claude Desktop, ChatGPT ilovasi). Panel shu kompyuterda bo'lsa ilovani server
+// 3.9.2: avval kompyuterdagi ilova (Claude Desktop, ChatGPT ilovasi). Panel shu kompyuterda bo'lsa ilovani server
 // ochadi; ilova yo'q bo'lsa — brauzer. Har safar aniq oyna chiqadi: nima ochildi va qaysi tugmani bosish kerak.
 // Hech narsa o'zi yuborilmaydi: Enter/«Yuborish» — foydalanuvchida.
 async function copyPrompt(text) {
@@ -3204,7 +3205,7 @@ async function connectorsTab() {
     <div class="card"><div class="card-h"><h2 class="grow">${t("cn.mine")}</h2><span class="faint small">${D.connectors.length}</span></div>
       <div class="card-b col gap">${D.connectors.map(connRow).join("") || `<div class="empty">${t("cn.none")}</div>`}</div></div>
     <div><h3 class="sk-h">${t("cn.templates")}</h3><div class="vacs roles-grid">${D.templates.map(tplCard).join("")}</div></div>
-    ${recent.calls.filter((c) => c.status !== "pending").length ? `<details class="more card"><summary class="card-b">${t("cn.history")}</summary><div class="card-b cost-rows">${recent.calls.filter((c) => c.status !== "pending").slice(0, 30).map((c) => `<div class="cost-row small"><span class="grow">№${c.id} · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code> · ${esc(skRole(c.role))}</span><span class="badge ${{done: "ok", failed: "bad", denied: "warn", expired: ""}[c.status] || ""}">${t("cn.st_" + c.status)}</span></div>`).join("")}</div></details>` : ""}
+    ${recent.calls.filter((c) => c.status !== "pending").length ? `<details class="more card"><summary class="card-b">${t("cn.history")}</summary><div class="card-b cost-rows">${recent.calls.filter((c) => c.status !== "pending").slice(0, 30).map((c) => `<div class="cost-row small"><span class="grow">№${c.id} · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code> · ${esc(skRole(c.role))}</span><span class="badge ${{done: "ok", failed: "bad", denied: "warn", expired: ""}[c.status] || ""}">${t("cn.st_" + c.status)}</span>${c.deliver ? `<button class="btn sm" data-ds="${c.id}">${ic15("send")} ${t("ds.open")}</button>` : ""}</div>`).join("")}</div></details>` : ""}
   </div>`;
   $$("[data-add]").forEach((b) => b.onclick = () => connForm(D.templates.find((x) => x.slug === b.dataset.add)));
   $$("[data-call]").forEach((b) => b.onclick = async (e) => {
@@ -3213,6 +3214,8 @@ async function connectorsTab() {
     const r = await act(e.currentTarget, () => api(`/api/connector-calls/${id}/${how}`, {body: {}}));
     if (r) {
       toast(t(how === "approve" ? (r.status === "done" ? "cn.approved" : "cn.approved_fail") : "cn.denied"), r.status === "failed" ? "bad" : "ok");
+      // 3.9.1: tayyor maket — darhol ko'rib, mijozga agentning o'z kanalidan yuborish oynasi
+      if (how === "approve" && r.deliver) { connectorsTab(); designSendModal(r.call_id || +id, r.text || ""); return; }
       // 3.4.0: Kompyuter asboblari natijasi (maket papkasi, fayllar) darhol ko'rinadi
       if (how === "approve" && r.text && /^(design_create|run_script|list_apps|open_file)$/.test(r.tool || "")) {
         modal(t("cn.result"), `<pre class="cn-args">${esc(r.text)}</pre>`, `<button class="btn primary" data-close>${t("common.close")}</button>`);
@@ -3220,6 +3223,7 @@ async function connectorsTab() {
       connectorsTab();
     }
   });
+  $$("[data-ds]").forEach((b) => b.onclick = () => designSendModal(+b.dataset.ds));
   $$(".cn-row").forEach((el) => connRowBind(el, D.connectors.find((c) => String(c.id) === el.dataset.id)));
   if (!S.cnMsg) {
     S.cnMsg = true;
@@ -3234,6 +3238,43 @@ function callRow(c) {
     <pre class="cn-args">${esc(JSON.stringify(c.args, null, 2).slice(0, 2000))}</pre>
     <div class="row"><button class="btn primary sm" data-call="${c.id}:approve">${t("cn.approve")}</button><button class="btn sm" data-call="${c.id}:deny">${t("cn.deny")}</button>
       <span class="hint small faint">${t("cn.pending_hint")}</span></div></div>`;
+}
+// ---- 3.9.1: Tayyor maketni ko'rish va rahbar bosganda agentning o'z kanalidan mijozga yuborish.
+// Agent o'zi hech narsa yubormaydi: fayl faqat shu oynadagi tugma bosilganda, maket so'ralgan suhbatga ketadi.
+const kbSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const dsChannel = (ch) => ch === "telegram" ? "Telegram" : (t("ib.k_" + ch) !== "ib.k_" + ch ? t("ib.k_" + ch) : ch);
+async function designSendModal(id, resultText = "", caption = null) {
+  let d;
+  try { d = await api(`/api/connector-calls/${id}/design?lang=${S.lang}`); }
+  catch (e) { if (e.status !== 401) toast(errText(e), "bad"); return; }
+  const to = d.to, ok = !!(to && to.can_send);
+  const src = (f) => `/api/connector-calls/${id}/design/file?name=${encodeURIComponent(f.name)}`;
+  const who = to ? (to.name || (to.username ? "@" + to.username : "—")) : "";
+  const fileCard = (f) => `<div class="ds-file${f.sent_at ? " sent" : ""}">
+      <a class="ds-prev" href="${src(f)}" target="_blank" rel="noopener" title="${t("ds.open_full")}">${f.kind === "image"
+        ? `<img src="${src(f)}" alt="${esc(f.name)}" loading="lazy">` : `<span class="ds-pdf">${icon("file")}<b>PDF</b></span>`}</a>
+      <div class="ds-meta"><b title="${esc(f.name)}">${esc(f.name)}</b><span class="faint small">${kbSize(f.size)}</span>
+        ${f.sent_at ? `<span class="badge ok">${t("ds.sent_at", {d: esc(fmtTime(f.sent_at))})}</span>` : ""}
+        ${f.too_big ? `<span class="small bad-t">${t("err.ds_too_big")}</span>` : ""}</div>
+      <button class="btn ${f.sent_at ? "" : "primary"} sm" data-send="${esc(f.name)}"${ok && !f.too_big ? "" : " disabled"}>${ic15("send")} ${t(f.sent_at ? "ds.again" : "ds.send")}</button></div>`;
+  const body = `<div class="col gap-lg">
+    ${to ? `<div class="ds-to">${icon("user").replace("<svg", '<svg width="18" height="18"')}<span class="grow">${t("ds.to", {name: `<b>${esc(who)}</b>`})}</span><span class="badge">${esc(dsChannel(to.channel))}</span></div>`
+      : `<div class="notice warn small">${t("err.ds_no_chat")}</div>`}
+    ${to && !ok ? `<div class="notice warn small">${t("err.ds_no_file_channel")}</div>` : ""}
+    ${d.files.length ? `<div class="ds-grid">${d.files.map(fileCard).join("")}</div>` : `<div class="notice small">${t("ds.no_files")}</div>`}
+    ${d.files.length ? `<label class="col"><span class="small">${t("ds.caption")}</span><textarea id="ds-cap" rows="3" maxlength="1000"></textarea></label>
+      <div class="hint small faint">${t("ds.hint")}</div>` : ""}
+    ${resultText ? `<details class="more"><summary class="small">${t("cn.result")}</summary><pre class="cn-args">${esc(resultText)}</pre></details>` : ""}</div>`;
+  const m = modal(t("ds.title"), body, `<button class="btn" data-close>${t("common.close")}</button>`, "wide ds-modal");
+  const cap = $("#ds-cap", m);
+  if (cap) cap.value = caption === null ? d.caption : caption;
+  $$("[data-send]", m).forEach((b) => b.onclick = async (e) => {
+    const name = b.dataset.send, again = !!b.closest(".ds-file.sent"), text = cap ? cap.value : "";
+    if (again && !(await confirmBox(t("ds.again_q", {name: esc(name), to: esc(who)}), t("ds.again")))) { designSendModal(id, resultText, text); return; }
+    const r = await act(again ? null : e.currentTarget, () => api(`/api/connector-calls/${id}/design/send`, {body: {name, caption: text, again}}));
+    if (r) { toast(t("ds.sent_ok", {name: who}), "ok"); designSendModal(id, resultText, text); }
+    else if (again) designSendModal(id, resultText, text);
+  });
 }
 function connRow(c) {
   const st = c.connected ? `<span class="badge ok">${t("cn.connected")}</span>` : `<span class="badge warn">${t("cn.not_connected")}</span>`;
@@ -5287,3 +5328,226 @@ async function ctDetail(key) {
 }
 
 boot();
+
+// ------------------------------------------------------------------ 3.9.0: Tabriklar (bayramlar va shaxsiy sanalar)
+const GR_LANGS = ["uz", "uz_cyrl", "ru", "en"];
+const GR_TONES = ["samimiy", "rasmiy", "dostona"];
+const grStatus = (s) => `<span class="badge ${({sent: "ok", approved: "ok", failed: "bad", draft: "warn", o_done: "ok", o_approved: "ok", o_calling: "ok", o_failed: "bad", o_new: "warn"})[s] || ""}">${t("gr.st_" + s)}</span>`;
+const grDay = (iso) => { const d = parseDate(iso + "T00:00:00"); return d ? d.toLocaleDateString(document.documentElement.lang || "uz", {day: "numeric", month: "long", weekday: "short"}) : iso; };
+async function pageGreet() {
+  S.grTab = S.grTab || "queue";
+  const c = $("#content");
+  c.innerHTML = `<div class="empty">${t("common.loading")}</div>`;
+  let d;
+  try { d = await api("/api/greet"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (S.page !== "greet") return;
+  S.gr = d;
+  const notes = [];
+  if (!d.enabled) notes.push(`<div class="notice warn row between"><span>${t("gr.role_off")}</span>${S.locked ? "" : `<button class="btn sm primary" id="gr-on">${t("gr.turn_on")}</button>`}</div>`);
+  if (!d.telegram) notes.push(`<div class="notice warn">${t("gr.no_tg")}</div>`);
+  if (d.paused) notes.push(`<div class="notice warn">${t("gr.paused")}</div>`);
+  const tabs = ["queue", "orders", "contacts", "holidays", "settings"];
+  c.innerHTML = `<div class="col gap-lg">
+    <div class="row between"><div><h1 style="margin:0">${t("nav.greet")}</h1><div class="small faint">${t("gr.lead")}</div></div></div>
+    ${notes.join("")}
+    <div class="seg" id="gr-tabs">${tabs.map((k) => `<button data-v="${k}" class="${S.grTab === k ? "on" : ""}">${t("gr.tab_" + k)}${k === "contacts" ? ` (${d.contacts.length})` : k === "orders" && d.orders.items.some((o) => o.status === "new") ? ` (${d.orders.items.filter((o) => o.status === "new").length})` : ""}</button>`).join("")}</div>
+    <div id="gr-body"></div></div>`;
+  $("#gr-on")?.addEventListener("click", (e) => act(e.currentTarget, async () => { await api("/api/roles/tabrikchi/enabled", {body: {enabled: true}}); pageGreet(); }, t("gr.turned_on")));
+  $$("#gr-tabs button").forEach((b) => b.onclick = () => { S.grTab = b.dataset.v; pageGreet(); });
+  ({queue: grQueue, orders: grOrders, contacts: grContacts, holidays: grHolidays, settings: grSettings})[S.grTab]($("#gr-body"), d);
+}
+function grQueue(box, d) {
+  const pending = d.sends.filter((s) => s.status === "draft").length;
+  const byDay = {};
+  for (const s of d.sends.slice().reverse()) (byDay[s.day] = byDay[s.day] || []).push(s);
+  const days = Object.keys(byDay).sort((a, b) => (a >= d.today) === (b >= d.today) ? (a >= d.today ? a.localeCompare(b) : b.localeCompare(a)) : (a >= d.today ? -1 : 1));
+  const up = d.upcoming.slice(0, 12);
+  box.innerHTML = `<div class="col gap-lg">
+    <div class="row"><button class="btn sm" id="gr-prep">${icon("refresh")}${t("gr.prepare")}</button>
+      ${pending ? `<button class="btn sm primary" id="gr-all">${icon("check")}${t("gr.approve_all", {n: pending})}</button>` : ""}
+      <span class="small faint grow">${t(d.settings.mode === "auto" ? "gr.mode_auto_hint" : "gr.mode_approve_hint", {h: esc(d.settings.hour)})}</span></div>
+    ${days.length ? days.map((day) => `<div class="card"><div class="card-h"><h2>${esc(grDay(day))}</h2>${day < d.today ? `<span class="badge">${t("gr.past")}</span>` : ""}</div>
+      <div class="card-b col">${byDay[day].map(grSendHtml).join("")}</div></div>`).join("") : `<div class="empty">${t(d.contacts.length ? "gr.queue_empty" : "gr.no_contacts")}</div>`}
+    <div class="card"><div class="card-h"><h2>${t("gr.upcoming")}</h2></div><div class="card-b">
+      ${up.length ? `<table class="t"><tbody>${up.map((u) => `<tr><td>${esc(grDay(u.day))}</td><td><b>${esc(u.title)}</b></td><td class="small faint" title="${esc(u.names.join(", "))}">${t("gr.people", {n: u.count})}</td></tr>`).join("")}</tbody></table>` : `<div class="small faint">${t("gr.upcoming_none")}</div>`}
+    </div></div></div>`;
+  $("#gr-prep").onclick = (e) => act(e.currentTarget, async () => { const r = await api("/api/greet/prepare", {body: {}}); toast(t("gr.prepared", {n: r.made}), "ok"); pageGreet(); });
+  $("#gr-all")?.addEventListener("click", (e) => act(e.currentTarget, async () => { await api("/api/greet/approve_all", {body: {}}); pageGreet(); }, t("gr.approved")));
+  $$("[data-gs]", box).forEach((b) => b.onclick = () => grSendAct(b));
+}
+function grSendHtml(s) {
+  const today = S.gr.today, open = s.status !== "sent" && s.status !== "skipped" && s.day >= today;
+  const btn = (a, label, cls = "") => `<button class="btn sm ${cls}" data-gs="${a}" data-id="${s.id}">${label}</button>`;
+  return `<div class="gr-send" style="border-top:1px solid var(--line-2);padding-top:10px">
+    <div class="row between"><div><b>${esc(s.contact_name)}</b> <span class="small faint">${esc(s.titles.join(" + "))}</span></div>
+      <div class="row">${s.source === "ai" ? `<span class="badge">AI</span>` : s.source === "template" ? `<span class="badge">${t("gr.src_template")}</span>` : ""}${grStatus(s.status)}</div></div>
+    <div style="white-space:pre-wrap;margin:8px 0">${esc(s.text)}</div>
+    ${s.error ? `<div class="small" style="color:var(--bad)">${esc(s.error)}</div>` : ""}
+    ${s.status === "sent" ? `<div class="small faint">${t("gr.sent_at", {t: esc(fmtTime(s.sent_at))})}</div>` : ""}
+    ${open ? `<div class="row">${s.status === "draft" ? btn("approve", t("gr.approve"), "primary") : ""}
+      ${s.day === today && s.status !== "draft" ? btn("send", t(s.status === "failed" ? "gr.retry" : "gr.send_now")) : ""}
+      ${btn("edit", t("gr.edit"), "ghost")}${btn("regen", t("gr.regen"), "ghost")}${btn("skip", t("gr.skip"), "ghost")}</div>` : ""}</div>`;
+}
+async function grSendAct(b) {
+  const id = +b.dataset.id, a = b.dataset.gs, s = S.gr.sends.find((x) => x.id === id);
+  if (a === "edit") {
+    const m = modal(t("gr.edit_title", {name: esc(s.contact_name)}), `<textarea class="input" id="gr-txt" rows="8">${esc(s.text)}</textarea>`,
+      `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="gr-save">${t("common.save")}</button>`);
+    $("#gr-save", m).onclick = (e) => act(e.currentTarget, async () => { await api(`/api/greet/sends/${id}`, {method: "PUT", body: {text: $("#gr-txt", m).value}}); closeModal(); pageGreet(); }, t("common.saved"));
+    return;
+  }
+  if (a === "send" && !(await confirmBox(t("gr.send_confirm", {name: esc(s.contact_name)}), t("gr.send_now")))) return;
+  await act(b, async () => { await api(`/api/greet/sends/${id}/${a}`, {body: {}}); pageGreet(); }, a === "send" ? t("gr.sent") : null);
+}
+function grContacts(box, d) {
+  box.innerHTML = `<div class="col gap-lg">
+    <div class="row"><button class="btn sm primary" id="gr-add">${icon("plus")}${t("gr.add")}</button><button class="btn sm" id="gr-imp">${icon("file")}${t("gr.import")}</button>
+      <span class="small faint grow">${t("gr.contacts_hint")}</span></div>
+    ${d.contacts.length ? `<div class="card"><div class="card-b"><table class="t"><thead><tr><th>${t("gr.f_name")}</th><th>Telegram</th><th>${t("gr.f_lang")}</th><th>${t("gr.f_relation")}</th><th>${t("gr.f_birthday")}</th><th></th></tr></thead><tbody>
+      ${d.contacts.map((x) => `<tr data-cid="${x.id}" style="cursor:pointer;${x.enabled ? "" : "opacity:.5"}"><td><b>${esc(x.name)}</b>${x.address ? `<div class="small faint">${esc(x.address)}</div>` : ""}</td>
+        <td class="small">${esc(x.telegram || "—")}</td><td>${esc(t("gr.lang_" + x.lang))}</td><td class="small">${esc(x.relation || "—")}</td><td class="small">${esc(x.birthday || "—")}</td>
+        <td>${x.enabled ? "" : `<span class="badge">${t("gr.off")}</span>`}</td></tr>`).join("")}</tbody></table></div></div>` : `<div class="empty">${t("gr.no_contacts")}</div>`}</div>`;
+  $("#gr-add").onclick = () => grContactModal(null);
+  $("#gr-imp").onclick = grImportModal;
+  $$("[data-cid]", box).forEach((r) => r.onclick = () => grContactModal(d.contacts.find((x) => x.id === +r.dataset.cid)));
+}
+function grContactModal(x) {
+  x = x || {lang: "uz", tone: "samimiy", gender: "", enabled: true, skip: []};
+  const fld = (id, label, v, ph = "") => `<label class="f">${label}<input class="input" id="${id}" value="${esc(v || "")}" placeholder="${esc(ph)}"></label>`;
+  const m = modal(x.id ? esc(x.name) : t("gr.add"), `<div class="grid2">
+      ${fld("gc-name", t("gr.f_name"), x.name)}${fld("gc-addr", t("gr.f_address"), x.address, t("gr.ph_address"))}
+      ${fld("gc-tg", "Telegram", x.telegram, t("gr.ph_tg"))}${fld("gc-rel", t("gr.f_relation"), x.relation, t("gr.ph_relation"))}
+      <label class="f">${t("gr.f_lang")}<select class="input" id="gc-lang">${GR_LANGS.map((l) => opt(l, t("gr.lang_" + l), l === x.lang)).join("")}</select></label>
+      <label class="f">${t("gr.f_tone")}<select class="input" id="gc-tone">${GR_TONES.map((l) => opt(l, t("gr.tone_" + l), l === x.tone)).join("")}</select></label>
+      <label class="f">${t("gr.f_gender")}<select class="input" id="gc-gen">${["", "f", "m"].map((g) => opt(g, t("gr.gen_" + (g || "none")), g === x.gender)).join("")}</select></label>
+      ${fld("gc-bd", t("gr.f_birthday"), x.birthday, t("gr.ph_date"))}
+      ${fld("gc-ws", t("gr.f_work_since"), x.work_since, "2020-09-01")}
+      <label class="row" style="align-self:end"><span class="switch"><input type="checkbox" id="gc-on" ${x.enabled ? "checked" : ""}><span></span></span>${t("gr.f_enabled")}</label></div>
+    <label class="f">${t("gr.f_note")}<textarea class="input" id="gc-note" rows="3" placeholder="${esc(t("gr.ph_note"))}">${esc(x.note || "")}</textarea></label>`,
+    `${x.id ? `<button class="btn bad ghost" id="gc-del">${t("common.delete")}</button>` : ""}<span class="grow"></span><button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="gc-save">${t("common.save")}</button>`);
+  $("#gc-save", m).onclick = (e) => act(e.currentTarget, async () => {
+    const v = (id) => $("#" + id, m).value.trim();
+    const body = {name: v("gc-name"), address: v("gc-addr"), telegram: v("gc-tg"), relation: v("gc-rel"), lang: v("gc-lang"), tone: v("gc-tone"),
+      gender: v("gc-gen"), birthday: v("gc-bd"), work_since: v("gc-ws"), note: v("gc-note"), enabled: $("#gc-on", m).checked};
+    await api(x.id ? `/api/greet/contacts/${x.id}` : "/api/greet/contacts", {method: x.id ? "PUT" : "POST", body});
+    closeModal(); pageGreet();
+  }, t("common.saved"));
+  $("#gc-del", m)?.addEventListener("click", async () => {
+    if (!(await confirmBox(t("gr.del_confirm", {name: esc(x.name)}), t("common.delete"), true))) return;
+    await act(null, async () => { await api(`/api/greet/contacts/${x.id}`, {method: "DELETE"}); pageGreet(); });
+  });
+}
+function grImportModal() {
+  const m = modal(t("gr.import"), `<p class="small faint" style="margin-top:0">${t("gr.import_hint")}</p>
+    <textarea class="input mono" id="gi-txt" rows="10" placeholder="Akmal Karimov; @akmal_k; uz; 14.05; hamkasb"></textarea>`,
+    `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="gi-go">${t("gr.import")}</button>`);
+  $("#gi-go", m).onclick = (e) => act(e.currentTarget, async () => {
+    const r = await api("/api/greet/import", {body: {text: $("#gi-txt", m).value}});
+    closeModal();
+    toast(t("gr.imported", {n: r.added}) + (r.errors.length ? " · " + t("gr.import_errors", {n: r.errors.length, lines: r.errors.map((x) => x.line).join(", ")}) : ""), r.errors.length ? "bad" : "ok");
+    pageGreet();
+  });
+}
+function grHolidays(box, d) {
+  const aud = (a) => a === "all" ? "" : `<span class="badge">${t("gr.aud_" + a)}</span>`;
+  box.innerHTML = `<div class="col gap-lg"><div class="card"><div class="card-b"><table class="t"><tbody>
+    ${d.holidays.map((h) => `<tr><td><b>${esc(h.title)}</b> ${aud(h.audience)}${h.approx ? ` <span class="badge warn" title="${esc(t("gr.approx_hint"))}">${t("gr.approx")}</span>` : ""}</td>
+      <td>${h.kind === "lunar" ? `<input class="input" type="date" style="max-width:170px" data-lunar="${esc(h.key)}:${h.year}" value="${esc(h.date)}">` : esc(grDay(h.date))}</td>
+      <td>${h.kind === "custom" ? `<button class="btn sm ghost" data-delc="${esc(h.key)}">${icon("x")}</button>` : ""}</td>
+      <td><span class="switch"><input type="checkbox" data-hol="${esc(h.key)}" ${h.enabled ? "checked" : ""}><span></span></span></td></tr>`).join("")}
+    </tbody></table><div class="small faint" style="margin-top:8px">${t("gr.personal_hint")}</div></div></div>
+    <div class="card"><div class="card-h"><h2>${t("gr.custom_add")}</h2></div><div class="card-b row">
+      <input class="input grow" id="gh-name" placeholder="${esc(t("gr.ph_custom"))}"><input class="input" id="gh-date" style="max-width:120px" placeholder="DD.MM">
+      <select class="input" id="gh-aud" style="max-width:160px">${["all", "f", "m"].map((a) => opt(a, t("gr.aud_" + a), a === "all")).join("")}</select>
+      <button class="btn sm primary" id="gh-add">${icon("plus")}${t("gr.add_short")}</button></div></div></div>`;
+  $$("[data-hol]", box).forEach((el) => el.onchange = () => act(null, () => api("/api/greet/settings", {body: {holidays: {[el.dataset.hol]: el.checked}}}), t("common.saved")));
+  $$("[data-lunar]", box).forEach((el) => el.onchange = () => act(null, async () => { await api("/api/greet/settings", {body: {dates: {[el.dataset.lunar]: el.value}}}); pageGreet(); }, t("common.saved")));
+  $$("[data-delc]", box).forEach((el) => el.onclick = () => act(el, async () => { await api(`/api/greet/custom/${el.dataset.delc}`, {method: "DELETE"}); pageGreet(); }));
+  $("#gh-add").onclick = (e) => act(e.currentTarget, async () => {
+    await api("/api/greet/custom", {body: {name: $("#gh-name").value, date: $("#gh-date").value, audience: $("#gh-aud").value}}); pageGreet();
+  }, t("common.saved"));
+}
+function grSettings(box, d) {
+  const st = d.settings;
+  box.innerHTML = `<div class="card"><div class="card-b col">
+    <label class="f">${t("gr.mode")}<div class="seg" id="gs-mode">${["approve", "auto"].map((m) => `<button data-m="${m}" class="${st.mode === m ? "on" : ""}">${t("gr.mode_" + m)}</button>`).join("")}</div></label>
+    <div class="small faint">${t("gr.mode_note")}</div>
+    <div class="grid2">
+      <label class="f">${t("gr.hour")}<input class="input" type="time" id="gs-hour" value="${esc(st.hour)}"></label>
+      <label class="f">${t("gr.prepare_days")}<input class="input" type="number" min="0" max="7" id="gs-days" value="${st.prepare_days}"></label>
+      <label class="f">${t("gr.from_name")}<input class="input" id="gs-from" value="${esc(st.from_name)}" placeholder="${esc(t("gr.ph_from"))}"></label>
+      <label class="f">${t("gr.daily_limit")}<input class="input" type="number" min="1" max="200" id="gs-limit" value="${st.daily_limit}"></label></div>
+    <label class="row"><span class="switch"><input type="checkbox" id="gs-ai" ${st.use_ai ? "checked" : ""}><span></span></span>${t("gr.use_ai")}</label>
+    <div class="small faint">${t("gr.use_ai_hint")}</div>
+    <div class="row"><button class="btn primary" id="gs-save">${t("common.save")}</button></div></div></div>`;
+  let mode = st.mode;
+  $$("#gs-mode button", box).forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#gs-mode button", box).forEach((x) => x.classList.toggle("on", x === b)); });
+  $("#gs-save").onclick = (e) => act(e.currentTarget, async () => {
+    await api("/api/greet/settings", {body: {mode, hour: $("#gs-hour").value, prepare_days: +$("#gs-days").value || 0, from_name: $("#gs-from").value,
+      daily_limit: +$("#gs-limit").value || 50, use_ai: $("#gs-ai").checked}});
+  }, t("common.saved"));
+}
+
+/* 3.9.0: Telegram bot orqali tabrik buyurtmalari → telefon qo'ng'irog'i */
+function grOrders(box, d) {
+  const o = d.orders, st = o.settings;
+  const notes = [];
+  if (!o.enabled || !o.bound) notes.push(`<div class="notice warn row between"><span>${t("gr.o_bind_hint")}</span>${S.locked ? "" : `<button class="btn sm primary" id="go-bind">${t("gr.o_bind")}</button>`}</div>`);
+  if (!o.bot) notes.push(`<div class="notice warn">${t("gr.o_no_bot")}</div>`);
+  if (!o.phone) notes.push(`<div class="notice warn">${t("gr.o_no_phone")}</div>`);
+  const btn = (a, id, label, cls = "") => `<button class="btn sm ${cls}" data-go="${a}" data-id="${id}">${label}</button>`;
+  const row = (x) => `<div style="border-top:1px solid var(--line-2);padding-top:10px">
+    <div class="row between"><div><b>№${x.id} · ${esc(x.recipient)}</b> <span class="small faint">${esc(x.phone)} · ${esc(x.occasion_title)} · ${esc(x.when)}</span></div>${grStatus("o_" + x.status)}</div>
+    <div class="small faint">${t("gr.o_from")}: ${esc(x.sender)} · ${t("gr.o_customer")}: ${esc(x.customer || "—")}</div>
+    <div style="white-space:pre-wrap;margin:8px 0">${esc(x.text)}</div>
+    ${x.error ? `<div class="small" style="color:var(--bad)">${esc(x.error)}</div>` : ""}
+    <div class="row">${x.status === "new" ? btn("approve", x.id, t("gr.approve"), "primary") : ""}
+      ${x.status === "failed" ? btn("approve", x.id, t("gr.o_reapprove")) : ""}
+      ${x.status === "approved" ? btn("call", x.id, t("gr.o_call_now")) : ""}
+      ${["new", "approved", "failed"].includes(x.status) ? btn("edit", x.id, t("gr.edit"), "ghost") + btn("reject", x.id, t("gr.o_reject"), "ghost") : ""}</div></div>`;
+  const active = o.items.filter((x) => ["new", "approved", "calling", "failed"].includes(x.status));
+  const done = o.items.filter((x) => !active.includes(x));
+  box.innerHTML = `<div class="col gap-lg">${notes.join("")}
+    <div class="small faint">${t("gr.o_lead")}</div>
+    <div class="card"><div class="card-h"><h2>${t("gr.o_active")}</h2></div><div class="card-b col">${active.length ? active.map(row).join("") : `<div class="small faint">${t("gr.o_none")}</div>`}</div></div>
+    ${done.length ? `<div class="card"><div class="card-h"><h2>${t("gr.o_history")}</h2></div><div class="card-b col">${done.slice(0, 30).map(row).join("")}</div></div>` : ""}
+    <div class="card"><div class="card-h"><h2>${t("gr.tab_settings")}</h2></div><div class="card-b col">
+      <label class="f">${t("gr.mode")}<div class="seg" id="go-mode">${["approve", "auto"].map((m) => `<button data-m="${m}" class="${st.mode === m ? "on" : ""}">${t("gr.o_mode_" + m)}</button>`).join("")}</div></label>
+      <div class="grid2">
+        <label class="f">${t("gr.o_start")}<input class="input" type="time" id="go-start" value="${esc(st.call_start)}"></label>
+        <label class="f">${t("gr.o_end")}<input class="input" type="time" id="go-end" value="${esc(st.call_end)}"></label>
+        <label class="f">${t("gr.o_daily")}<input class="input" type="number" min="1" max="200" id="go-daily" value="${st.daily_limit}"></label>
+        <label class="f">${t("gr.o_per")}<input class="input" type="number" min="1" max="20" id="go-per" value="${st.per_customer}"></label></div>
+      <label class="row"><span class="switch"><input type="checkbox" id="go-ai" ${st.use_ai ? "checked" : ""}><span></span></span>${t("gr.o_use_ai")}</label>
+      <div class="row"><button class="btn primary" id="go-save">${t("common.save")}</button></div></div></div></div>`;
+  let mode = st.mode;
+  $$("#go-mode button", box).forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#go-mode button", box).forEach((x) => x.classList.toggle("on", x === b)); });
+  $("#go-save").onclick = (e) => act(e.currentTarget, async () => {
+    await api("/api/greet/orders/settings", {body: {mode, call_start: $("#go-start").value, call_end: $("#go-end").value,
+      daily_limit: +$("#go-daily").value || 20, per_customer: +$("#go-per").value || 3, use_ai: $("#go-ai").checked}});
+  }, t("common.saved"));
+  $("#go-bind")?.addEventListener("click", (e) => act(e.currentTarget, async () => {
+    if (!o.enabled) await api(`/api/roles/${o.slug}/enabled`, {body: {enabled: true}});
+    await api("/api/roles-routing", {body: {channels: {...o.channels, tgbot: o.slug}}});
+    pageGreet();
+  }, t("gr.o_bound")));
+  $$("[data-go]", box).forEach((b) => b.onclick = () => grOrderAct(b));
+}
+async function grOrderAct(b) {
+  const id = +b.dataset.id, a = b.dataset.go, x = S.gr.orders.items.find((y) => y.id === id);
+  if (a === "edit") {
+    const due = x.due_at ? new Date(x.due_at) : null;
+    const local = due ? new Date(due.getTime() - due.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
+    const m = modal(t("gr.edit_title", {name: esc(x.recipient)}), `<div class="col"><label class="f">${t("gr.o_when")}<input class="input" type="datetime-local" id="go-due" value="${esc(local)}"></label>
+      <textarea class="input" id="go-txt" rows="8">${esc(x.text)}</textarea></div>`,
+      `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="go-esave">${t("common.save")}</button>`);
+    $("#go-esave", m).onclick = (e) => act(e.currentTarget, async () => {
+      await api(`/api/greet/orders/${id}`, {method: "PUT", body: {text: $("#go-txt", m).value, due: $("#go-due", m).value}}); closeModal(); pageGreet();
+    }, t("common.saved"));
+    return;
+  }
+  if (a === "approve" && !(await confirmBox(t("gr.o_approve_confirm", {name: esc(x.recipient), phone: esc(x.phone), when: esc(x.when)}), t("gr.approve")))) return;
+  if (a === "call" && !(await confirmBox(t("gr.o_call_confirm", {name: esc(x.recipient), phone: esc(x.phone)}), t("gr.o_call_now")))) return;
+  if (a === "reject" && !(await confirmBox(t("gr.o_reject_confirm", {id}), t("gr.o_reject")))) return;
+  await act(b, async () => { await api(`/api/greet/orders/${id}/${a}`, {body: {}}); pageGreet(); }, null);
+}

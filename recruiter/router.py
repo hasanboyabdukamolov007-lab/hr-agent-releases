@@ -90,6 +90,9 @@ def keyword_match(text: str, roles: list[Role]) -> str | None:
     return top[0] if len(top) == 1 else None
 
 
+OUTBOUND_ONLY = {"tabrikchi"}   # 3.9.0: faqat o'zi boshlagan suhbatlar
+
+
 class RouteDecision(BaseModel):
     model_config = ConfigDict(json_schema_extra=_all_required)
 
@@ -110,8 +113,13 @@ class Router:
         self.db = db
         self.llm = llm
 
+    def routable(self) -> list[Role]:
+        """Yangi suhbatdosh tushishi mumkin bo'lgan rollar. Tabrikchi (3.9.0) faqat o'zi yozgan kontaktlar bilan
+        gaplashadi — begona odam unga yo'naltirilmaydi."""
+        return [r for r in self.book.enabled().values() if r.slug not in OUTBOUND_ONLY]
+
     def default_role(self, enabled: list[Role] | None = None) -> str:
-        enabled = enabled if enabled is not None else list(self.book.enabled().values())
+        enabled = enabled if enabled is not None else self.routable()
         slugs = [r.slug for r in enabled]
         want = load_routing(self.db)["default"]
         if want in slugs:
@@ -122,7 +130,7 @@ class Router:
 
     async def route(self, channel: str, text: str) -> tuple[str, str]:
         """(rol slug'i, qanday aniqlandi: only/channel/keywords/ai/default)."""
-        enabled = list(self.book.enabled().values())
+        enabled = self.routable()
         slugs = {r.slug for r in enabled}
         if len(enabled) <= 1:
             return (enabled[0].slug if enabled else HR_SLUG), "only"

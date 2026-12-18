@@ -162,6 +162,15 @@ class ChannelHub:
                     raise
             self.rec.file_senders[kind] = file_sender
 
+            async def role_file_sender(external_id: str, path: Path, caption: str = "") -> bool:
+                try:
+                    await self.send_file(kind, str(external_id), path, caption)
+                except Hold as e:
+                    await self._hold_role(kind, str(external_id), e)
+                    return False
+                return True
+            self.rec.role_file_senders[kind] = role_file_sender
+
     async def send(self, kind: str, external_id: str, text: str) -> str:
         a = self.adapters.get(kind)
         if a is None:
@@ -356,7 +365,7 @@ class ChannelHub:
 
     async def _reply_later(self, cid: int) -> None:
         try:
-            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+            await asyncio.sleep(self.rec.reply_delay())
         except asyncio.CancelledError:
             return
         self._running.add(cid)
@@ -377,7 +386,7 @@ class ChannelHub:
 
     async def _role_reply_later(self, chat_id: int) -> None:
         try:
-            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+            await asyncio.sleep(self.rec.reply_delay(role=True))
         except asyncio.CancelledError:
             return
         try:

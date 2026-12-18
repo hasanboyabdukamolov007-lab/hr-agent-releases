@@ -68,6 +68,9 @@ class Scheduler:
             await self._daily_report()          # rahbarga AI'siz kunlik hisobot qoladi
             return
         await self._interview_reminders()   # 2.6.0: AI'siz — limit tugagan bo'lsa ham ishlaydi
+        greeter = getattr(self.rec, "greeter", None)
+        if greeter is not None:             # 3.9.0: tabriklar — AI bo'lmasa shablon bilan
+            await greeter.tick()
         await self._deadlines()
         if self.rec.llm.blocked():          # AI limiti tugagan — faqat AI'siz hisobotlar
             await self._daily_report()

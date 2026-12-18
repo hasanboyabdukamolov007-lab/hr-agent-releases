@@ -433,7 +433,7 @@ class AdminAgent:
 
         try:
             answer = await self.rec.llm.run_tools(system=self.system, messages=messages, tools=TOOLS,
-                                                  handler=handler, purpose="admin", effort="medium")
+                                                  handler=handler, purpose="admin", effort="low")
         except LLMError as e:
             return AdminReply(f"Kechirasiz, so'rovni bajarib bo'lmadi: {e}")
         if plan_texts:   # reja matni o'zgarishsiz ko'rsatiladi (AI qayta aytib, qadamni tushirib qoldirmasin)

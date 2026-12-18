@@ -38,8 +38,8 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name, key_off_setting, provider_key_source, read_provider_key)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import (agents_api, anketa_api, billing_api, channels_api, connectors_api, contacts_api, handover_api, help_api,
-               phone_api, skills_api, ustoz_api)
+from . import (agents_api, anketa_api, billing_api, channels_api, connectors_api, contacts_api, greetings_api, handover_api,
+               help_api, phone_api, skills_api, ustoz_api)
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -1301,6 +1301,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     billing_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
     ustoz_api.register(app, agent_of=agent_of, admin_only=admin_only)
     contacts_api.register(app, agent_of=agent_of, current_user=current_user)
+    greetings_api.register(app, agent_of=agent_of, current_user=current_user)   # 3.9.0
     agents_api.register(app, current_user=current_user, admin_only=admin_only, runtime_get=rt.get,
                         runtime_drop=rt.drop, store=store, save_cfg=_save_cfg)
     handover_api.register(app, current_user=current_user, admin_only=admin_only, runtime_get=rt.get, store=store)
@@ -1654,7 +1655,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     def claude_prompt_handoff(pid: int, body: dict, request: Request, user: dict = Depends(current_user),
                               agent: Agent = Depends(agent_of)) -> dict:
         """3.4.0: agent yozgan promptni ChatGPT/Claude'da ochish (prompt maydonga yozilgan, Enter — sizda).
-        3.8.5: shu kompyuterda ilova bo'lsa — ilovaning o'zi ochiladi (open=true)."""
+        3.9.2: shu kompyuterda ilova bo'lsa — ilovaning o'zi ochiladi (open=true)."""
         from .. import claude_bridge
         from ..skillpacks.handoff import TARGETS
         target = str(body.get("target") or "")

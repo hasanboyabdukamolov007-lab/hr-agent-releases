@@ -87,7 +87,12 @@ def voice_prompt(cfg: "AppConfig", role: Role) -> str:
         "\n# Bu qo'ng'iroq\nMaqsad (chiquvchi qo'ng'iroqda rahbar yozgan): {{call_purpose}}\n"
         "Suhbatdosh ismi (ma'lum bo'lsa): {{contact_name}}\n"
         "Maqsad bo'sh bo'lsa — bu kiruvchi qo'ng'iroq: odam nima uchun qo'ng'iroq qilganini so'rab, rolingga "
-        "ko'ra yordam ber.",
+        "ko'ra yordam ber."
+        "\n# Tabrik qo'ng'irog'i\nTabrik matni: {{greeting_text}}\n"
+        "Tabrik matni bo'sh bo'lmasa — bu tabrik qo'ng'irog'i: majburiy kirish so'zidan keyin suhbatdosh "
+        "{{contact_name}} ekanini muloyim tasdiqlab ol, so'ng tabrik matnini iliq, jonli ohangda, so'zma-so'z "
+        "o'qib ber (o'zingdan hech narsa qo'shma, o'zgartirma). Keyin qisqa xayrlash. Odam savol bersa — kim "
+        "tabrik buyurtma qilganini matndagi imzo bo'yicha ayt; boshqa ma'lumot berma, sotuv yoki taklif qilma.",
         "\n# Kompaniya\n" + prompts.company_block(cfg),
         prompts.knowledge_block(cfg),
         prompts.policies_block(cfg),

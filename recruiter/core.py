@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import anketa, configio, discipline, interviews, prompts, reports, screening
+from . import anketa, configio, discipline, greet_orders, greetings, interviews, prompts, reports, screening
 from .address import render as render_address
 from .agent import RoleAgent
 from .config import AppConfig, load_config
@@ -22,6 +22,7 @@ from .roles import RoleBook
 from .roles.chats import RoleChats
 from .router import Router
 from .settings import Settings, load_settings
+from .computer.deliver import DesignDelivery
 from .connectors import ConnectorBook
 from .skillpacks import SkillBook
 from .skillpacks.video import VideoJobs
@@ -92,8 +93,16 @@ class Recruiter:
         self.connectors = ConnectorBook(db, settings.workspace_dir)   # 2.10.0: MCP konnektorlar
         # kanal -> rol suhbatiga yuborish: sender(tashqi_id, matn) → yetkazildimi
         self.role_senders: dict[str, Callable[[str, str], Awaitable[bool]]] = {}
+        # 3.9.1: kanal -> rol suhbatiga fayl: sender(tashqi_id, yo'l, izoh) → yetkazildimi (maketni mijozga yuborish)
+        self.role_file_senders: dict[str, Callable[..., Awaitable[bool]]] = {}
+        self.design_delivery = DesignDelivery(self)
         self._role_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.forms = anketa.FormStore(db)   # 3.6.0: onlayn anketa kalitlari va javoblari
+        # 3.9.0: «Tabrikchi» — kontaktlar, bayramlar va tabriklar; Telegram ulanganda resolver beriladi
+        self.greet = greetings.GreetBook(db)
+        self.greeter = greetings.Greeter(self)
+        self.greet_orders = greet_orders.GreetOrders(self)   # Telegram bot orqali buyurtma → telefon tabrigi
+        self.greet_resolver: Callable[[str, str], Awaitable[tuple[int, str] | None]] | None = None
         self.paused = False   # panel: "0" tugmasi — AI vaqtincha to'xtaydi (xabarlar saqlanadi, keyin javob beriladi)
         self._build()
 
@@ -175,8 +184,13 @@ class Recruiter:
     def routes_new(self) -> bool:
         """3.2.0: yangi suhbat rolga yo'naltiriladimi. Bir nechta rol yoqilgan bo'lsa yoki yagona rol HR
         bo'lmasa — ha (avval yagona rol HR bo'lmasa ham hammasi HR oqimiga tushardi)."""
-        slugs = self.roles.enabled_slugs()
+        slugs = [r.slug for r in self.router.routable()]   # 3.9.0: Tabrikchi begonalarni qabul qilmaydi
         return len(slugs) > 1 or (len(slugs) == 1 and not self.is_hr_role(slugs[0]))
+
+    def accepts_new(self) -> bool:
+        """3.9.0: begona odamning birinchi xabarini kimdir oladimi. Faqat Tabrikchi yoqilgan agent begonalarga
+        javob bermaydi (u faqat o'zi tabriklagan kontaktlar bilan gaplashadi)."""
+        return bool(self.router.routable()) or not self.roles.enabled_slugs()
 
     def reload_config(self) -> None:
         self.cfg = load_config(self.settings.config_dir, allow_empty=True)
@@ -198,6 +212,20 @@ class Recruiter:
     def is_hr_role(self, slug: str) -> bool:
         role = self.roles.get(slug)
         return role is None or role.hr
+
+    # 3.9.0: tezroq javob — kutish va «yozmoqda…» vaqti qisqartirildi (sozlamadagi qiymat yuqori chegara bo'lib qoladi)
+    FAST_DEBOUNCE = 4.0          # nomzod ketma-ket yozsa shuncha kutib, bitta javob
+    FAST_ROLE_DEBOUNCE = 2.0     # rol suhbatlari (savdo, buyurtma …)
+    FAST_TYPING_MAX = 4.0
+
+    def reply_delay(self, *, role: bool = False) -> float:
+        d = float(self.cfg.company.reply_timing.debounce_seconds)
+        return max(0.0, min(d, self.FAST_ROLE_DEBOUNCE if role else self.FAST_DEBOUNCE))
+
+    def typing_delay(self, text: str) -> float:
+        t = self.cfg.company.reply_timing
+        top = min(float(t.typing_max_seconds), self.FAST_TYPING_MAX)
+        return max(0.0, min(top, max(min(float(t.typing_min_seconds), 1.0), len(text or "") / 40)))
 
     async def role_process(self, chat_id: int) -> str | None:
         """Rol suhbatiga javob (bir suhbatga bir vaqtda bitta javob). Vakansiya shart emas — faqat HR uchun."""

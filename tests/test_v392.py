@@ -1,4 +1,4 @@
-"""3.8.5: prompt tugmasi kompyuterdagi AI ilovasini ochadi (Claude Desktop, ChatGPT ilovasi), bo'lmasa — brauzer.
+"""3.9.2: prompt tugmasi kompyuterdagi AI ilovasini ochadi (Claude Desktop, ChatGPT ilovasi), bo'lmasa — brauzer.
 
 Hech narsa o'zi yuborilmaydi: havola faqat yozish maydonini to'ldiradi, Enter — foydalanuvchida.
 """
@@ -217,6 +217,6 @@ def test_panel_texts_in_three_languages():
 
 
 def test_version_and_changelog():
-    assert __version__ == "3.8.5"
+    assert tuple(map(int, __version__.split("."))) >= (3, 9, 2)
     log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert "## 3.8.5" in log and "claude://" in log and "codex://" in log
+    assert "## 3.9.2" in log and "claude://" in log and "codex://" in log

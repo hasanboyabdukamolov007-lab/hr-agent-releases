@@ -52,12 +52,12 @@ class RunIn(BaseModel):
 
 class HandoffIn(BaseModel):
     target: str
-    open: bool = False                                  # 3.8.5: shu kompyuterda ilovani/brauzerni server ochsin
+    open: bool = False                                  # 3.9.2: shu kompyuterda ilovani/brauzerni server ochsin
     where: str = Field(default="auto", max_length=10)   # auto | app | browser
 
 
 def handoff_reply(request: Request, target: str, prompt: str, *, open_now: bool = False, where: str = "auto") -> dict:
-    """3.8.5: prompt uzatish javobi — ikkala endpoint uchun bitta.
+    """3.9.2: prompt uzatish javobi — ikkala endpoint uchun bitta.
 
     local=True — panel shu kompyuterda: `installed` ilova bor-yo'qligini aytadi, open=True bo'lsa server ilovani
     (bo'lmasa brauzerni) ochadi va `opened` qaytaradi. Internet orqali kirilganda server hech narsa ochmaydi.

@@ -3,7 +3,7 @@
 Agent hech narsani o'zi yubormaydi: prompt maydonga yozilgan holda ochiladi,
 «Yuborish»/Enter'ni foydalanuvchi o'zi bosadi. Hech qanday tugma avtomatik bosilmaydi.
 
-3.8.5: kompyuterga o'rnatilgan ilova birinchi o'rinda.
+3.9.2: kompyuterga o'rnatilgan ilova birinchi o'rinda.
 - Claude Desktop — rasmiy `claude://claude.ai/new?q=...` havolasi promptni maydonga yozib ochadi
   (Anthropic: «Open Claude Desktop with a link», Windows/macOS/Linux, ~14 000 belgigacha, o'zi yubormaydi).
 - ChatGPT ilovasi — rasmiy `codex://threads/new?prompt=...` havolasi (OpenAI: ChatGPT desktop app → Commands,
