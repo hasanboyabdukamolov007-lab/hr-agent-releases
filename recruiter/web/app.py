@@ -1059,6 +1059,12 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True, "sent": sent}
 
     # ------------------------------------------------------------------ 2.8.0: rollar
+    def no_role_change() -> None:
+        """3.8.3: berilgan (qulflangan) dasturda rollar paketdagidek qoladi — qo'shish, yoqish, yo'naltirish yo'q."""
+        from .. import handover
+        if handover.locked(store):
+            raise HTTPException(403, "locked")
+
     def _role_json(book, slug: str, role, enabled: set[str], counts: dict) -> dict:
         return {**role.public(), "title": role.title(), "enabled": slug in enabled,
                 "builtin": book.is_builtin(slug), "modified": book.is_modified(slug),
@@ -1099,7 +1105,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 "yaml": to_yaml(role)}
 
     @app.post("/api/roles")
-    def role_create(body: RoleSaveIn, agent: Agent = Depends(agent_of)) -> dict:
+    def role_create(body: RoleSaveIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         book = agent.rec.roles
         try:
             role = _role_in(body)
@@ -1113,7 +1119,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True, "slug": role.slug}
 
     @app.put("/api/roles/{slug}")
-    def role_update(slug: str, body: RoleSaveIn, agent: Agent = Depends(agent_of)) -> dict:
+    def role_update(slug: str, body: RoleSaveIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         book = agent.rec.roles
         cur = book.get(slug)
         if cur is None:
@@ -1132,7 +1138,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.delete("/api/roles/{slug}")
-    def role_delete(slug: str, agent: Agent = Depends(agent_of)) -> dict:
+    def role_delete(slug: str, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         try:
             how = agent.rec.roles.delete(slug)
         except RoleError as e:
@@ -1140,7 +1146,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True, "result": how}
 
     @app.post("/api/roles/{slug}/enabled")
-    def role_enable(slug: str, body: RoleEnableIn, agent: Agent = Depends(agent_of)) -> dict:
+    def role_enable(slug: str, body: RoleEnableIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         try:
             if body.enabled:
                 billing_api.check_role_enable(agent.rec.roles, slug)
@@ -1150,7 +1156,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True, "enabled": agent.rec.roles.enabled_slugs()}
 
     @app.post("/api/roles/{slug}/copy")
-    def role_copy(slug: str, me_: dict = Depends(current_user), agent: Agent = Depends(agent_of)) -> dict:
+    def role_copy(slug: str, me_: dict = Depends(current_user), agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         try:
             role = agent.rec.roles.copy(slug, me_.get("lang") or "uz")
         except RoleError as e:
@@ -1158,7 +1164,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True, "slug": role.slug}
 
     @app.post("/api/roles-generate")
-    async def role_generate(body: RoleGenIn, agent: Agent = Depends(agent_of)) -> dict:
+    async def role_generate(body: RoleGenIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         """AI tavsifdan rol loyihasini tuzadi — saqlanmaydi, rahbar ko'rib chiqib saqlaydi."""
         try:
             role = await generate_role(agent.rec, body.description.strip())
@@ -1167,7 +1173,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"role": role.public(), "yaml": to_yaml(role)}
 
     @app.post("/api/roles-yaml")
-    def role_yaml(body: RoleSaveIn, agent: Agent = Depends(agent_of)) -> dict:
+    def role_yaml(body: RoleSaveIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         """Tahrirlovchi uchun: forma ↔ YAML o'girish va tekshirish. Hech narsa saqlanmaydi."""
         try:
             role = _role_in(body)
@@ -1176,7 +1182,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"role": role.public(), "yaml": to_yaml(role)}
 
     @app.post("/api/roles-routing")
-    def role_routing(body: RoutingIn, agent: Agent = Depends(agent_of)) -> dict:
+    def role_routing(body: RoutingIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         rec = agent.rec
         known = rec.roles.all()
         data = body.model_dump(exclude_none=True)
@@ -1186,7 +1192,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"ok": True, "routing": save_routing(rec.db, data)}
 
     @app.post("/api/roles-test")
-    async def role_test(body: RoleTestIn, agent: Agent = Depends(agent_of)) -> dict:
+    async def role_test(body: RoleTestIn, agent: Agent = Depends(agent_of), _l: None = Depends(no_role_change)) -> dict:
         """Sinov suhbati: hech narsa saqlanmaydi va hech kimga yuborilmaydi."""
         rec = agent.rec
         try:

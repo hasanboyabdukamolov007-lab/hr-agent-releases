@@ -342,7 +342,7 @@ const secOf = (page) => (NAV_GROUPS.find((g) => g[1].includes(page)) || NAV_GROU
 function navHtml() {
   const byId = Object.fromEntries(PAGES.map((p) => [p[0], p]));
   return NAV_GROUPS.map(([g, ids]) => {
-    const items = ids.filter((id) => byId[id] && (id !== "ustoz" || isAdmin())).map((id) => { const [, ic, k] = byId[id];
+    const items = ids.filter((id) => byId[id] && (id !== "ustoz" || isAdmin()) && (id !== "roles" || !S.locked)).map((id) => { const [, ic, k] = byId[id];
       return `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`; }).join("");
     return `<div class="nav-g" data-sec="${g}"><div class="nav-gh">${t("navg." + g)}</div>${items}</div>`;
   }).join("");
@@ -592,7 +592,8 @@ function agentForm(a, tab = "main") {
       <div class="ag-tabs" role="tablist"><button type="button" role="tab" data-agt="main">${t("a3d.tab_main")}</button><button type="button" role="tab" data-agt="look">${t("a3d.tab_look")}</button></div>
       <div class="ag-form" data-agp="main">
         <label class="f">${t("ag.f_name")}<input class="input" id="ag-name" maxlength="40" value="${esc(cur.name || "")}" placeholder="${esc(t("ag.f_name_ph"))}"></label>
-        <label class="f">${t("ag.f_role")}<select class="input" id="ag-role">${isNew ? `<option value="">${t("ag.f_role_pick")}</option>` : ""}${roles}</select></label>
+        ${d.locked && !isNew ? `<div class="f">${t("ag.f_role")}<div class="input ag-role-fixed" id="ag-role-fixed">${esc((d.roles.find((r) => r.slug === cur.role) || {}).title || cur.role || "")}</div><span class="hint">${t("ag.role_locked")}</span></div>`
+          : `<label class="f">${t("ag.f_role")}<select class="input" id="ag-role">${isNew ? `<option value="">${t("ag.f_role_pick")}</option>` : ""}${roles}</select></label>`}
         <div class="f">${t("ag.f_gender")}<div class="seg" id="ag-gender">
           <button type="button" data-g="f" class="${cur.gender !== "m" ? "on" : ""}">${t("ag.g_f")}</button>
           <button type="button" data-g="m" class="${cur.gender === "m" ? "on" : ""}">${t("ag.g_m")}</button></div></div>
@@ -649,10 +650,10 @@ function agentForm(a, tab = "main") {
     prev?.setMoods(moodsNow());
   });
   $("#ag-save", m).onclick = async (e) => {
-    const payload = {name: $("#ag-name", m).value.trim(), role: $("#ag-role", m).value, gender, moods: moodsNow()};
+    const payload = {name: $("#ag-name", m).value.trim(), role: $("#ag-role", m)?.value || "", gender, moods: moodsNow()};
     if (M) payload.look = look;
     if (isNew && !payload.role) { showTab("main"); return toast(t("ag.f_role_pick"), "bad"); }
-    if (!isNew && payload.role === a.role) delete payload.role;
+    if (!isNew && (!payload.role || payload.role === a.role)) delete payload.role;
     const r = await act(e.currentTarget, () => isNew
       ? api(`/api/agents?lang=${S.lang}`, {body: payload})
       : api(`/api/agents/${encodeURIComponent(a.workspace)}?lang=${S.lang}`, {method: "PUT", body: payload}));
@@ -2374,6 +2375,7 @@ function roleTitle(r) {
 }
 const chatStatusBadge = (s) => `<span class="badge ${s === "open" ? "ok" : s === "handoff" ? "warn" : ""}">${t("rc.s_" + s)}</span>`;
 async function pageRoles() {
+  if (S.locked) return go("#/home");     // 3.8.3: berilgan dasturda rollar paketdagidek, sahifa yo'q
   const tab = ["chats", "items"].includes(S.param) ? S.param : "roles";
   const c = $("#content");
   c.className = "content" + (tab === "chats" ? " flush" : "");
