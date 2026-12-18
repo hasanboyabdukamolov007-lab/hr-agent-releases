@@ -263,6 +263,8 @@ def test_answer_from_telegram_owner_goes_to_notify_and_long_answer_cut():
     q.answer(1, "A" * (claude_bridge.NOTIFY_CHARS + 500))
     from recruiter.scheduler import Scheduler
     asyncio.run(Scheduler(rec).tick())                       # fon vazifasi orqali
+    # Scheduler soatga qarab boshqa xabar (masalan, ertalabki hisobot) ham yuborishi mumkin
+    sent = [t for t in sent if "Claude" in t]
     assert len(sent) == 1 and "Claude javobi #1" in sent[0] and len(sent[0]) < claude_bridge.NOTIFY_CHARS + 400
     assert rec.db.kv_get("admin_history:123456", [])[-1]["content"].startswith("Claude javobi (#1)")
 
