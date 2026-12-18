@@ -206,6 +206,59 @@ function confirmBox(text, okLabel, danger = false) {
   });
 }
 
+// ------------------------------------------------------------------ 3.8.1: panel nomi va logosi
+const brandName = () => (S.brand && S.brand.name) || "HR-Agent";
+const brandLogo = () => (S.brand && S.brand.logo) || "/static/icon.svg";
+function applyBrand(b) {
+  if (b) S.brand = b;
+  document.title = brandName();
+  const link = document.querySelector('link[rel="icon"]');
+  if (link) { link.href = brandLogo(); link.type = S.brand?.logo ? S.brand.logo.slice(5, S.brand.logo.indexOf(";")) : "image/svg+xml"; }
+}
+function logoToDataUrl(file) {
+  // Katta rasm 256 px gacha kichraytiriladi (PNG) — panel tez ochilsin, server cheklovidan oshmasin
+  return new Promise((resolve, reject) => {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return reject({detail: "brand_bad_logo"});
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 256 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/png"));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject({detail: "brand_bad_logo"}); };
+    img.src = url;
+  });
+}
+function brandCard(el) {
+  const box = document.createElement("div");
+  box.innerHTML = cardSec(t("br.title"), t("br.sub"), `
+    <div class="br-row"><img class="br-logo" id="br-img" src="${esc(brandLogo())}" alt="">
+      <div class="grow"><label class="f">${t("br.name")}<input class="input" id="br-name" maxlength="40" value="${esc(S.brand?.name || "")}" placeholder="HR-Agent"></label>
+      <div class="row wrap"><label class="btn">${ic15("file")} ${t("br.upload")}<input type="file" id="br-file" accept="image/png,image/jpeg,image/webp" hidden></label>
+        <button type="button" class="btn ghost" id="br-rm"${S.brand?.logo ? "" : " hidden"}>${t("br.remove")}</button></div>
+      <p class="small faint" style="margin:6px 0 0">${t("br.hint")}</p></div></div>
+    <div class="actions"><button class="btn primary" id="br-save">${t("common.save")}</button></div>`);
+  el.prepend(box);
+  let logo = null, keep = true;
+  $("#br-file", box).onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { logo = await logoToDataUrl(f); keep = false; $("#br-img", box).src = logo; $("#br-rm", box).hidden = false; }
+    catch (err) { toast(errText(err), "bad"); }
+  };
+  $("#br-rm", box).onclick = () => { logo = ""; keep = false; $("#br-img", box).src = "/static/icon.svg"; $("#br-rm", box).hidden = true; };
+  $("#br-save", box).onclick = async (e) => {
+    const r = await act(e.currentTarget, () => api("/api/brand", {body: {name: $("#br-name", box).value.trim(), logo: keep ? null : logo, keep_logo: keep}}), t("br.saved"));
+    if (!r) return;
+    applyBrand(r);
+    startShell().then(() => go("#/settings/interface"));
+  };
+}
+
 // ------------------------------------------------------------------ kirish
 async function boot() {
   applyTheme();
@@ -214,6 +267,7 @@ async function boot() {
   try { st = await api("/api/auth/state"); } catch (e) { $("#app").innerHTML = `<div class="auth"><div class="card">${esc(errText(e))}</div></div>`; return; }
   S.templates = st.templates || [];
   S.locked = st.locked || null;
+  applyBrand(st.brand);
   if (!st.user) { S.setup = st.setup; return renderAuth(); }
   S.user = st.user;
   if (st.user.lang && !localStorage.getItem("hr.lang")) setLang(st.user.lang);
@@ -231,7 +285,7 @@ function renderAuth() {
   const head = lk ? t("auth.locked_title", {name: esc(lk.name || lk.role_title || "")}) : setup ? t("auth.setup_title") : t("auth.login_title");
   const sub = lk ? t("auth.locked_sub") : setup ? t("auth.setup_sub") : t("auth.login_sub");
   $("#app").innerHTML = `<div class="auth"><div class="card">
-    <img src="/static/icon.svg" width="44" height="44" alt="">
+    <img src="${esc(brandLogo())}" width="44" height="44" alt="" class="auth-logo">
     <h1>${head}</h1>
     <div class="muted">${sub}</div>
     <form id="auth-f">
@@ -299,9 +353,10 @@ async function startShell() {
     throw e;
   }
   S.hotkeys = mergeKeys(S.me.hotkeys);
+  applyBrand(S.me.brand);
   $("#app").innerHTML = `<div class="shell">
     <aside class="side">
-      <div class="brand"><img src="/static/icon.svg" alt=""><div><b>HR-Agent</b><span id="co-name">${esc(S.me.company)}</span></div></div>
+      <div class="brand"><img src="${esc(brandLogo())}" alt=""><div><b>${esc(brandName())}</b><span id="co-name">${esc(S.me.company)}</span></div></div>
       <div class="ag-switch" id="ag-switch"></div>
       <nav class="nav">${navHtml()}</nav>
       <div class="side-foot">
@@ -3779,6 +3834,7 @@ function setInterface(el) {
       <div class="row"><button class="btn primary" id="k-save">${t("common.save")}</button><button class="btn ghost" id="k-reset">${t("keys.reset")}</button></div>`);
   $("#ui-l").onchange = async (e) => { setLang(e.target.value); await api("/api/me", {body: {lang: S.lang}}).catch(() => {}); startShell().then(() => go("#/settings/interface")); };
   $("#ui-t").onchange = (e) => setTheme(e.target.value);
+  if (S.settings?.is_admin) brandCard(el);
   const keys = {...S.hotkeys};
   $$("[data-k]").forEach((inp) => {
     inp.onfocus = () => { inp.value = t("keys.press"); };

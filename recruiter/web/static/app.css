@@ -840,3 +840,6 @@ h1{font-size:23px;font-weight:600}
 .us-ok{color:var(--ok,#1a7f4b)}
 .us-steps{padding-left:20px;margin:0 0 10px}
 .us-steps li{margin:4px 0}
+.br-row{display:flex;gap:16px;align-items:flex-start}
+.br-logo{width:72px;height:72px;object-fit:contain;border-radius:14px;border:1px solid var(--line);background:var(--panel-2);padding:6px}
+.brand img,.auth-logo{object-fit:contain}
