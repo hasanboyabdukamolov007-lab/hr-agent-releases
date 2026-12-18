@@ -769,6 +769,16 @@ async function pageChat() {
   if (S.page !== "chat") return;
   drawMode(); drawChat();
   inp.focus();
+  // 3.1.0: Claude javoblari (va boshqa fon xabarlari) suhbatga sahifa ochiq turganda ham keladi
+  if (S.chatTimer) clearInterval(S.chatTimer);
+  S.chatTimer = setInterval(async () => {
+    if (S.page !== "chat" || CHAT.busy || CHAT.rec) return;
+    try {
+      const r = await api("/api/chat");
+      const last = (a) => (a.length ? a[a.length - 1].id : 0);
+      if (S.page === "chat" && !CHAT.busy && last(r.messages) !== last(CHAT.msgs)) { CHAT.msgs = r.messages; drawChat(); }
+    } catch (e) { /* tarmoq uzilishi — keyingi safar */ }
+  }, 15000);
 }
 function drawMode() { $$("#pc-mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === CHAT.mode)); }
 function chatMsg(m) {

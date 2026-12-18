@@ -2,6 +2,13 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.1.0 — Claude Desktop bilan ishlash (MCP)
+
+- **Agent Claude uchun prompt yozadi**: rahbar «buni Claude'ga ber», «Claude uchun prompt yoz» desa, agent topshiriqni tushunib, Claude uchun mustaqil to'liq prompt yozadi (`ask_claude`) va uni navbatga qo'yadi. Noaniq joyi bo'lsa avval rahbardan so'raydi.
+- **HR-Agent MCP serveri** (`HR-Agent-MCP.exe`, manbadan `python -m recruiter mcp`): Claude Desktop'da «HR-Agent topshiriqlarini ol» deyilsa, Claude `list_tasks` → `get_task` bilan promptni oladi, bajaradi va `submit_answer` bilan natijani qaytaradi. Server faqat lokal bazani ishlatadi, tarmoqqa chiqmaydi, ilova yopiq bo'lsa ham ishlaydi; bir nechta agent bo'lsa `workspace` bilan tanlanadi.
+- **Javob rahbarga o'zi keladi**: fon vazifasi Claude javobini prompt yozilgan joyga — panel suhbatiga yoki Telegram'ga — yuboradi (AI'siz, pauzada ham) va agent xotirasiga yozadi, shuning uchun keyingi ishda («shu javob asosida e'lon qil») undan foydalanadi. To'liq javob — `claude_answers` («Claude javobi #3»).
+- **Claude Desktop'ga ulash**: o'rnatuvchida «Claude Desktop'ga ulash (MCP)» belgisi, Boshlash menyusida «Connect HR-Agent to Claude Desktop» yorlig'i yoki `HR-Agent-MCP.exe --install-claude`. `claude_desktop_config.json` ga faqat `hr-agent` yozuvi qo'shiladi (boshqa serverlar o'zgarmaydi, avvalgi fayl `.bak-…` nusxada qoladi); dastur o'chirilganda yozuv olib tashlanadi.
+
 ## 3.0.0 — Universal agent
 
 - **«Ustoz»** (faqat admin): agentni 5 qadamda ishga tushirish — kompaniya (nom, soha, manzil), rollar, AI kaliti (tekshirib saqlanadi), kanal (Telegram yoki boshqa), sinov xabari. Qadam faqat ma'lumot haqiqatan saqlanganda ✓ bo'ladi. Yangi o'rnatishda bosh sahifadan bir marta o'zi ochiladi, «Keyinroq» bosilsa ochilmaydi.

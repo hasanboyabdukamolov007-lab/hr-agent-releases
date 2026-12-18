@@ -44,6 +44,8 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "autostart"; Description: "Windows bilan birga ishga tushirish / Запускать вместе с Windows"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+; 3.1.0: agent yozgan topshiriqlarni Claude Desktop bajaradi (MCP). Claude Desktop sozlamasiga faqat shu belgilansa yoziladi.
+Name: "claude"; Description: "Claude Desktop'ga ulash (MCP) / Подключить к Claude Desktop (MCP)"; GroupDescription: "Claude"; Flags: unchecked
 
 [Files]
 Source: "..\dist\HR-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -53,6 +55,8 @@ Name: "{group}\{#AppName}"; Filename: "{app}\HR-Agent.exe"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Tasks: desktopicon
 Name: "{userstartup}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; Tasks: autostart
+; 3.1.0: Claude Desktop'ga ulashni keyin ham bir bosishda qilish (natija oynada ko'rsatiladi)
+Name: "{group}\Connect HR-Agent to Claude Desktop"; Filename: "{app}\HR-Agent-MCP.exe"; Parameters: "--install-claude"
 
 [Run]
 Filename: "{app}\HR-Agent.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
@@ -60,6 +64,12 @@ Filename: "{app}\HR-Agent.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Fl
 ; Oynasiz (--background) qaytadi: agent ishlashda davom etadi, belgi soat yonida. Yangilanish panelda «Hozir o'rnatish»
 ; bilan boshlangan bo'lsa, ilova updates\reopen_panel belgisini ko'rib panel oynasini o'zi ochadi.
 Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; WorkingDir: "{app}"; Flags: nowait; Check: AutoRelaunch
+
+Filename: "{app}\HR-Agent-MCP.exe"; Parameters: "--install-claude --quiet"; Flags: runhidden waituntilterminated; Tasks: claude
+
+[UninstallRun]
+; Claude Desktop sozlamasidan HR-Agent yozuvini olib tashlaydi (boshqa serverlar o'zgarmaydi; yozuv bo'lmasa — hech narsa)
+Filename: "{app}\HR-Agent-MCP.exe"; Parameters: "--uninstall-claude --quiet"; Flags: runhidden waituntilterminated; RunOnceId: "ClaudeMcp"
 
 [Registry]
 ; Panel «24/7 ishlash» → «Windows bilan birga» yozadigan qiymat o'chirishda olib tashlanadi

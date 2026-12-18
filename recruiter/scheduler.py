@@ -6,7 +6,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import adplace, cleanup, discipline, hiring, interviews, planner, reports, screening, upkeep
+from . import (adplace, claude_bridge, cleanup, discipline, hiring, interviews, planner, reports, screening,
+               upkeep)
 from .db import parse_iso
 from .stages import IN_PROGRESS
 from .textutil import local_now, within_hours
@@ -61,6 +62,7 @@ class Scheduler:
 
     async def tick(self) -> None:
         await self._upkeep()
+        await self._claude_answers()        # 3.1.0: AI'siz — pauzada ham Claude javoblari rahbarga yetadi
         self._phone()                       # 2.12.0: pauzani o'zi tekshiradi (raqamni agentdan uzadi)
         if self.rec.paused:   # 2.6.5: umumiy pauza — agent o'zi hech kimga yozmaydi va AI ishlatmaydi
             await self._daily_report()          # rahbarga AI'siz kunlik hisobot qoladi
@@ -115,6 +117,15 @@ class Scheduler:
                 await asyncio.to_thread(upkeep.daily_backup, self.rec.db, data_dir)
         except Exception:  # noqa: BLE001 — xizmat ishi asosiy ishni to'xtatmasin
             log.exception("Xizmat ishlari (yurak urishi / zaxira nusxa) bajarilmadi")
+
+    async def _claude_answers(self) -> None:
+        """3.1.0: Claude (MCP orqali) javob bergan topshiriqlar — panel suhbatiga yoki Telegram'ga."""
+        try:
+            n = await claude_bridge.tick(self.rec)
+            if n:
+                log.info("Claude javoblari rahbarga yetkazildi: %s", n)
+        except Exception:  # noqa: BLE001
+            log.exception("Claude javoblarini yetkazishda xato")
 
     async def _interview_reminders(self) -> None:
         """2.6.0: oflayn suhbatdan 1 kun oldin nomzodga va bosh HR'ga eslatma (shablon, AI'siz)."""

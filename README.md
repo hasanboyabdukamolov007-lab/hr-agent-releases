@@ -52,6 +52,17 @@ Rahbar agentga topshiriqni oddiy so‘z bilan beradi: Telegramda (matn yoki ovoz
 
 Telegram buyruqlari: `/rejalar` — faol rejalar, `/reja 3` — 3-reja tafsiloti, `/reja_ok`, `/reja_bekor`, `/reja_pauza`, `/reja_davom`. Rejani o‘zgartirish uchun shunchaki javob yozing.
 
+## Claude Desktop bilan ishlash (3.1.0)
+
+Agent katta yozma yoki tahliliy ishni Claude'ga topshira oladi: u prompt yozadi, Claude Desktop bajaradi, javob sizga qaytadi.
+
+1. Ulash (bir marta): o'rnatishda **«Claude Desktop'ga ulash (MCP)»** ni belgilang yoki Boshlash menyusidan **«Connect HR-Agent to Claude Desktop»** ni bosing. Keyin Claude Desktop'ni to'liq yoping (soat yonidagi belgi → Quit) va qayta oching.
+2. Agentga yozing: «Pechatnik vakansiyasi uchun Claude'ga 10 ta intervyu savoli tayyorlat». Agent Claude uchun prompt yozib, navbatga qo'yadi.
+3. Claude Desktop'da yozing: **«HR-Agent topshiriqlarini ol»**. Claude promptni oladi, bajaradi va javobni HR-Agent'ga qaytaradi.
+4. Javob bir daqiqa ichida topshiriq berilgan joyga keladi (panel suhbati yoki Telegram). To'liq javobni so'rash: «Claude javobi #1».
+
+Claude faqat agent yozgan promptlarni ko'radi; bazaga boshqa kirish yo'q. Promptga shaxsiy ma'lumot faqat ish uchun zarur bo'lsa qo'shiladi.
+
 ## Keraksiz chatlarni tozalash
 
 **Sozlamalar → Hisobim → Chatlarni tozalash** (faqat admin). Tozalanadigan chatlar: bosqichi «rad etildi», «nomzod emas», «oʻzi voz kechdi» yoki «javob bermadi» boʻlgan va oxirgi xabardan beri belgilangan kun (standart 7) oʻtgan odamlar. Rahbar va qoʻngʻirogʻi rejalashtirilgan odamlar kirmaydi.

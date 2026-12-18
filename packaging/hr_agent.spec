@@ -57,4 +57,23 @@ exe = EXE(
     console=False,          # oynasiz ilova; loglar %LOCALAPPDATA%\HR-Agent\logs da
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="HR-Agent", upx=False)
+# 3.1.0: Claude Desktop uchun MCP server — konsolli alohida .exe (oynasiz HR-Agent.exe da stdin/stdout yo'q).
+# Faqat standart kutubxona ishlatadi; DLL va python kutubxonasi HR-Agent bilan umumiy _internal papkasida.
+m = Analysis(
+    [str(ROOT / "packaging" / "run_mcp.py")],
+    pathex=[str(ROOT)],
+    hiddenimports=["recruiter.mcp_server", "recruiter.claude_bridge", "recruiter.settings"],
+    excludes=["tkinter", "matplotlib", "pytest", "IPython", "playwright", "numpy", "telethon", "anthropic",
+              "fastapi", "uvicorn", "pydantic", "webview", "pystray", "PIL", "yaml"],
+    noarchive=False,
+)
+mcp_pyz = PYZ(m.pure)
+mcp_exe = EXE(
+    mcp_pyz, m.scripts, [],
+    exclude_binaries=True,
+    name="HR-Agent-MCP",
+    icon=str(ROOT / "packaging" / "hr_agent.ico"),
+    console=True,           # MCP stdio transporti; Claude Desktop oynasiz ishga tushiradi
+    upx=False,
+)
+coll = COLLECT(exe, mcp_exe, a.binaries, a.datas, m.binaries, m.datas, name="HR-Agent", upx=False)
