@@ -356,7 +356,7 @@ class ChannelHub:
 
     async def _reply_later(self, cid: int) -> None:
         try:
-            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+            await asyncio.sleep(self.rec.reply_delay())
         except asyncio.CancelledError:
             return
         self._running.add(cid)
@@ -377,7 +377,7 @@ class ChannelHub:
 
     async def _role_reply_later(self, chat_id: int) -> None:
         try:
-            await asyncio.sleep(self.rec.cfg.company.reply_timing.debounce_seconds)
+            await asyncio.sleep(self.rec.reply_delay(role=True))
         except asyncio.CancelledError:
             return
         try:
