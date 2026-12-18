@@ -475,8 +475,8 @@ class AdminAgent:
 
     async def _send_form(self, ids: list) -> str:
         rec = self.rec
-        if rec.interviewer.form_file is None:
-            return ("Anketa fayli yuklanmagan — yuborib bo'lmaydi. Sozlamalar → Nomzod bilan ishlash → Anketa bo'limida "
+        if rec.interviewer.form_file is None and not rec.form_online():
+            return ("Anketa fayli yuklanmagan va onlayn anketa ishlamayapti (ochiq manzil yo'q) — yuborib bo'lmaydi. Sozlamalar → Nomzod bilan ishlash → Anketa bo'limida "
                     "faylni yuklang.")
         ids = list(dict.fromkeys(int(i) for i in ids))[:50]
         if not ids:
@@ -491,10 +491,11 @@ class AdminAgent:
             if blocked:
                 out.append(f"#{cid}: rad etilgan — yuborilmadi")
                 continue
-            if not rec.can_send_file(cand["channel"]):
+            online = rec.interviewer.online_ok(cand["channel"])
+            if not online and not rec.can_send_file(cand["channel"]):
                 out.append(f"#{cid}: bu kanal ({cand['channel']}) fayl qabul qilmaydi — yuborilmadi")
                 continue
-            if cand["channel"] not in rec.file_senders and cand["channel"] != "simulator":
+            if not online and cand["channel"] not in rec.file_senders and cand["channel"] != "simulator":
                 out.append(f"#{cid}: {cand['channel']} kanali ulanmagan — yuborilmadi")
                 continue
             res = await rec.send_form(cid)

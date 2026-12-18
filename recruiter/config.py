@@ -225,6 +225,10 @@ class Screening(BaseModel):
     form_enabled: bool = True
     form_file: str = ""               # config/forms/ ichidagi fayl (Sozlamalarda yuklanadi)
     form_message: str = DEFAULT_FORM_MESSAGE
+    # 3.6.0: online — nomzodga shaxsiy havola (savollar birma-bir, tizim Word anketa tuzadi va baholaydi);
+    # file — eski usul (Word fayl yuboriladi). Ochiq manzil (tunnel) bo'lmasa, online o'rniga fayl ishlatiladi.
+    form_mode: Literal["online", "file"] = "online"
+    form_sections_off: list[str] = []   # onlayn anketada o'chirilgan bo'limlar (anketa.SECTION_IDS)
     tests_enabled: bool = True
     tests: list[ExtTest] = DEFAULT_EXT_TESTS
     tests_message: str = DEFAULT_TESTS_MESSAGE

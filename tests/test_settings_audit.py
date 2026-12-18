@@ -239,10 +239,11 @@ def test_manager_history_gets_settings_changed_note(panel):
 def test_old_conversation_gets_enabled_form(panel):
     client, rec = panel
     r = rec()
-    assert "anketasini to'ldirib" not in r.interviewer.system      # fayl yuklanmagan — agent so'ramaydi
+    # fayl yuklanmagan va ochiq manzil yo'q (3.6.0: onlayn anketa ham ishlamaydi) — agent so'ramaydi
+    assert "anketasini to'ldirib" not in r.interviewer.active_system("telegram")
     post(client, "/api/screening/form", {"name": "Anketa.docx", "data": base64.b64encode(b"anketa").decode()})
     r = rec()
-    assert r.interviewer.form_file is not None and "anketasini to'ldirib" in r.interviewer.system
+    assert r.interviewer.form_file is not None and "anketasini to'ldirib" in r.interviewer.active_system("telegram")
     c = r.db.create_candidate("telegram", "901", stage="screening", vacancy=next(iter(r.cfg.vacancies)))
     r.db.update_candidate(c["id"], progress={"agent_turns": 6})          # 2.4.0 dan oldin boshlangan
     assert r.interviewer.plan(r.db.get_candidate(c["id"])).phase == "form"

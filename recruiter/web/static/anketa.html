@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Anketa</title>
+<style>
+:root {
+  --bg: #eef2f4; --card: #ffffff; --ink: #18232b; --muted: #5d6b75; --line: #d5dde2;
+  --accent: #0b6e5f; --accent-ink: #ffffff; --soft: #e2f0ec; --warn: #a14a00; --bad: #b42318;
+  --radius: 14px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif; -webkit-text-size-adjust: 100%; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.wrap { max-width: 640px; margin: 0 auto; padding: 16px 16px 120px; }
+header { display: flex; align-items: center; gap: 12px; padding: 4px 0 14px; }
+header .co { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header select { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 6px 8px; }
+.bar { height: 6px; background: var(--line); border-radius: 6px; overflow: hidden; margin-bottom: 18px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+.card { background: var(--card); border-radius: var(--radius); padding: 22px 20px; box-shadow: 0 1px 0 var(--line); }
+.sec { color: var(--accent); font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+.count { color: var(--muted); font-size: 13px; float: right; }
+h1 { font-size: 24px; line-height: 1.25; margin: 0 0 10px; }
+h2 { font-size: 21px; line-height: 1.3; margin: 0 0 14px; font-weight: 650; }
+.req::after { content: " *"; color: var(--bad); }
+p { margin: 0 0 12px; }
+.muted { color: var(--muted); }
+.hint { color: var(--muted); font-size: 14px; margin: -6px 0 12px; }
+input[type=text], input[type=tel], input[type=date], textarea, select.in {
+  width: 100%; border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 13px; background: #fff; outline: none; }
+textarea { min-height: 120px; resize: vertical; }
+input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft); }
+.opts { display: grid; gap: 10px; }
+.opt { display: flex; align-items: center; gap: 12px; text-align: left; border: 1.5px solid var(--line); border-radius: 12px;
+  padding: 13px 14px; background: #fff; cursor: pointer; }
+.opt[aria-pressed=true] { border-color: var(--accent); background: var(--soft); font-weight: 600; }
+.opt .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); flex: none; }
+.opt[aria-pressed=true] .dot { border: 6px solid var(--accent); }
+.row { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; display: grid; gap: 10px; }
+.row .rh { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 13px; }
+label.l { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+.grid { display: grid; gap: 12px; }
+.lang { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.lang b { display: block; margin-bottom: 6px; }
+.lang .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sk { display: grid; grid-template-columns: 1fr 110px 44px; gap: 10px; align-items: center; padding: 6px 0; }
+.sk input[type=range] { width: 100%; accent-color: var(--accent); }
+.sk span:last-child { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.grp { font-weight: 600; margin: 14px 0 4px; }
+.err { color: var(--bad); font-size: 14px; margin-top: 10px; min-height: 1em; }
+.nav { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(238,242,244,.96); border-top: 1px solid var(--line);
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+.nav .in { max-width: 640px; margin: 0 auto; display: flex; gap: 10px; align-items: center; }
+.btn { border: 1.5px solid var(--line); background: #fff; border-radius: 12px; padding: 12px 18px; cursor: pointer; font-weight: 600; }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); flex: 1; }
+.btn.link { border: 0; background: none; color: var(--accent); padding: 6px 4px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn:focus-visible, .opt:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.saved { font-size: 13px; color: var(--muted); min-width: 0; }
+.rv h3 { font-size: 16px; margin: 18px 0 6px; display: flex; justify-content: space-between; align-items: baseline; }
+.rv dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 4px 12px; font-size: 14px; }
+.rv dt { color: var(--muted); }
+.rv dd { margin: 0; word-break: break-word; }
+.rv .none { color: var(--warn); }
+.decl { background: var(--soft); border-radius: 12px; padding: 14px; margin-top: 18px; font-size: 15px; }
+.chk { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; }
+.chk input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+.banner { background: #fff4e5; color: var(--warn); border-radius: 10px; padding: 8px 12px; font-size: 14px; margin-bottom: 12px; }
+.done { text-align: center; padding: 34px 20px; }
+.done .mark { width: 64px; height: 64px; border-radius: 50%; background: var(--soft); color: var(--accent); display: grid;
+  place-items: center; font-size: 34px; margin: 0 auto 14px; }
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+@media (max-width: 420px) { h2 { font-size: 19px; } .sk { grid-template-columns: 1fr 90px 40px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="co" id="co"></span>
+    <select id="lang" aria-label="Til / Язык"><option value="uz">O'zbekcha</option><option value="uz_cyrl">Ўзбекча</option><option value="ru">Русский</option></select></header>
+  <div id="banner"></div>
+  <div class="bar" aria-hidden="true"><i id="bar"></i></div>
+  <main class="card" id="main" aria-live="polite"></main>
+</div>
+<div class="nav" id="nav" hidden><div class="in">
+  <button class="btn" id="back" type="button"></button>
+  <span class="saved" id="saved"></span>
+  <button class="btn pri" id="next" type="button"></button>
+</div></div>
+<script>
+(() => {
+  "use strict";
+  const BASE = location.pathname.replace(/\/+$/, "");
+  const LS = "anketa:" + BASE;
+  let D = null, U = {}, steps = [], idx = -1, A = {}, M = {t: {}, paste: {}, pasted_chars: {}, blur: 0, active: 0};
+  let lang = "uz", saveTimer = 0, lastAct = Date.now(), shownAt = Date.now(), sent = false;
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : String(c));
+    return n;
+  };
+  const fmt = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k] ?? "");
+
+  async function load(l) {
+    const r = await fetch(BASE + "/data" + (l ? "?lang=" + encodeURIComponent(l) : ""), {cache: "no-store"});
+    if (!r.ok) throw new Error("load");
+    return r.json();
+  }
+
+  function visible(q) { return !q.when || A[q.when[0]] === q.when[1]; }
+  function buildSteps() {
+    steps = [];
+    D.schema.sections.forEach((s) => s.q.forEach((q) => steps.push({s, q})));
+  }
+  function visSteps() { return steps.filter((x) => visible(x.q)); }
+
+  function filled(q) {
+    const v = A[q.id];
+    if (v == null || v === "") return false;
+    if (Array.isArray(v)) return v.some((r) => Object.values(r).some((x) => String(x).trim()));
+    if (typeof v === "object") return Object.keys(v).some((k) => k !== "other_name" && v[k] && (typeof v[k] !== "object" || Object.values(v[k]).some(Boolean)));
+    return String(v).trim() !== "";
+  }
+
+  function touch() { lastAct = Date.now(); }
+  setInterval(() => {
+    if (document.visibilityState === "visible" && Date.now() - lastAct < 60000 && !sent) M.active += 1000;
+  }, 1000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && idx >= 0 && !sent) M.blur++; });
+  ["keydown", "pointerdown", "input"].forEach((e) => document.addEventListener(e, touch, {passive: true}));
+
+  function track(qid) {
+    if (!qid) return;
+    const ms = Date.now() - shownAt;
+    M.t[qid] = (M.t[qid] || 0) + Math.min(ms, 600000);
+    shownAt = Date.now();
+  }
+  function onPaste(qid) {
+    return (e) => {
+      const txt = (e.clipboardData && e.clipboardData.getData("text")) || "";
+      M.paste[qid] = (M.paste[qid] || 0) + 1;
+      M.pasted_chars[qid] = (M.pasted_chars[qid] || 0) + txt.length;
+    };
+  }
+
+  function setStatus(t) { $("saved").textContent = t || ""; }
+  function changed() {
+    try { localStorage.setItem(LS, JSON.stringify({A, M, lang})); } catch (e) { /* xotira to'la */ }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 1200);
+  }
+  async function save() {
+    if (sent || D.preview) return;
+    try {
+      const r = await fetch(BASE + "/save", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({answers: A, meta: M, lang})});
+      setStatus(r.ok ? U.saved : U.offline);
+    } catch (e) { setStatus(U.offline); }
+  }
+
+  function set(qid, v) { A[qid] = v; changed(); }
+
+  // ---------------------------------------------------------------- savol ko'rinishlari
+  function inputFor(q) {
+    const v = A[q.id] ?? "";
+    if (q.type === "long") {
+      const t = el("textarea", {id: "f", "aria-labelledby": "ql", rows: 5, maxlength: 2000, oninput: (e) => set(q.id, e.target.value), onpaste: onPaste(q.id)});
+      t.value = v; return t;
+    }
+    if (q.type === "text" || q.type === "phone" || q.type === "date") {
+      const i = el("input", {id: "f", "aria-labelledby": "ql", type: q.type === "phone" ? "tel" : q.type === "date" ? "date" : "text",
+        maxlength: 300, placeholder: q.ph || (q.type === "phone" ? "+998 __ ___ __ __" : ""), autocomplete: q.id === "full_name" ? "name" : q.type === "phone" ? "tel" : "off",
+        oninput: (e) => set(q.id, e.target.value), onpaste: onPaste(q.id)});
+      i.value = v; return i;
+    }
+    if (q.type === "choice" || q.type === "yesno") {
+      return el("div", {class: "opts", role: "radiogroup", "aria-labelledby": "ql"}, q.opts.map((o) => el("button", {
+        type: "button", class: "opt", role: "radio", "aria-pressed": String(A[q.id] === o.v), "aria-checked": String(A[q.id] === o.v),
+        onclick: () => { set(q.id, o.v); render(); setTimeout(() => go(1), 220); }}, el("span", {class: "dot"}), o.l)));
+    }
+    if (q.type === "table") return tableFor(q);
+    if (q.type === "langs") return langsFor(q);
+    if (q.type === "skills") return skillsFor(q);
+    return el("div");
+  }
+
+  function tableFor(q) {
+    let rows = Array.isArray(A[q.id]) ? A[q.id] : [];
+    if (!rows.length) rows = [{}];
+    A[q.id] = rows;
+    const box = el("div");
+    rows.forEach((r, i) => {
+      box.append(el("div", {class: "row"},
+        el("div", {class: "rh"}, el("span", {text: U.row + " " + (i + 1)}),
+          rows.length > 1 || Object.values(r).some(Boolean) ? el("button", {type: "button", class: "btn link", text: U.del_row,
+            onclick: () => { rows.splice(i, 1); set(q.id, rows); render(); }}) : null),
+        q.cols.map((c) => {
+          const i2 = el("input", {type: "text", maxlength: 300, oninput: (e) => { r[c.id] = e.target.value; set(q.id, rows); }, onpaste: onPaste(q.id)});
+          i2.value = r[c.id] || "";
+          return el("label", {class: "l"}, c.l, i2);
+        })));
+    });
+    if (rows.length < q.max) box.append(el("button", {type: "button", class: "btn", text: "+ " + U.add_row,
+      onclick: () => { rows.push({}); set(q.id, rows); render(); }}));
+    return box;
+  }
+
+  function langsFor(q) {
+    const g = A[q.id] && typeof A[q.id] === "object" && !Array.isArray(A[q.id]) ? A[q.id] : {};
+    A[q.id] = g;
+    return el("div", {class: "grid"}, q.rows.map((r) => {
+      const cell = g[r.id] || {};
+      const name = r.id === "other" ? (() => { const i = el("input", {type: "text", maxlength: 60, placeholder: U.other_lang,
+        oninput: (e) => { g.other_name = e.target.value; set(q.id, g); }}); i.value = g.other_name || ""; return i; })() : null;
+      return el("div", {class: "lang"}, el("b", {text: r.l}), name,
+        el("div", {class: "three"}, q.cols.map((c) => {
+          const s = el("select", {class: "in", "aria-label": r.l + " — " + c.l, onchange: (e) => {
+            g[r.id] = {...(g[r.id] || {}), [c.id]: e.target.value}; set(q.id, g); }},
+            el("option", {value: "", text: c.l + ": —"}), q.opts.filter((o) => o.v).map((o) => el("option", {value: o.v, text: c.l + ": " + o.l})));
+          s.value = cell[c.id] || "";
+          return s;
+        })));
+    }));
+  }
+
+  function skillsFor(q) {
+    const g = A[q.id] && typeof A[q.id] === "object" && !Array.isArray(A[q.id]) ? A[q.id] : {};
+    A[q.id] = g;
+    const line = (id, label) => {
+      const out = el("span", {text: (g[id] || 0) + "%"});
+      const r = el("input", {type: "range", min: 0, max: 100, step: 10, "aria-label": label,
+        oninput: (e) => { g[id] = +e.target.value; out.textContent = g[id] + "%"; set(q.id, g); }});
+      r.value = g[id] || 0;
+      return el("div", {class: "sk"}, el("span", {text: label}), r, out);
+    };
+    const other = el("input", {type: "text", maxlength: 60, placeholder: U.other_soft, oninput: (e) => { g.other_name = e.target.value; set(q.id, g); }});
+    other.value = g.other_name || "";
+    return el("div", {}, q.groups.map((gr) => [el("div", {class: "grp", text: gr.l}), gr.items.map((it) => line(it.id, it.l))]),
+      el("div", {class: "grp", text: U.other_soft}), other, line("other", "—"));
+  }
+
+  // ---------------------------------------------------------------- ekranlar
+  function bar() {
+    const vs = visSteps();
+    const p = idx < 0 ? 0 : idx >= vs.length ? 100 : Math.round(100 * idx / vs.length);
+    $("bar").style.width = p + "%";
+  }
+
+  function render() {
+    const m = $("main"); m.textContent = "";
+    const vs = visSteps();
+    bar();
+    if (sent) return done();
+    if (idx < 0) {
+      $("nav").hidden = true;
+      const any = Object.keys(A).length > 0;
+      m.append(el("h1", {text: U.title}), D.vacancy ? el("p", {class: "muted", text: D.vacancy}) : null,
+        el("p", {text: U.intro}), el("p", {class: "muted", text: U.honest}),
+        el("button", {class: "btn pri", type: "button", style: "width:100%;margin-top:8px", text: any ? U.continue : U.start,
+          onclick: () => { idx = any ? Math.max(0, firstEmpty()) : 0; shownAt = Date.now(); render(); }}));
+      return;
+    }
+    $("nav").hidden = false;
+    $("back").textContent = U.back;
+    if (idx >= vs.length) return review();
+    const {s, q} = vs[idx];
+    $("next").textContent = U.next;
+    m.append(el("div", {class: "sec"}, el("span", {text: s.title}), el("span", {class: "count", text: fmt(U.step, {n: idx + 1, total: vs.length})})),
+      el("h2", {id: "ql", class: q.req ? "req" : "", text: q.label}),
+      q.hint ? el("p", {class: "hint", text: q.hint}) : null,
+      inputFor(q), el("div", {class: "err", id: "err", role: "alert"}));
+    const f = $("f"); if (f && matchMedia("(pointer:fine)").matches) f.focus();
+  }
+
+  function firstEmpty() {
+    const vs = visSteps();
+    const i = vs.findIndex((x) => !filled(x.q));
+    return i < 0 ? vs.length : i;
+  }
+
+  function go(d) {
+    const vs = visSteps();
+    if (idx >= 0 && idx < vs.length) {
+      const q = vs[idx].q;
+      if (d > 0 && q.req && !filled(q)) { $("err").textContent = U.required; return; }
+      track(q.id);
+    }
+    idx = Math.max(-1, Math.min(vs.length, idx + d));
+    shownAt = Date.now();
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function review() {
+    const m = $("main");
+    $("next").textContent = U.submit;
+    const vs = visSteps();
+    m.append(el("h1", {text: U.review}));
+    const box = el("div", {class: "rv"});
+    D.schema.sections.forEach((s) => {
+      const qs = s.q.filter(visible);
+      if (!qs.length) return;
+      const first = vs.findIndex((x) => x.q.id === qs[0].id);
+      box.append(el("h3", {}, el("span", {text: s.title}), el("button", {type: "button", class: "btn link", text: U.edit,
+        onclick: () => { idx = first; shownAt = Date.now(); render(); }})));
+      box.append(el("dl", {}, qs.map((q) => {
+        const ok = filled(q);
+        return [el("dt", {text: q.label + (q.req ? " *" : "")}), el("dd", {class: ok ? "" : (q.req ? "none" : "muted"), text: ok ? short(q) : U.empty})];
+      })));
+    });
+    m.append(box);
+    const name = el("input", {type: "text", id: "sig", maxlength: 120, autocomplete: "name", placeholder: U.sign_name});
+    name.value = A.full_name || "";
+    m.append(el("div", {class: "decl"},
+      el("label", {class: "chk"}, el("input", {type: "checkbox", id: "c1"}), el("span", {text: D.schema.declaration})),
+      el("label", {class: "chk"}, el("input", {type: "checkbox", id: "c2"}), el("span", {text: D.schema.consent})),
+      el("label", {class: "l", style: "margin-top:12px"}, U.sign_name, name)),
+      el("div", {class: "err", id: "err", role: "alert"}));
+  }
+
+  function short(q) {
+    const v = A[q.id];
+    if (q.opts && typeof v === "string") return (q.opts.find((o) => o.v === v) || {}).l || v;
+    if (Array.isArray(v)) return v.filter((r) => Object.values(r).some(Boolean)).map((r) => Object.values(r).filter(Boolean).join(", ")).join(" · ");
+    if (q.type === "langs") return q.rows.filter((r) => v[r.id]).map((r) => r.id === "other" && v.other_name ? v.other_name : r.l).join(", ");
+    if (q.type === "skills") return Object.entries(v).filter(([k, n]) => k !== "other_name" && n).length + " ✓";
+    return String(v);
+  }
+
+  async function submit() {
+    const err = $("err");
+    const vs = visSteps();
+    const miss = vs.filter((x) => x.q.req && !filled(x.q));
+    if (miss.length) { err.textContent = U.missing + ": " + miss.map((x) => x.q.label).join("; "); return; }
+    const sig = $("sig").value.trim();
+    if (!$("c1").checked || !$("c2").checked || sig.length < 3) { err.textContent = U.need_decl; return; }
+    if (D.preview) { sent = true; render(); return; }
+    $("next").disabled = true;
+    try {
+      const r = await fetch(BASE + "/submit", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({answers: A, meta: M, lang, signed_name: sig, declaration: true, consent: true})});
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) { sent = true; try { localStorage.removeItem(LS); } catch (e) {} render(); return; }
+      err.textContent = j.error === "missing" ? U.missing : U.error;
+    } catch (e) { err.textContent = U.offline; }
+    $("next").disabled = false;
+  }
+
+  function done(already) {
+    $("nav").hidden = true;
+    $("bar").style.width = "100%";
+    $("main").append(el("div", {class: "done"}, el("div", {class: "mark", "aria-hidden": "true", text: "✓"}),
+      el("h1", {text: already ? U.already : U.sent_title}), el("p", {class: "muted", text: U.sent_text})));
+  }
+
+  $("back").onclick = () => go(-1);
+  $("next").onclick = () => (idx >= visSteps().length ? submit() : go(1));
+  $("lang").onchange = async (e) => {
+    try { apply(await load(e.target.value)); lang = e.target.value; changed(); } catch (er) { /* eski til qoladi */ }
+  };
+
+  function apply(d) {
+    const keep = idx;
+    D = d; U = d.schema.ui; buildSteps();
+    lang = d.lang; $("lang").value = lang;
+    document.documentElement.lang = lang === "ru" ? "ru" : "uz";
+    document.title = U.title;
+    $("co").textContent = d.company || "";
+    $("banner").textContent = "";
+    if (d.preview) $("banner").append(el("div", {class: "banner", text: U.preview}));
+    idx = keep;
+    render();
+  }
+
+  (async () => {
+    let d;
+    try { d = await load(""); } catch (e) { $("main").textContent = "—"; return; }
+    if (d.status === "submitted") { D = d; U = d.schema.ui; sent = true; $("co").textContent = d.company || ""; return done(true); }
+    A = d.answers || {}; M = Object.assign(M, d.meta || {});
+    try {
+      const loc = JSON.parse(localStorage.getItem(LS) || "null");
+      if (loc && loc.A && Object.keys(loc.A).length >= Object.keys(A).length) { A = loc.A; M = Object.assign(M, loc.M || {}); }
+    } catch (e) { /* buzilgan nusxa */ }
+    if (!A.position && d.vacancy) A.position = d.vacancy;
+    apply(d);
+  })();
+})();
+</script>
+</body>
+</html>

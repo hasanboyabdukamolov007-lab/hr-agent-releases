@@ -2,6 +2,15 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.6.0 — Onlayn anketa: nomzod savollarga sahifada javob beradi
+
+- **Anketa endi havola**: anketa bosqichida agent nomzodga shaxsiy havola beradi (havolani tizim o'zi qo'shadi, AI to'qimaydi). Nomzod telefonida savollarga birma-bir javob beradi: Word yoki qog'oz kerak emas. Savollar sizning ishga olish anketangiz asosida: lavozim, shaxsiy ma'lumot, ma'lumoti, ish joylari, xizmat safarlari, oilasi, qo'shimcha ma'lumot, tillar, kompyuter dasturlari, kompaniya haqida, maosh va ish sharoitlari.
+- **Nomzod uchun qulay**: o'zbek (lotin va kirill) va rus tilida; javoblar avtomatik saqlanadi, nomzod keyin davom ettira oladi; jadvallar (ish joylari, oila) qator qo'shib to'ldiriladi; tillar va dasturlar darajasi tugmalar bilan. Oxirida barcha javoblar ko'rsatiladi, nomzod ma'lumotlar to'g'riligini va roziligini o'zi belgilaydi, ism-familiyasini yozadi va «Anketani yuborish»ni bosadi.
+- **Tizim anketani o'zi tuzadi**: yuborilgach nomzod kartasida tayyor Word hujjat (sizning anketa tartibida, imzo va «idora to'ldiradi» qismi bilan) paydo bo'ladi, sizga Telegram'da xabar va hujjat boradi, agent nomzodga rahmat aytib keyingi bosqichga o'tadi.
+- **Halol baholash (AI'siz)**: 100 ballik baho — to'liqligi, ish tajribasi, maosh vakansiyaga mosligi, tayyorlik (qo'shimcha ish, jamoa), tillar va dasturlar (vakansiyada so'ralganlari alohida), halollik belgilari (uzun javoblarga nusxa qo'yish, juda tez to'ldirish, ko'p boshqa oynaga o'tish, sanalardagi nomuvofiqlik). Millati, oilasi, sog'lig'i, sudlanganligi kabi javoblar bahoga kirmaydi, AI'ga yuborilmaydi va faqat HR uchun hujjatda saqlanadi.
+- **Panelda**: nomzod kartasida «Anketa» oynasi — holati (yuborilgan, ochilgan, to'ldirilmoqda, yuborilgan), baho va izohlar, javoblar, Word hujjat va havolani nusxalash. Sozlamalar → Saralash → Anketa: usul (onlayn yoki fayl), keraksiz bo'limlarni o'chirish va nomzod ko'radigan sahifani oldindan ko'rish.
+- Havola ishlashi uchun ochiq manzil (Sozlamalar → Kanallar → Ochiq manzil) yoqilgan bo'lishi kerak; doimiy havola uchun nomli tunnel tavsiya etiladi. Ochiq manzil o'chiq bo'lsa yoki ovozli kanalda eski usul (fayl yuborish) ishlaydi.
+
 ## 3.5.1 — Jonli suhbatda probel panelda ovoz yozmaydi
 
 - **Ikki joyda javob berish tuzatildi**: jonli ovozli suhbat ochiq turganda probel (ovoz tugmasi) panel suhbatida ham ovoz yozishni boshlab, agent bir vaqtda ikki joyda javob berardi. Endi jonli suhbat paytida panel tugmalari ishlamaydi, panel ovozi yozilmaydi.
