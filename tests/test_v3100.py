@@ -115,6 +115,7 @@ def test_desktop_does_not_take_other_instance_port(monkeypatch, inst):
 def test_installer_is_per_instance():
     iss = (ROOT / "packaging" / "hr_agent.iss").read_text(encoding="utf-8-sig")
     assert re.search(r"AppId=\{\{6B1F3C2E-5A7D-4C1B-9E2A-3D8F0A9C7B41\}\{code:InstSuffix\}", iss)
+    assert "UsePreviousLanguage=no" in iss                     # AppId kodli bo'lsa Inno majburiy talab qiladi
     assert "DefaultDirName={localappdata}\\Programs\\{#AppName}{code:InstSuffix}" in iss
     assert 'ValueName: "HR-Agent{code:InstSuffix}"' in iss
     assert "{param:INSTANCE|}" in iss and "{src}\\*.hragent" in iss

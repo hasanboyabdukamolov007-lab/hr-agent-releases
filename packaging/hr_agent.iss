@@ -27,6 +27,8 @@ AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Programs\{#AppName}{code:InstSuffix}
 DefaultGroupName={#AppName}{code:InstTitle}
 UninstallDisplayName={#AppName}{code:InstTitle}
+; AppId kodli (har nusxa alohida) bo'lgani uchun Inno Setup buni talab qiladi
+UsePreviousLanguage=no
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\dist
