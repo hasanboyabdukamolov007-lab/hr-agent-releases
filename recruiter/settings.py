@@ -15,6 +15,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import instance
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = PACKAGE_DIR.parent
 TEMPLATES_DIR = PACKAGE_DIR / "templates" / "workspaces"
@@ -40,8 +42,8 @@ class WorkspaceError(ValueError):
 
 def _default_data_root() -> Path:
     if os.name == "nt":
-        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
-    return Path.home() / ".local" / "share" / APP_NAME.lower()
+        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / instance.app_name()
+    return Path.home() / ".local" / "share" / instance.app_name().lower()
 
 
 def data_root() -> Path:
@@ -71,6 +73,16 @@ def slugify(name: str) -> str:
     return (s or "agent")[:40].strip("-")
 
 
+# 3.10.0: namuna shablonlar neytral nomlandi; eski nomlar ham ishlayveradi (eski skriptlar/testlar uchun).
+TEMPLATE_ALIASES = {"alcana": "reklama-poligrafiya", "gift-master": "korporativ-sovgalar"}
+
+
+def resolve_template(name: str | None) -> str | None:
+    """Shablon nomi (yoki eski taxallusi) -> mavjud shablon papkasi nomi; topilmasa None."""
+    name = TEMPLATE_ALIASES.get(name or "", name or "")
+    return name if name and (TEMPLATES_DIR / name / "config" / "company.yaml").exists() else None
+
+
 def list_templates() -> list[str]:
     if not TEMPLATES_DIR.is_dir():
         return []
@@ -86,13 +98,14 @@ def list_workspaces() -> list[str]:
 
 
 def create_workspace(slug: str, *, template: str | None = None, company_name: str | None = None) -> Path:
-    """Yangi agent papkasi: shablondan (masalan, alcana) nusxa yoki bo'sh kompaniya profili."""
+    """Yangi agent papkasi: shablondan (masalan, reklama-poligrafiya) nusxa yoki bo'sh kompaniya profili."""
     if not SLUG_RE.match(slug):
         raise WorkspaceError(f"Noto'g'ri agent kodi: '{slug}'")
     ws = workspaces_dir() / slug
     if (ws / "config" / "company.yaml").exists():
         return ws
     ws.mkdir(parents=True, exist_ok=True)
+    template = resolve_template(template)
     src = TEMPLATES_DIR / template if template else None
     if src and (src / "config").is_dir():
         shutil.copytree(src / "config", ws / "config", dirs_exist_ok=True)

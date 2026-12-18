@@ -2,6 +2,21 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.10.0 — Universal agent paneli: har agent alohida
+
+- Agentlar endi bitta kompaniyaga bog'lanmaydi. Yangi agent o'z bo'sh profili bilan boshlanadi: «Kim nomidan ishlaydi»
+  maydoniga nom yoziladi, qolgani Sozlamalar → Kompaniya bo'limida. Asosiy agentning vakansiyalari, bilimlari, panel nomi va
+  logosi ko'chmaydi (xohlasangiz «nusxa olish» belgisi bor). Til, vaqt mintaqasi, ish vaqti va ovoz olinadi.
+- Har agentning paneli o'z roliga mos: HR roli yoqilmagan agentda Nomzodlar, Vakansiyalar, Topshiriqlar, Saralash va
+  Kanallar ko'rinmaydi; Tabriklar bo'limi faqat tabrik rollarida. Rol yoqilsa yoki o'chirilsa menyu darhol yangilanadi.
+- Tabrikchi kompaniya, xizmatlar, banklar yoki boshqa tashkilotlar haqida gapirmaydi: unga kompaniya faktlari va bilimlar
+  bazasi berilmaydi, tabrik matni va rahbar bilan suhbatda reklama taqiqlangan.
+- Namuna profillar umumiy qilindi: «Namuna Reklama» (reklama-poligrafiya) va «Namuna Sovg'alar» (korporativ-sovgalar).
+  Kodda aniq kompaniya nomi qolmadi; eski shablon nomlari ham ishlayveradi.
+- Bir kompyuterda bir nechta alohida agent dasturi: agent arxividagi o'rnatuvchi (yonida .hragent paketi bilan) yoki
+  `/INSTANCE=<kod>` bilan o'rnatilgan nusxa o'z papkasi, ma'lumotlari (%LOCALAPPDATA%\HR-Agent-<kod>), porti, belgisi,
+  «Windows bilan birga» yozuvi va yangilanishiga ega. Yangilanishda faqat o'z nusxasi yopiladi. Oddiy o'rnatish avvalgidek.
+
 ## 3.9.2 — Prompt tugmasi kompyuterdagi AI ilovasini ochadi
 
 - «Claude'da ochish» va «ChatGPT'da ochish» endi avval kompyuterga o'rnatilgan ilovani ochadi, prompt yozish maydonida turadi:

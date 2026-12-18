@@ -14,12 +14,13 @@ import sys
 import threading
 from typing import Callable
 
+from . import instance
 from .settings import get_store
 
 log = logging.getLogger("recruiter.always_on")
 GLOBAL = "_global"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_VALUE = "HR-Agent"
+RUN_VALUE = instance.app_name()   # 3.10.0: har o'rnatilgan nusxaning o'z qiymati (HR-Agent-<kod>)
 KEEP_AWAKE = "keep_awake"
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001

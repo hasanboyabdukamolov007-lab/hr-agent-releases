@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import socket
 import subprocess
@@ -23,6 +24,7 @@ import webbrowser
 from typing import Callable
 
 from . import always_on
+from . import instance
 from .settings import get_store
 
 log = logging.getLogger("recruiter.desktop")
@@ -65,7 +67,11 @@ def _port_free(port: int) -> bool:
 def _is_ours(port: int) -> bool:
     try:
         with urllib.request.urlopen(f"http://{HOST}:{port}/api/auth/state", timeout=2) as r:
-            return r.status == 200 and b"setup" in r.read(400)
+            if r.status != 200:
+                return False
+            data = json.loads(r.read(200_000).decode("utf-8", "replace"))
+        # 3.10.0: shu portda boshqa o'rnatilgan nusxa (boshqa agent dasturi) ishlayotgan bo'lsa — u «biz» emas
+        return isinstance(data, dict) and "setup" in data and (data.get("instance") or "") == instance.instance_id()
     except Exception:  # noqa: BLE001
         return False
 
@@ -252,7 +258,7 @@ def _start_tray(on_open: Callable[[], None], on_exit: Callable[[], None]):
     try:
         import pystray
         icon = pystray.Icon(
-            "HR-Agent", _tray_image(), f"{title()} — agent ishlayapti"[:120],
+            instance.app_name(), _tray_image(), f"{title()} — agent ishlayapti"[:120],
             menu=pystray.Menu(
                 pystray.MenuItem("Panelni ochish", lambda _i, _m: on_open(), default=True),
                 pystray.MenuItem("Chiqish (agent to'xtaydi)", lambda _i, _m: on_exit()),
@@ -298,7 +304,8 @@ def main(background: bool = False, attach: int | None = None) -> int:
         apply_pending(store)
     except Exception:  # noqa: BLE001
         log.exception("Agent paketi ochilmadi")
-    port = int(store.get("_global", "port", DEFAULT_PORT) or DEFAULT_PORT)
+    base = instance.default_port(DEFAULT_PORT)
+    port = int(store.get("_global", "port", base) or base)
     if not _port_free(port):
         if _is_ours(port):                       # ilova allaqachon ishlayapti
             return 0 if background else _window_only(port)

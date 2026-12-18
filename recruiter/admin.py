@@ -307,7 +307,7 @@ class AdminAgent:
                               "Vakansiyalar: " + (", ".join(rec.cfg.vacancies) or "hali yo'q") + "\n\n"
                               "Yoki oddiy so'z bilan yozing: \"eng mos 3 ta nomzodni ko'rsat\", "
                               "\"12-nomzodni ertaga 15:00 ga suhbatga chaqir\", \"12-nomzodga ertaga 10:00 da "
-                              "qo'ng'iroq qil\", \"2 ta pechatnik kerak, 25-dekabrgacha: e'lon tayyorla, saralanganlarga suhbat "
+                              "qo'ng'iroq qil\", \"2 ta sotuvchi kerak, 25-dekabrgacha: e'lon tayyorla, saralanganlarga suhbat "
                               "belgila va natijani menga yubor\" (reja tuzib, bosqichma-bosqich bajaraman), "
                               "\"@ali_valiyev ga bugun 15:00 da qo'ng'iroq qil, vakansiya "
                               "haqida gaplash\", \"menga hozir qo'ng'iroq qil\", \"yangi vakansiya qo'sh: buxgalter, "

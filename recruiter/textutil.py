@@ -116,10 +116,10 @@ def fmt_local(iso: str | None, offset_hours: float) -> str:
 # ============================================================================ 2.9.0: lotin → kirill, til aniqlash
 # Paneldagi `toCyrillic` (static/i18n.js) bilan bir xil qoidalar: {o'zgaruvchi}lar va brend nomlari o'zgarmaydi.
 _KEEP = re.compile(r"^(base|DeepSeek|OpenRouter|xAI|URL|Anthropic|Claude|Mistral|Groq|Grok|Gemini|Google|AI|API|"
-                   r"Telegram|Excel|Word|HR|HR-Agent|Heidelberg|Studio|Enter|UTC|ID|Hash|TTS|MB|ALCANA|username|"
+                   r"Telegram|Excel|Word|HR|HR-Agent|Heidelberg|Studio|Enter|UTC|ID|Hash|TTS|MB|username|"
                    r"development|tools|Live|Oʻzbekcha|Ўзбекча|Русский|English|gemini-…|my\.telegram\.org|"
                    r"px|Payme|Click|Merchant|HRA1|UZS)$")
-_BRANDS = ("OpenAI", "HR-Agent", "Telegram", "Gemini", "Excel", "Word", "Google", "API", "AI", "HR", "ALCANA",
+_BRANDS = ("OpenAI", "HR-Agent", "Telegram", "Gemini", "Excel", "Word", "Google", "API", "AI", "HR",
            "Studio", "my.telegram.org")
 _FIX = {"компютер": "компьютер", "литсенз": "лиценз"}
 _SINGLE = {"a": "а", "b": "б", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "ҳ", "i": "и", "j": "ж", "k": "к",

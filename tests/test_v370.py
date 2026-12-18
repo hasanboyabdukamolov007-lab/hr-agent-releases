@@ -249,7 +249,7 @@ def test_desktop_title_follows_lock(tmp_path, monkeypatch):
 
 def test_installer_picks_up_package():
     iss = (ROOT / "packaging" / "hr_agent.iss").read_text(encoding="utf-8")
-    assert re.search(r'Source: "\{src\}\\\*\.hragent".*DestDir: "\{localappdata\}\\HR-Agent\\import".*external', iss)
+    assert re.search(r'Source: "\{src\}\\\*\.hragent".*DestDir: "\{localappdata\}\\HR-Agent\{code:InstSuffix\}\\import".*external', iss)
 
 
 def test_new_keys_in_all_languages():

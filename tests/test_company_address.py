@@ -41,7 +41,7 @@ def rec_of(client: TestClient, app):
 
 
 def alcana(addr: str = NEW):
-    cfg = load_config(TPL / "alcana" / "config")
+    cfg = load_config(TPL / "reklama-poligrafiya" / "config")
     cfg.company.address = addr
     return cfg
 
@@ -96,7 +96,7 @@ def test_find_and_fix_stale():
 
 
 def test_templates_have_no_stale_addresses():
-    for t in ("alcana", "gift-master"):
+    for t in ("reklama-poligrafiya", "korporativ-sovgalar"):
         assert address.find_stale(load_config(TPL / t / "config")) == []
 
 
@@ -202,7 +202,7 @@ def test_vacancy_update():
 def test_old_company_yaml_without_new_fields_loads(tmp_path):
     import shutil
     dst = tmp_path / "config"
-    shutil.copytree(TPL / "alcana" / "config", dst)
+    shutil.copytree(TPL / "reklama-poligrafiya" / "config", dst)
     p = dst / "company.yaml"
     lines = [ln for ln in p.read_text(encoding="utf-8").splitlines()
              if not ln.startswith(("industry:", "office_hours:", "links:"))]

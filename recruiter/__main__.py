@@ -42,6 +42,14 @@ def setup_logging(log_dir: Path | None = None) -> None:
 
 
 INSTANCE_MUTEX = "HR-Agent-App-Running"   # packaging/hr_agent.iss shu nom bilan ilova yopilishini kutadi
+
+
+def mutex_name() -> str:
+    """3.10.0: alohida o'rnatilgan nusxa o'z mutexini ushlaydi (o'rnatuvchi faqat shu nusxani kutadi)."""
+    from .instance import suffix
+    return INSTANCE_MUTEX + suffix()
+
+
 _mutex_handle = None
 
 
@@ -52,7 +60,7 @@ def hold_instance_mutex() -> None:
         return
     try:
         import ctypes
-        _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, INSTANCE_MUTEX)
+        _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, mutex_name())
     except Exception:  # noqa: BLE001
         pass
 

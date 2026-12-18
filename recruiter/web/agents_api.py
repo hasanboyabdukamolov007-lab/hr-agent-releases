@@ -24,6 +24,8 @@ class AgentIn(BaseModel):
     gender: str = "f"
     moods: dict[str, int] = {}
     look: dict = {}
+    company: str = Field("", max_length=80)     # 3.9.x: agent kim nomidan ishlaydi (bo'sh — keyin to'ldiriladi)
+    copy_profile: bool = False                  # True — asosiy agentning kompaniya profilini nusxalash
 
 
 class AgentPatch(BaseModel):
@@ -106,7 +108,8 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
         except limits.LimitError as e:
             raise _bl_err(e) from e
         try:
-            ws = agents.new_workspace(store, user["workspace"], name)
+            ws = agents.new_workspace(store, user["workspace"], name, company=body.company,
+                                      copy_profile=body.copy_profile)
         except agents.AgentsError as e:
             raise _err(e) from e
         a = await runtime_get(ws)

@@ -1,0 +1,90 @@
+# VAKANSIYA (namuna). must_have — majburiy talablar; criteria — baholash mezonlari; test — amaliy savollar.
+
+slug: sotuv_menejeri
+title: Sotuv menejeri (B2B, reklama xizmatlari)
+status: open
+playbook: savdo
+aliases:
+- sotuv
+- menejer
+- менеджер по продажам
+- sales
+- savdo menejeri
+- prodaja
+- продажи
+- mijozlar bilan ishlash
+location: '{address} (ofis)'
+schedule: 09:00–18:00, 6/1
+salary:
+  min: null
+  max: null
+  currency: so'm
+  note: tajriba va natijaga qarab kelishiladi
+duties:
+- Instagram/Facebook va qo'ng'iroqlardan kelgan murojaatlarni qayta ishlash va bitimga olib chiqish
+- Tijorat taklifi tayyorlash, narx hisoblash, buyurtmani rasmiylashtirish
+- AmoCRM’da mijoz bosqichlarini to'g'ri yuritish
+conditions:
+- Sotuvdan foiz (bonus)
+description: ''
+must_have:
+- id: sales_exp
+  text: Sotuvda kamida 6 oy tajriba
+  ask: Sotuvda qancha va nima sotib ishlagansiz?
+- id: languages
+  text: O'zbek va rus tillarida erkin muloqot qiladi
+  ask: O'zbek va rus tillarida mijoz bilan erkin gaplasha olasizmi?
+screening:
+- id: b2b
+  ask: Kompaniyalarga (B2B) sotish tajribangiz bormi?
+- id: crm
+  ask: CRM (AmoCRM, Bitrix24) bilan ishlaganmisiz?
+- id: results
+  ask: Oxirgi ishingizda oylik sotuv rejangiz va natijangiz qanday edi?
+criteria:
+- id: sales_skill
+  title: Sotuv ko'nikmasi (test)
+  weight: 30.0
+  rubric: Ehtiyojni aniqlash, e'tirozlarga javob, bitimni yopish
+- id: b2b
+  title: B2B / reklama sohasi tajribasi
+  weight: 20.0
+  rubric: 0 — yo'q; 3 — B2C da kuchli; 5 — B2B reklama/poligrafiya sotgan
+- id: results
+  title: Natijalar
+  weight: 15.0
+  rubric: Raqamlar bilan aniq natija aytadimi
+- id: crm
+  title: CRM va intizom
+  weight: 10.0
+  rubric: AmoCRM/Bitrix bilan ishlagan, bosqichlarni yuritadi
+- id: language
+  title: Til va muloqot
+  weight: 10.0
+  rubric: O'zbek va rus tillarida savodli va xushmuomala
+- id: reliability
+  title: Barqarorlik va intizom
+  weight: 15.0
+  rubric: Ish tarixi barqarorligi (tez-tez ish almashtirmaganmi), ketish sabablari, uzoq muddat ishlash niyati
+test:
+- id: t1
+  question: 'Mijoz: «Sizlarda qimmat ekan, boshqa joyda 30% arzon». Nima deb javob berasiz?'
+  ideal: Narxni darhol tushirmaydi; nimani solishtirayotganini aniqlaydi (material, kafolat, muddat, o'rnatish),
+    qiymatni tushuntiradi, muqobil variant taklif qiladi, keyingi qadamni belgilaydi.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: Instagramdan «peshlavha qancha turadi?» degan murojaat keldi. Birinchi 3 ta savolingiz?
+  ideal: O'lcham va joylashuv (fasad foto), turi (hajmli harf, lightbox, yoritish), muddat va byudjet; kontakt raqamini
+    oladi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Mijoz to'lov qilishni 2 haftadan beri cho'zyapti. Nima qilasiz?
+  ideal: Muloyim eslatadi, sababini aniqlaydi, aniq sana kelishadi, CRMga yozadi, kerak bo'lsa rahbarni ogohlantiradi.
+  kind: situational
+  weight: 1.0
+test_weight: 0.3
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

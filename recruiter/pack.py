@@ -12,7 +12,7 @@ Format (hamma bo'limlar ixtiyoriy, faqat hr_agent_pack: 1 majburiy):
       screening: {order: filters_first, form_enabled: true, tests_enabled: true, ...}
       interview: {place: ..., slots: ...}
     vacancies:                     # slug bo'yicha: bor vakansiya — berilgan maydonlar yangilanadi,
-      - slug: pechatnik            #   yo'q bo'lsa — yangi vakansiya (to'liq: title, criteria ...)
+      - slug: sotuvchi             #   yo'q bo'lsa — yangi vakansiya (to'liq: title, criteria ...)
         description: ...
     all_vacancies:
       ext_filter: {min_iq: 100}    # barcha vakansiyalarga (IQ / shaxsiyat filtri)

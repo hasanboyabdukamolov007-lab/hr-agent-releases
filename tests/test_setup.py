@@ -18,7 +18,7 @@ from recruiter.schemas import (CompanyD, ConfigPatch, CriterionD, InterviewD, Kn
 from recruiter.settings import TEMPLATES_DIR as WORKSPACES_DIR, slugify  # noqa: E402
 from recruiter.textutil import normalize_phone, sheet_title  # noqa: E402
 
-GM = WORKSPACES_DIR / "gift-master" / "config"
+GM = WORKSPACES_DIR / "korporativ-sovgalar" / "config"
 
 
 def _vac(slug="ofitsiant", weights=(30, 30, 20, 20), title="Ofitsiant") -> VacancyD:
@@ -126,7 +126,7 @@ def test_write_history_and_rollback():
     assert new.company.name == "Oqtepa" and "ofitsiant" in new.vacancies and new.knowledge_files == ["faq.md"]
     assert (cdir / "knowledge" / "_namuna_faq.md").exists()   # namuna fayl o'chirilmaydi
     configio.rollback(cdir, hdir, snap.name)
-    assert load_config(cdir).company.name == "Gift Master"
+    assert load_config(cdir).company.name == "Namuna Sovg'alar"
     assert len(configio.list_history(hdir)) == 2              # qaytarishdan oldingi holat ham saqlandi
     try:
         configio.rollback(cdir, hdir, "../../etc")

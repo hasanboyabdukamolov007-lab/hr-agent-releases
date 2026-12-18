@@ -16,6 +16,12 @@ MAX_AGENTS = 10            # uy agenti bilan birga
 # Yangi agentga uy agentidan ko'chirilmaydigan sozlamalar: Telegram akkaunti va unga bog'liq narsalar,
 # pauza holati, agentlar ro'yxati va faol agent belgisi.
 _NO_COPY = {"tg_session", "tg_me", "tg_report_chat", "ai_paused", AGENTS_KEY}
+# 3.9.x: yangi agent odatda o'z (bo'sh) kompaniya profili bilan boshlanadi — boshqa kompaniyaga bog'lanib qolmasin.
+# Shunda uy agentining brendi (panel nomi/logo) ham olinmaydi; AI kalitlari va texnik sozlamalar olinadi.
+_NO_COPY_FRESH = {"brand"}
+# Bo'sh profilga uy agentidan o'tadigan texnik (kompaniyaga xos bo'lmagan) maydonlar
+CARRY_FIELDS = ("language", "utc_offset_hours", "phone_country_code", "working_hours", "reply_timing", "voice",
+                "max_agent_turns")
 
 
 class AgentsError(ValueError):
@@ -53,8 +59,30 @@ def set_active(store, user: dict, ws: str) -> str:
     return ws
 
 
-def new_workspace(store, home: str, name: str) -> str:
-    """Uy agentining sozlamalaridan nusxa olib, yangi ish joyi yaratadi (Telegramsiz) va ro'yxatga qo'shadi."""
+def _fresh_config(src, dst, company: str) -> None:
+    """Bo'sh kompaniya profili: nomi — berilgani, vakansiya/bilim/manba yo'q; til, vaqt mintaqasi, ish vaqti,
+    javob tezligi va ovoz uy agentidan olinadi."""
+    import yaml
+
+    from .configio import HEADERS, _dump, create_config
+    create_config(dst, company)
+    try:
+        home = yaml.safe_load((src / "company.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        home = {}
+    p = dst / "company.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    for k in CARRY_FIELDS:
+        if k in home:
+            data[k] = home[k]
+    _dump(p, HEADERS["company"], data)
+
+
+def new_workspace(store, home: str, name: str, *, company: str = "", copy_profile: bool = False) -> str:
+    """Yangi ish joyi (Telegramsiz) yaratib, ro'yxatga qo'shadi.
+
+    copy_profile=True — uy agentining kompaniya profili, vakansiyalari, bilimlari va ko'nikmalari nusxalanadi.
+    Aks holda (standart) agent o'z profili bilan boshlanadi: nomi `company`, qolgani panelda to'ldiriladi."""
     fam = family(store, home)
     if not fam:
         raise AgentsError("no_workspace")
@@ -66,11 +94,15 @@ def new_workspace(store, home: str, name: str) -> str:
     src = workspaces_dir() / home
     dst = workspaces_dir() / slug
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src / "config", dst / "config", dirs_exist_ok=True)
-    if (src / "skills").is_dir():
-        shutil.copytree(src / "skills", dst / "skills", dirs_exist_ok=True)
+    if copy_profile:
+        shutil.copytree(src / "config", dst / "config", dirs_exist_ok=True)
+        if (src / "skills").is_dir():
+            shutil.copytree(src / "skills", dst / "skills", dirs_exist_ok=True)
+    else:
+        _fresh_config(src / "config", dst / "config", " ".join((company or "").split())[:80])
+    skip = _NO_COPY if copy_profile else _NO_COPY | _NO_COPY_FRESH
     for key, value in store.scope_items(home).items():
-        if key in _NO_COPY or key.startswith("active_agent:"):
+        if key in skip or key.startswith("active_agent:"):
             continue
         store.set(slug, key, value)
     store.set(home, AGENTS_KEY, [w for w in fam if w != home] + [slug])

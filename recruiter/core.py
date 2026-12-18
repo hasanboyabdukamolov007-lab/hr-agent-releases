@@ -62,6 +62,13 @@ def config_revision(config_dir: Path) -> str:
     return datetime.fromtimestamp(latest, tz=timezone.utc).isoformat(timespec="microseconds")
 
 
+
+# 3.10.0: Tabrikchi rahbarni yoki u aytgan odamni tabriklaganda — faqat tabrik, begona mavzusiz
+GREET_OWNER_RULE = (
+    " Rahbar o'zini yoki boshqa odamni tabriklashni so'rasa yoki sinab ko'rsa — tirik odamdek shaxsiy, iliq tabrik "
+    "yoz (2–5 gap). Tabrikka kompaniya, uning xizmatlari, mijozlari, banklar, reklama yoki bazadagi boshqa "
+    "ma'lumotlarni qo'shma; faqat rahbar aytgan narsaga tayan.")
+
 class Recruiter:
     def __init__(self, settings: Settings, cfg: AppConfig, db: DB, llm: LLM):
         self.settings = settings
@@ -179,7 +186,8 @@ class Recruiter:
                 + (f"Vazifang: {goal} " if goal else "")
                 + "Hozir rahbar (egang) bilan gaplashyapsan, mijoz bilan emas. O'zingni HR yoki rekruter deb "
                   "tanishtirma. Rahbarga rolingga oid ishlarda aniq, qisqa yordam ber; quyidagi nomzodlar bazasi "
-                  "vositalari ham bor, lekin ularni faqat rahbar so'rasa ishlat.")
+                  "vositalari ham bor, lekin ularni faqat rahbar so'rasa ishlat."
+                + (GREET_OWNER_RULE if role.slug == "tabrikchi" else ""))
 
     def routes_new(self) -> bool:
         """3.2.0: yangi suhbat rolga yo'naltiriladimi. Bir nechta rol yoqilgan bo'lsa yoki yagona rol HR
