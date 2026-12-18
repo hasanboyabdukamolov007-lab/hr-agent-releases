@@ -834,3 +834,4 @@ h1{font-size:23px;font-weight:600}
   .live-stage{width:240px;height:240px}
   .ag-form2{grid-template-columns:1fr}.ag-side{position:static}.ag-stage{height:220px}
 }
+.pv-frame{display:block;width:100%;height:72vh;border:1px solid var(--line);border-radius:12px;background:#fff}

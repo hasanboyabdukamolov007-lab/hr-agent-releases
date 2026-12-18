@@ -2,6 +2,12 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.7.1 — Dastur oynasida yuklab olish ishlaydi
+
+- **Yuklab olish tuzatildi**: dastur oynasida yuklab olish havolalari (agent arxivi, nomzod anketasining Word fayli, skill natijasi, eksportlar) bosilganda hech narsa bo'lmasdi: oyna yuklab olishni jimgina bekor qilardi. Endi Windows «Saqlash» oynasi chiqadi va faylni qayerga saqlashni tanlaysiz.
+- **Anketani oldindan ko'rish tuzatildi**: Sozlamalar → Saralash → Anketa'dagi «Oldindan ko'rish» sahifani tashqi brauzerda ochardi va u yerda panelga kirilmagani uchun «auth» xatosi chiqardi. Endi sahifa dastur ichida, alohida oynada ochiladi.
+- **«Papkada ko'rsatish»**: agent arxivi tayyor bo'lgach, uning yonidagi tugma arxiv turgan papkani ochadi va faylni belgilab ko'rsatadi. Uni flesh yoki Telegram'ga sudrab o'tkazish mumkin.
+
 ## 3.7.0 — Agentni alohida dastur qilib topshirish
 
 - **«Alohida dastur qilish»**: «Jamoa» menyusida har bir agent yonida yuklab olish belgisi. U agentni boshqa kompyuterga topshirish uchun bitta arxiv yig'adi: HR-Agent o'rnatuvchisi, agent paketi (.hragent) va o'zbek va rus tilidagi yo'riqnoma. Arxivni flesh yoki Telegram orqali berasiz.
