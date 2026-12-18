@@ -19,7 +19,7 @@ from recruiter.schemas import (CriterionScore, EvaluationOut, Fact, InterviewTur
                                TestAnswer, TestScore)
 from recruiter.settings import TEMPLATES_DIR as WORKSPACES_DIR  # noqa: E402
 
-CONFIG_DIR = WORKSPACES_DIR / "gift-master" / "config"
+CONFIG_DIR = WORKSPACES_DIR / "korporativ-sovgalar" / "config"
 from recruiter.textutil import contains_any, match_vacancy, to_latin  # noqa: E402
 
 CFG = load_config(CONFIG_DIR)

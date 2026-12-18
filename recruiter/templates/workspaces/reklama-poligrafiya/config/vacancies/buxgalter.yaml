@@ -1,0 +1,84 @@
+# VAKANSIYA (namuna). must_have — majburiy talablar; criteria — baholash mezonlari; test — amaliy savollar.
+
+slug: buxgalter
+title: Buxgalter
+status: open
+playbook: ofis-moliya
+aliases:
+- buxgalter
+- бухгалтер
+- hisobchi
+- 1c
+- 1с
+- soliq
+- accounting
+location: '{address} (ofis)'
+schedule: 09:00–18:00, 5/2 yoki 6/1 (kelishiladi)
+salary:
+  min: null
+  max: null
+  currency: so'm
+  note: tajriba va natijaga qarab kelishiladi
+duties:
+- 1C’da birlamchi hujjatlar, kirim-chiqim, ombor va ish haqini yuritish
+- Soliq hisobotlarini tayyorlash va topshirish (my.soliq.uz)
+- Kontragentlar bilan solishtirma dalolatnomalar, rahbarga moliyaviy hisobot
+conditions: []
+description: ''
+must_have:
+- id: accounting_exp
+  text: Buxgalteriyada kamida 1 yil tajriba
+  ask: Buxgalter bo'lib qancha va qanday kompaniyalarda ishlagansiz?
+- id: onec
+  text: 1C da ishlay oladi
+  ask: 1C ning qaysi konfiguratsiyasida ishlagansiz?
+screening:
+- id: tax
+  ask: QQS va foyda solig'i hisobotlarini o'zingiz topshirganmisiz?
+- id: payroll
+  ask: Ish haqi hisoblash va JShDS bilan ishlaganmisiz?
+- id: edo
+  ask: Elektron hisob-faktura (Didox, Faktura.uz) bilan ishlaysizmi?
+criteria:
+- id: accounting
+  title: Buxgalteriya bilimi (test)
+  weight: 30.0
+  rubric: Provodkalar, QQS, ish haqi, inventarizatsiya
+- id: onec
+  title: 1C
+  weight: 20.0
+  rubric: 0 — yo'q; 3 — hujjat kiritadi; 5 — hisobot va sozlamalarni biladi
+- id: tax
+  title: Soliq hisobotlari
+  weight: 20.0
+  rubric: O'zi tayyorlab topshirgan, muddatlarni biladi
+- id: accuracy
+  title: Aniqlik va mas'uliyat
+  weight: 15.0
+  rubric: Xatoga munosabat, ikki marta tekshirish odati
+- id: reliability
+  title: Barqarorlik va intizom
+  weight: 15.0
+  rubric: Ish tarixi barqarorligi (tez-tez ish almashtirmaganmi), ketish sabablari, uzoq muddat ishlash niyati
+test:
+- id: t1
+  question: Oy oxirida kassa va 1C qoldig'i mos kelmadi. Qanday tekshirasiz?
+  ideal: Kunlik kassa hujjatlarini 1C bilan solishtiradi, kiritilmagan/ikki marta kiritilgan operatsiyalarni qidiradi,
+    farqni hujjatlashtiradi, rahbarga xabar beradi.
+  kind: situational
+  weight: 1.0
+- id: t2
+  question: Ta'minotchi hisob-faktura yubordi, lekin mahsulot hali omborga kelmagan. Nima qilasiz?
+  ideal: Qabul qilmaydi yoki kutish holatida qoldiradi, ta'minot bo'limi bilan tekshiradi, tovar kelgach dalolatnoma
+    bilan rasmiylashtiradi.
+  kind: situational
+  weight: 1.0
+- id: t3
+  question: Rahbar oylik foyda haqida bir sahifalik hisobot so'radi. Unda nimalar bo'ladi?
+  ideal: Daromad, tannarx, asosiy xarajatlar, soliqlar, sof foyda, o'tgan oy bilan solishtirish va 2–3 ta xulosa.
+  kind: situational
+  weight: 1.0
+test_weight: 0.3
+thresholds:
+  shortlist: 70.0
+  reserve: 55.0

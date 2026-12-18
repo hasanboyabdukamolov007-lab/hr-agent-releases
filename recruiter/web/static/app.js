@@ -339,11 +339,16 @@ const PAGES = [
 // 3.3.0: bo'limlar guruhlangan — har guruhning o'z rangi (bosmaxona CMYK bo'yoqlari)
 const NAV_GROUPS = [["ish", ["home", "chat", "tasks", "approvals"]], ["odam", ["candidates", "contacts", "greet", "inbox", "calls"]],
   ["sozla", ["vacancies", "roles", "skills", "settings"]], ["yordam", ["ustoz", "help"]]];
+// 3.10.0: har agentga faqat o'z rollariga mos bo'limlar (HR'siz agentda nomzod/vakansiya/saralash yo'q)
+const hrOn = () => S.me?.features?.hr !== false;
+const greetOn = () => !S.me?.features || !!(S.me.features.greet || S.me.features.greet_orders);
+const PAGE_ON = {candidates: hrOn, vacancies: hrOn, tasks: hrOn, greet: greetOn};
+const pageOn = (id) => !PAGE_ON[id] || PAGE_ON[id]();
 const secOf = (page) => (NAV_GROUPS.find((g) => g[1].includes(page)) || NAV_GROUPS[0])[0];
 function navHtml() {
   const byId = Object.fromEntries(PAGES.map((p) => [p[0], p]));
   return NAV_GROUPS.map(([g, ids]) => {
-    const items = ids.filter((id) => byId[id] && (id !== "ustoz" || isAdmin()) && (id !== "roles" || !S.locked)).map((id) => { const [, ic, k] = byId[id];
+    const items = ids.filter((id) => byId[id] && pageOn(id) && (id !== "ustoz" || isAdmin()) && (id !== "roles" || !S.locked)).map((id) => { const [, ic, k] = byId[id];
       return `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`; }).join("");
     return `<div class="nav-g" data-sec="${g}"><div class="nav-gh">${t("navg." + g)}</div>${items}</div>`;
   }).join("");
@@ -384,6 +389,15 @@ async function startShell() {
   stopTimers();
   S.timers.push(setInterval(refreshStatus, 20000));
 }
+// 3.10.0: rol yoqilsa/o'chirilsa menyu darhol o'sha agentga moslashadi
+async function refreshNav() {
+  try { S.me = await api("/api/me"); } catch (e) { return; }
+  const nav = $(".nav");
+  if (!nav) return;
+  nav.innerHTML = navHtml();
+  $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === S.page));
+  renderStatus();
+}
 function stopTimers() { S.timers.forEach(clearInterval); S.timers = []; if (S.chatTimer) clearInterval(S.chatTimer); }
 async function refreshStatus() {
   try { S.me = await api("/api/me"); S.overview = await api("/api/overview"); renderStatus(); } catch (e) { /* jim */ }
@@ -418,7 +432,7 @@ async function togglePause() {
 }
 function route() {
   const parts = (location.hash || "#/home").slice(2).split("/");
-  const page = PAGES.some((p) => p[0] === parts[0]) ? parts[0] : "home";
+  const page = PAGES.some((p) => p[0] === parts[0]) && pageOn(parts[0]) ? parts[0] : "home";
   S.page = page; S.param = parts[1] || null;
   if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
   $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
@@ -599,7 +613,9 @@ function agentForm(a, tab = "main") {
           <button type="button" data-g="f" class="${cur.gender !== "m" ? "on" : ""}">${t("ag.g_f")}</button>
           <button type="button" data-g="m" class="${cur.gender === "m" ? "on" : ""}">${t("ag.g_m")}</button></div></div>
         <div class="f">${t("ag.f_moods")}${moodSliders(cur.moods)}</div>
-        ${isNew ? `<p class="small faint">${t("ag.new_hint")}</p>` : ""}</div>
+        ${isNew ? `<label class="f">${t("ag.f_company")}<input class="input" id="ag-company" maxlength="80" placeholder="${esc(t("ag.f_company_ph"))}"><span class="hint">${t("ag.f_company_hint")}</span></label>
+        <label class="row gap small"><input type="checkbox" id="ag-copy"> ${t("ag.f_copy")}</label>
+        <p class="small faint">${t("ag.new_hint")}</p>` : ""}</div>
       <div class="lk" data-agp="look" id="lk-box"><p class="small faint">${t("a3d.loading")}</p></div>
     </div></div>`;
   const del = !isNew && !a.home ? `<button class="btn bad" id="ag-del">${t("ag.delete")}</button><span class="grow"></span>` : "";
@@ -654,6 +670,7 @@ function agentForm(a, tab = "main") {
     const payload = {name: $("#ag-name", m).value.trim(), role: $("#ag-role", m)?.value || "", gender, moods: moodsNow()};
     if (M) payload.look = look;
     if (isNew && !payload.role) { showTab("main"); return toast(t("ag.f_role_pick"), "bad"); }
+    if (isNew) { payload.company = $("#ag-company", m).value.trim(); payload.copy_profile = $("#ag-copy", m).checked; }
     if (!isNew && (!payload.role || payload.role === a.role)) delete payload.role;
     const r = await act(e.currentTarget, () => isNew
       ? api(`/api/agents?lang=${S.lang}`, {body: payload})
@@ -661,7 +678,7 @@ function agentForm(a, tab = "main") {
     if (!r) return;
     S.agents = r; closeModal();
     toast(isNew ? t("ag.created") : t("ag.saved"), "ok");
-    if (isNew) startShell(); else { renderAgentSwitch(); if (S.page === "home") route(); }
+    startShell();   // 3.10.0: rol o'zgarsa menyu ham yangilanadi
   };
   $("#ag-del", m)?.addEventListener("click", async () => {
     if (!await confirmBox(t("ag.delete_q", {name: esc(agentTitle(a))}), t("ag.delete"), true)) return;
@@ -1706,7 +1723,7 @@ async function pageHome() {
     [!!ov.status.ai, "s_ai", "#/settings/ai", t("home.s_ai_sub"), t("home.open_settings")],
     [ov.status.telegram === "on", "s_tg", "#/settings/telegram", ov.status.telegram === "error" ? t("home.tg_error") + " " + (ov.status.telegram_error || "") : t("home.s_tg_sub"), t("home.connect")],
     [!!ov.has_vacancies, "s_vac", "#/vacancies", t("home.s_vac_sub"), t("home.create_vacancy")],
-  ];
+  ].filter((x) => hrOn() || x[1] !== "s_vac");
   const pending = steps.filter((x) => !x[0]).length;
   const usBtn = us && !us.complete ? `<a class="btn sm" href="#/ustoz">${ic15("check")} ${t("ust.open_btn")} · ${us.done_count}/${us.total}</a>` : "";
   const setup = pending ? `<div class="card setup"><div class="card-h"><h2 class="grow">${t("home.setup")}</h2>${usBtn}<span class="small muted">${steps.length - pending}/${steps.length}</span></div>
@@ -1718,17 +1735,17 @@ async function pageHome() {
   if (!S.agents) await loadAgents();
   c.innerHTML = `${teamStrip()}${stale}${setup}${usCard}
     <div class="top-row">
-      <div class="card pipe">${stage(k.today, t("home.k_today"))}${stage(k.talking, t("home.k_talking"))}${stage(k.shortlisted, t("home.k_short"), "key")}${stage(k.interview, t("home.k_interview"))}${stage(k.hired, t("home.k_hired"))}</div>
+      ${hrOn() ? `<div class="card pipe">${stage(k.today, t("home.k_today"))}${stage(k.talking, t("home.k_talking"))}${stage(k.shortlisted, t("home.k_short"), "key")}${stage(k.interview, t("home.k_interview"))}${stage(k.hired, t("home.k_hired"))}</div>` : ""}
       <a class="need ${k.approvals ? "on" : ""}" href="#/approvals"><div class="v">${k.approvals}</div><div class="l">${k.approvals ? t("home.need") : t("home.need_none")}</div></a>
     </div>
     <div class="dash">
-      <div class="col gap-lg">
+      ${hrOn() ? `<div class="col gap-lg">
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.tasks")}</h2><button class="btn sm primary" id="h-new">${icon("plus").replace("<svg", '<svg width="14" height="14"')} ${t("task.new")}</button></div>
           ${ov.tasks.length ? ov.tasks.map(taskRow).join("") : `<div class="empty"><b>${t("task.empty")}</b>${t("task.empty_sub")}</div>`}</div>
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.attention")}</h2><span class="faint small">${t("home.attention_sub")}</span></div>
           ${ov.attention.length ? ov.attention.map((r) => `<div class="att" data-cid="${r.id}">${avatar(r)}<div class="grow"><div style="font-weight:600">${esc(r.name)}</div><div class="small muted ellipsis">${esc(r.needs_human || "")}</div></div>${stageBadge(r.stage)}</div>`).join("")
             : `<div class="empty">${t("home.attention_empty")}</div>`}</div>
-      </div>
+      </div>` : ""}
       <div class="col gap-lg">
         <div class="card"><div class="card-h"><h2 class="grow">${t("home.activity")}</h2></div>
           <div class="feed">${feed.length ? feed.map((e) => `<div class="it"><span class="when">${fmtTime(e.at)}</span><span class="grow">${e.name ? `<a href="#/candidates/${e.candidate_id}">${esc(e.name)}</a> · ` : ""}<span class="muted">${esc(evLabel(e.kind))}</span>${e.detail ? ` <span class="faint">${esc(evDetail(e).slice(0, 120))}</span>` : ""}</span></div>`).join("") : `<div class="empty">${t("home.activity_empty")}</div>`}</div></div>
@@ -1736,7 +1753,8 @@ async function pageHome() {
         ${costCard(ov.cost)}
       </div>
     </div>`;
-  $("#h-new").onclick = taskModal;
+  const hn = $("#h-new");
+  if (hn) hn.onclick = taskModal;
   bindTeam(c);
   $$(".att").forEach((el) => el.onclick = () => go("#/candidates/" + el.dataset.cid));
   bindTaskRows(c, pageHome);
@@ -2419,7 +2437,7 @@ function rolesTab() {
     $("[data-on]", el).onchange = async (e) => {
       const want = e.target.checked;
       if (!await act(null, () => api(`/api/roles/${encodeURIComponent(slug)}/enabled`, {body: {enabled: want}}), want ? t("roles.enabled_toast") : t("roles.disabled_toast"))) e.target.checked = !want;
-      else pageRoles();
+      else { pageRoles(); refreshNav(); }
     };
     $$("[data-ra]", el).forEach((b) => b.onclick = (e) => roleAction(r, b.dataset.ra, e.currentTarget));
   });
@@ -3391,13 +3409,13 @@ function connForm(tp, cur = null) {
 }
 
 async function pageSettings() {
-  const tab = SET_TABS.includes(S.param) ? S.param : "ai";
+  const tab = SET_TABS.includes(S.param) && (!["screening", "channels"].includes(S.param) || hrOn()) ? S.param : "ai";
   S.settingsTab = tab;
   const c = $("#content");
   let st;
   try { st = await api("/api/settings"); } catch (e) { c.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
   S.settings = st;
-  const tabs = SET_TABS.filter((x) => !["users", "billing"].includes(x) || st.is_admin);
+  const tabs = SET_TABS.filter((x) => (!["users", "billing"].includes(x) || st.is_admin) && (!["screening", "channels"].includes(x) || hrOn()));
   const SIC = {ai: "spark", voice: "mic", telegram: "plane", channels: "hash", company: "building", screening: "check", interface: "sliders", users: "people", billing: "card", account: "user"};
   const groups = [["ai", "voice", "telegram", "channels"], ["company", "screening", "users", "billing"], ["interface", "account"]];
   const nav = groups.map((g) => g.filter((x) => tabs.includes(x)).map((x) => `<button data-s="${x}" class="${x === tab ? "on" : ""}">${icon(SIC[x])}<span>${t("set." + x)}</span></button>`).join("")).join('<div class="sep"></div>');
@@ -5203,6 +5221,7 @@ function usBind(c, st, d) {
   $$("[data-role]", c).forEach((cb) => cb.onchange = async (e) => {
     const want = e.target.checked;
     if (!await act(null, () => api(`/api/roles/${encodeURIComponent(e.target.dataset.role)}/enabled`, {body: {enabled: want}}), want ? t("roles.enabled_toast") : t("roles.disabled_toast"))) e.target.checked = !want;
+    else refreshNav();
   });
   $("#us-roles-ok", c).onclick = async (e) => {
     if (await act(e.currentTarget, () => api("/api/ustoz", {body: {roles_ok: true}}))) usNext();
@@ -5352,7 +5371,7 @@ async function pageGreet() {
     ${notes.join("")}
     <div class="seg" id="gr-tabs">${tabs.map((k) => `<button data-v="${k}" class="${S.grTab === k ? "on" : ""}">${t("gr.tab_" + k)}${k === "contacts" ? ` (${d.contacts.length})` : k === "orders" && d.orders.items.some((o) => o.status === "new") ? ` (${d.orders.items.filter((o) => o.status === "new").length})` : ""}</button>`).join("")}</div>
     <div id="gr-body"></div></div>`;
-  $("#gr-on")?.addEventListener("click", (e) => act(e.currentTarget, async () => { await api("/api/roles/tabrikchi/enabled", {body: {enabled: true}}); pageGreet(); }, t("gr.turned_on")));
+  $("#gr-on")?.addEventListener("click", (e) => act(e.currentTarget, async () => { await api("/api/roles/tabrikchi/enabled", {body: {enabled: true}}); pageGreet(); refreshNav(); }, t("gr.turned_on")));
   $$("#gr-tabs button").forEach((b) => b.onclick = () => { S.grTab = b.dataset.v; pageGreet(); });
   ({queue: grQueue, orders: grOrders, contacts: grContacts, holidays: grHolidays, settings: grSettings})[S.grTab]($("#gr-body"), d);
 }

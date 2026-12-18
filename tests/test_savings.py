@@ -24,7 +24,7 @@ from recruiter.llm import LLM, LLMError, LLMQuotaError  # noqa: E402
 from recruiter.settings import TEMPLATES_DIR, parse_budget  # noqa: E402
 from recruiter.sourcer import Sourcer  # noqa: E402
 
-CFG = load_config(TEMPLATES_DIR / "gift-master" / "config")
+CFG = load_config(TEMPLATES_DIR / "korporativ-sovgalar" / "config")
 KEY = "A" * 39
 
 

@@ -637,7 +637,7 @@ Qoidalar:
 - Sozlamani o'zgartirish so'ralsa (yangi vakansiya, maosh, talab, ish tartibi, FAQ, vakansiyani yopish) —
   propose_config_change vositasini rahbarning so'zlari bilan chaqir, taklifni ko'rsat va tasdiq so'ra.
   apply_config_change ni FAQAT rahbar aniq tasdiqlaganidan keyin ("ha", "tasdiqlayman", "saqla") chaqir.
-- "3 ta pechatnik kerak, 20-dekabrgacha" kabi bitta buyruq — create_hiring_task (sanani YYYY-MM-DD ga aylantir).
+- "3 ta sotuvchi kerak, 20-dekabrgacha" kabi bitta buyruq — create_hiring_task (sanani YYYY-MM-DD ga aylantir).
   Bunday vakansiya hali yo'q bo'lsa — avval propose_config_change bilan vakansiya taklifini tayyorla.
 - Ko'p bosqichli topshiriq (bir nechta amal, vaqt o'tib natija yig'ish, "...qilib, keyin menga yubor", "haftada
   saralab, suhbatga chaqir" va h.k.) — create_plan ni rahbar so'zlari bilan chaqir. Reja o'zi rahbarga ko'rsatiladi,

@@ -21,7 +21,7 @@ To‘liq ro‘yxat — [CHANGELOG.md](CHANGELOG.md). Qisqasi:
 ## O‘rnatish (Windows)
 
 1. `HR-Agent-Setup-3.0.0.exe` ni ishga tushiring. Administrator huquqi kerak emas.
-2. Birinchi ochilishda hisob yarating: ism, login, parol, kompaniya nomi. Shablon ixtiyoriy: bo‘sh profil yoki tayyor namuna (masalan, poligrafiya uchun **alcana**).
+2. Birinchi ochilishda hisob yarating: ism, login, parol, kompaniya nomi. Shablon ixtiyoriy: bo‘sh profil yoki tayyor namuna (masalan, poligrafiya uchun **reklama-poligrafiya**).
 3. Bosh sahifada **«Ustoz bilan sozlash»** ni bosing — u keyingi qadamlarni birma-bir ochadi. Yoki qo‘lda: **Sozlamalar → AI**: tanlagan AI xizmatingizdan olingan API kalitni kiriting (Gemini uchun Google AI Studio) va «Saqlash va tekshirish»ni bosing. Panel kalitni Google'ning modellar ro'yxati orqali sinaydi va har bir tanlangan model kalitingizda bor-yo'qligini ko'rsatadi. Xato bo'lsa, sababi (noto'g'ri kalit, hudud, limit, proksi/SSL, internet) va Google'ning asl javobi chiqadi.
 4. **Sozlamalar → Telegram akkaunt**: agent uchun alohida Telegram raqam oching, `my.telegram.org → API development tools` dan API ID va API Hash oling, raqamni kiriting, Telegram yuborgan kodni va (bo‘lsa) ikki bosqichli parolni kiriting.
 5. **Sozlamalar → Kanallar**: e’lonlar qo‘yiladigan Telegram kanal/guruhlarni qo‘shing.
@@ -39,7 +39,7 @@ Har bir foydalanuvchining o‘z agenti, o‘z Telegram akkaunti va o‘z bazasi 
 - **Vakansiyalar** — har bir lavozim uchun savollar, baholash mezonlari, testlar va o‘tish ballari. Agent kompaniya ma’lumoti, soha va hududga qarab yangi vakansiya taklif qiladi, siz tasdiqlaysiz.
 - **Sozlamalar** — Gemini, ovoz, Telegram, kanallar, kompaniya, interfeys tili va tugmalar, foydalanuvchilar.
 
-Namuna sifatida poligrafiya kompaniyasi shabloni (**alcana**) bor, unda 8 ta vakansiya tayyor: harf yasovchi, harf o‘rnatuvchi, pechatnik, grafik dizayner, sotuv menejeri, nazoratchi, buxgalter, rekruter.
+Namuna sifatida poligrafiya kompaniyasi shabloni (**reklama-poligrafiya**) bor, unda 8 ta vakansiya tayyor: harf yasovchi, harf o‘rnatuvchi, pechatnik, grafik dizayner, sotuv menejeri, nazoratchi, buxgalter, rekruter.
 
 ## Rahbar topshiriqlari (reja bilan)
 

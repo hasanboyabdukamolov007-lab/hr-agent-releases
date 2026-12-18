@@ -226,6 +226,9 @@ def apply(path: Path, shutdown: Callable[[], None] | None = None, *, reopen_pane
         marker.unlink(missing_ok=True)
     flags = getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
     args = [str(path), *SILENT_ARGS, f"/LOG={install_log(path)}"]
+    from .instance import instance_id
+    if instance_id():          # 3.10.0: alohida o'rnatilgan nusxa o'z papkasida yangilansin
+        args.append(f"/INSTANCE={instance_id()}")
     try:
         popen(args, creationflags=flags, close_fds=True,
               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

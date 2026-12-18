@@ -29,7 +29,7 @@ from recruiter.interviewer import HISTORY_WINDOW, Interviewer, TurnResult  # noq
 from recruiter.schemas import CriterionScore, EvaluationOut, FileDigest, KnockoutCheck, TestScore  # noqa: E402
 from recruiter.settings import TEMPLATES_DIR, load_settings  # noqa: E402
 
-CFG = load_config(TEMPLATES_DIR / "gift-master" / "config")
+CFG = load_config(TEMPLATES_DIR / "korporativ-sovgalar" / "config")
 
 
 def _db() -> DB:

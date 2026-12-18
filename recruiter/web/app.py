@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import (__version__, agents, always_on, address, branding, cleanup, configio, gemini, hiring, media, panelchat, planner,
+from .. import (__version__, agents, always_on, address, instance, branding, cleanup, configio, gemini, hiring, media, panelchat, planner,
                providers, reports, screening, updater)
 from ..agent import generate_role
 from ..channels.tunnel import TUNNEL
@@ -34,7 +34,7 @@ from ..roles.chats import CHAT_STATUSES, ITEM_STATUSES
 from ..router import load_routing, save_routing
 from ..runtime import Agent, Runtime
 from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL,
-                        LIVE_SILENCE_RANGE, create_workspace, get_store, list_templates, list_workspaces, live_settings, parse_budget, slugify,
+                        LIVE_SILENCE_RANGE, create_workspace, resolve_template, get_store, list_templates, list_workspaces, live_settings, parse_budget, slugify,
                         unique_slug, workspace_name, key_off_setting, provider_key_source, read_provider_key)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
@@ -46,7 +46,7 @@ STATIC = Path(__file__).parent / "static"
 # 3.5.0: Windows reestrida .js ba'zan text/plain bo'ladi — ES modul (3D avatar) yuklanmay qoladi
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("model/gltf-binary", ".glb")
-COOKIE = "hr_session"
+COOKIE = "hr_session" + instance.suffix().replace("-", "_")   # 3.10.0: har nusxa o'z sessiyasi
 LANGS = ("uz", "uz_cyrl", "ru", "en")
 MAX_UPLOAD = 10 * 1024 * 1024
 ALLOWED_UPLOAD = {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".webp"}
@@ -573,6 +573,19 @@ def _vac_list(rec) -> list[dict]:
 STOP_TIMEOUT = 12   # soniya: agentlarni (Telegram, qo'ng'iroqlar) muloyim to'xtatish chegarasi
 
 
+
+def features(rec) -> dict:
+    """3.10.0: tanlangan agentning yoqilgan rollariga qarab panel bo'limlari. HR roli yoqilmagan agentda
+    nomzodlar, vakansiyalar, saralash va e'lon kanallari ko'rinmaydi; tabrik bo'limi faqat tabrik rollarida."""
+    try:
+        enabled = rec.roles.enabled()
+    except Exception:  # noqa: BLE001 — rollar o'qilmasa eski ko'rinish (hammasi)
+        return {"hr": True, "greet": True, "greet_orders": True, "roles": []}
+    slugs = list(enabled)
+    return {"hr": not slugs or any(r.hr for r in enabled.values()),
+            "greet": "tabrikchi" in slugs, "greet_orders": "tabrik-buyurtma" in slugs, "roles": slugs}
+
+
 def create_app(runtime: Runtime | None = None) -> FastAPI:
     rt = runtime or Runtime(autostart=os.environ.get("HR_AGENT_AUTOSTART", "1") != "0")
     store = get_store()
@@ -689,6 +702,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         lock = handover.locked(store)
         from .. import branding
         return {"setup": store.user_count() == 0, "user": user_json(u) if u else None, "templates": list_templates(),
+                "instance": instance.instance_id(),
                 "brand": branding.get(store, (u or {}).get("workspace") or None),
                 "locked": {k: lock.get(k, "") for k in ("name", "role_title", "company")} if lock else None}
 
@@ -704,7 +718,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         else:
             if not body.company.strip():
                 raise HTTPException(400, "company_required")
-            tpl = body.template if body.template in list_templates() else None
+            tpl = resolve_template(body.template)
             ws = unique_slug(slugify(body.company) or "agent")
             create_workspace(ws, template=tpl, company_name=body.company.strip())
         lang = body.lang if body.lang in LANGS else "uz"
@@ -738,7 +752,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 "status": agent.status(), "hotkeys": store.get(f"user:{user['id']}", "hotkeys", {}, inherit=False),
                 "vacancies": [{"slug": v.slug, "title": v.title, "status": v.status} for v in rec.cfg.vacancies.values()],
                 "stages": ORDER, "ai_status": rec.llm.status(),
-                "brand": branding.get(store, user.get("workspace") or rec.settings.workspace)}
+                "brand": branding.get(store, user.get("workspace") or rec.settings.workspace),
+                "features": features(rec)}
 
     @app.post("/api/brand")
     def save_brand(body: BrandIn, user: dict = Depends(admin_only)) -> dict:
@@ -2273,7 +2288,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if not ws:   # yangi agent — o'z Telegrami, o'z bazasi, o'z vakansiyalari
             company = body.company.strip() or body.name.strip()
             ws = unique_slug(slugify(company) or "agent")
-            tpl = body.template if body.template in list_templates() else None
+            tpl = resolve_template(body.template)
             create_workspace(ws, template=tpl, company_name=company)
         lang = body.lang if body.lang in LANGS else "uz"
         try:

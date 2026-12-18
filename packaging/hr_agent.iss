@@ -5,6 +5,11 @@
 ;   /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /AUTORELAUNCH
 ; bilan ishga tushiradi va o'zi yopiladi. /AUTORELAUNCH bo'lsa o'rnatuvchi ilova jarayoni tugashini
 ; (AppRunningMutex yo'qolishini) kutadi, yangilaydi va HR-Agent.exe ni qayta ochadi.
+;
+; 3.10.0: bir kompyuterda bir nechta alohida agent dasturi. Nusxa kodi /INSTANCE=<kod> parametridan yoki
+; o'rnatuvchi yonidagi agent paketi (.hragent) nomidan olinadi. Kod bo'lsa: AppId, papka, ma'lumotlar
+; (%LOCALAPPDATA%\HR-Agent-<kod>), mutex, yorliqlar va «Windows bilan birga» qiymati shu kod bilan alohida bo'ladi va
+; {app}\instance.txt ga yoziladi (ilova recruiter/instance.py orqali o'qiydi). Kod bo'lmasa — hammasi avvalgidek.
 #ifndef AppVer
   #error AppVer berilmagan: ISCC /DAppVer=X.Y.Z (yoki packaging\build_windows.bat) bilan kompilyatsiya qiling
 #endif
@@ -15,12 +20,13 @@
 #define AppRunningMutex "HR-Agent-App-Running"
 
 [Setup]
-AppId={{6B1F3C2E-5A7D-4C1B-9E2A-3D8F0A9C7B41}
+AppId={{6B1F3C2E-5A7D-4C1B-9E2A-3D8F0A9C7B41}{code:InstSuffix}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={localappdata}\Programs\{#AppName}
-DefaultGroupName={#AppName}
+DefaultDirName={localappdata}\Programs\{#AppName}{code:InstSuffix}
+DefaultGroupName={#AppName}{code:InstTitle}
+UninstallDisplayName={#AppName}{code:InstTitle}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\dist
@@ -50,14 +56,14 @@ Name: "claude"; Description: "Claude Desktop'ga ulash (MCP) / Подключит
 [Files]
 Source: "..\dist\HR-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 3.7.0: alohida dastur — o'rnatuvchi yonida agent paketi (.hragent) bo'lsa, ilova birinchi ochilishda uni o'qiydi
-; (recruiter/handover.py: %LOCALAPPDATA%\HR-Agent\import). Paket bo'lmasa (oddiy o'rnatish, yangilanish) — hech narsa.
-Source: "{src}\*.hragent"; DestDir: "{localappdata}\HR-Agent\import"; Flags: external skipifsourcedoesntexist ignoreversion
+; (recruiter/handover.py: %LOCALAPPDATA%\HR-Agent[-<kod>]\import). Paket bo'lmasa (oddiy o'rnatish, yangilanish) — hech narsa.
+Source: "{src}\*.hragent"; DestDir: "{localappdata}\HR-Agent{code:InstSuffix}\import"; Flags: external skipifsourcedoesntexist ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\HR-Agent.exe"
+Name: "{group}\{#AppName}{code:InstTitle}"; Filename: "{app}\HR-Agent.exe"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; Tasks: autostart
+Name: "{autodesktop}\{#AppName}{code:InstTitle}"; Filename: "{app}\HR-Agent.exe"; Tasks: desktopicon
+Name: "{userstartup}\{#AppName}{code:InstTitle}"; Filename: "{app}\HR-Agent.exe"; Parameters: "--background"; Tasks: autostart
 ; 3.1.0: Claude Desktop'ga ulashni keyin ham bir bosishda qilish (natija oynada ko'rsatiladi)
 Name: "{group}\Connect HR-Agent to Claude Desktop"; Filename: "{app}\HR-Agent-MCP.exe"; Parameters: "--install-claude"
 
@@ -76,9 +82,78 @@ Filename: "{app}\HR-Agent-MCP.exe"; Parameters: "--uninstall-claude --quiet"; Fl
 
 [Registry]
 ; Panel «24/7 ishlash» → «Windows bilan birga» yozadigan qiymat o'chirishda olib tashlanadi
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "HR-Agent"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "HR-Agent{code:InstSuffix}"; Flags: uninsdeletevalue dontcreatekey
 
 [Code]
+var
+  InstId: String;
+  InstIdReady: Boolean;
+  NeedKill: Boolean;
+
+{ recruiter/instance.py clean() bilan bir xil qoida: kichik lotin harf va raqam, qolgani '-', 30 belgigacha }
+function SanitizeId(S: String): String;
+var
+  I: Integer;
+  C: Char;
+  R: String;
+begin
+  R := '';
+  S := Lowercase(S);
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if ((C >= 'a') and (C <= 'z')) or ((C >= '0') and (C <= '9')) then
+      R := R + C
+    else if (Length(R) > 0) and (R[Length(R)] <> '-') then
+      R := R + '-';
+  end;
+  while (Length(R) > 0) and (R[Length(R)] = '-') do
+    Delete(R, Length(R), 1);
+  if Length(R) > 30 then
+    R := Copy(R, 1, 30);
+  while (Length(R) > 0) and (R[Length(R)] = '-') do
+    Delete(R, Length(R), 1);
+  Result := R;
+end;
+
+function InstanceId(): String;
+var
+  P: String;
+  FR: TFindRec;
+begin
+  if not InstIdReady then
+  begin
+    P := ExpandConstant('{param:INSTANCE|}');
+    if P = '' then
+      if FindFirst(ExpandConstant('{src}\*.hragent'), FR) then
+      begin
+        try
+          P := ChangeFileExt(FR.Name, '');
+        finally
+          FindClose(FR);
+        end;
+      end;
+    InstId := SanitizeId(P);
+    InstIdReady := True;
+  end;
+  Result := InstId;
+end;
+
+function InstSuffix(Param: String): String;
+begin
+  if InstanceId() = '' then Result := '' else Result := '-' + InstanceId();
+end;
+
+function InstTitle(Param: String): String;
+begin
+  if InstanceId() = '' then Result := '' else Result := ' (' + InstanceId() + ')';
+end;
+
+function AppMutex(): String;
+begin
+  Result := '{#AppRunningMutex}' + InstSuffix('');
+end;
+
 function AutoRelaunch(): Boolean;
 var
   I: Integer;
@@ -91,32 +166,64 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  I, ResultCode: Integer;
+  I: Integer;
 begin
   Result := True;
-  { Ilova o'zini to'g'ri yopishi (Telegram, qo'ng'iroqlar uzilishi) uchun 30 soniyagacha kutamiz.
-    Keyin ham ochiq bo'lsa (yopilish osilib qolgan) HR-Agent.exe majburan yopiladi: aks holda band fayllar
-    almashtirilmaydi va jim yangilanish ko'rinmasdan o'tmay qoladi. /T ishlatilmaydi — o'rnatuvchining o'zi
-    HR-Agent.exe ning bolasi, daraxt bilan yopsak o'zini ham o'ldiradi. }
+  NeedKill := False;
+  { Ilova o'zini to'g'ri yopishi (Telegram, qo'ng'iroqlar uzilishi) uchun 30 soniyagacha kutamiz. Faqat shu
+    nusxaning mutexi kutiladi: yonidagi boshqa agent dasturlari ishlashda davom etadi. }
   if AutoRelaunch() then
   begin
     I := 0;
-    while CheckForMutexes('{#AppRunningMutex}') and (I < 60) do
+    while CheckForMutexes(AppMutex()) and (I < 60) do
     begin
       Sleep(500);
       I := I + 1;
     end;
-    if CheckForMutexes('{#AppRunningMutex}') then
-    begin
-      Log('HR-Agent 30 soniyada yopilmadi - majburan yopilmoqda');
+    NeedKill := CheckForMutexes(AppMutex());
+  end;
+end;
+
+{ Yopilish osilib qolsa — faqat SHU papkadagi HR-Agent.exe majburan yopiladi (boshqa nusxalar tegilmaydi).
+  /T ishlatilmaydi — o'rnatuvchining o'zi HR-Agent.exe ning bolasi, daraxt bilan yopsak o'zini ham o'ldiradi. }
+procedure KillOwnApp();
+var
+  Exe, Cmd: String;
+  ResultCode, I: Integer;
+begin
+  Exe := ExpandConstant('{app}\HR-Agent.exe');
+  StringChangeEx(Exe, '''', '''''', True);
+  Cmd := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process -Name ''HR-Agent'' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ''' + Exe + ''' } | Stop-Process -Force"';
+  Log('HR-Agent 30 soniyada yopilmadi - shu papkadagi jarayon majburan yopilmoqda');
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    if InstanceId() = '' then
       Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM HR-Agent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      I := 0;
-      while CheckForMutexes('{#AppRunningMutex}') and (I < 20) do
-      begin
-        Sleep(500);
-        I := I + 1;
-      end;
-    end;
+  I := 0;
+  while CheckForMutexes(AppMutex()) and (I < 20) do
+  begin
+    Sleep(500);
+    I := I + 1;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if NeedKill then
+    KillOwnApp();
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  F: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    F := ExpandConstant('{app}\instance.txt');
+    if InstanceId() <> '' then
+      SaveStringToFile(F, InstanceId(), False)
+    else
+      DeleteFile(F);
   end;
 end;
 

@@ -75,7 +75,7 @@ const UZ = {
 "vac.ai_note": "Agent kompaniya maʼlumotlari asosida vakansiya matni, suhbat savollari, baholash mezonlari va testlarni tuzadi. Siz koʻrib chiqib tasdiqlaysiz.",
 "vac.role": "Lavozim", "vac.role_ph": "Masalan: Pechatnik (ofset)", "vac.headcount": "Nechta kishi", "vac.region": "Hudud / ish joyi", "vac.region_ph": "Shahar, tuman",
 "vac.salary": "Maosh", "vac.salary_ph": "Kelishiladi yoki 6–8 mln soʻm", "vac.schedule": "Ish jadvali", "vac.schedule_ph": "6/1, 9:00–18:00", "vac.industry": "Soha",
-"vac.industry_ph": "Poligrafiya, reklama", "vac.requirements": "Talablar", "vac.requirements_ph": "Tajriba 1 yildan, Heidelberg bilan ishlagan…", "vac.notes": "Qoʻshimcha",
+"vac.industry_ph": "Savdo, xizmat koʻrsatish, ishlab chiqarish", "vac.requirements": "Talablar", "vac.requirements_ph": "Tajriba 1 yildan, kompyuterda ishlay oladi…", "vac.notes": "Qoʻshimcha",
 "vac.generate": "Agent tuzib bersin", "vac.thresholds": "Saralash chegarasi", "vac.thr": "saralash ≥ {s}, zaxira ≥ {r}", "vac.must": "Majburiy talablar", "vac.criteria": "Baholash mezonlari",
 "vac.tests": "Test savollari", "vac.weight": "ogʻirligi", "vac.duties": "Vazifalar", "vac.edit_hint": "Oʻzgartirish uchun «Kompaniya bilimlari» yoki buyruq qatoriga yozing: «Pechatnik vakansiyasida maoshni 8 mln qil».",
 "ve.edit": "Tahrirlash", "ve.title": "Vakansiyani tahrirlash", "ve.name": "Nomi", "ve.status": "Holat", "ve.location_ph": "Boʻsh — kompaniya manzili", "ve.location_now": "Nomzodga koʻrinadi: {a}",
@@ -1231,7 +1231,7 @@ const UZ = {
 "ag.g_f": "Ayol",
 "ag.g_m": "Erkak",
 "ag.f_moods": "Kayfiyat va xarakter",
-"ag.new_hint": "Yangi agent kompaniya maʼlumotlari va AI kalitlarini asosiy agentdan oladi. Telegram va kanallar alohida ulanadi: agentni tanlab, Sozlamalar → Telegram boʻlimidan oʻz akkauntini ulang.",
+"ag.new_hint": "Yangi agent oʻz kompaniya profili bilan boshlanadi: AI kalitlari asosiy agentdan olinadi, kompaniya haqidagi maʼlumotni Sozlamalar → Kompaniya boʻlimida toʻldirasiz. Telegram va kanallar alohida ulanadi: agentni tanlab, Sozlamalar → Telegram boʻlimidan oʻz akkauntini ulang.", "ag.f_company": "Kim nomidan ishlaydi", "ag.f_company_ph": "Kompaniya, doʻkon yoki egasining nomi", "ag.f_company_hint": "Boʻsh qoldirsangiz, keyin Sozlamalar → Kompaniya boʻlimida yozasiz.", "ag.f_copy": "Asosiy agentning kompaniya maʼlumotlari, vakansiyalari va bilimlaridan nusxa olish",
 "ag.delete": "Agentni oʻchirish",
 "ag.edit_title": "{name}: shaxs va kayfiyat",
 "ag.create": "Agent yaratish",
@@ -1480,7 +1480,7 @@ const RU = {
 "vac.ai_note": "Агент составит текст вакансии, вопросы интервью, критерии оценки и тесты на основе данных компании. Вы проверяете и утверждаете.",
 "vac.role": "Должность", "vac.role_ph": "Например: Печатник (офсет)", "vac.headcount": "Сколько человек", "vac.region": "Регион / место работы", "vac.region_ph": "Город, район",
 "vac.salary": "Зарплата", "vac.salary_ph": "По договорённости или 6–8 млн сум", "vac.schedule": "График", "vac.schedule_ph": "6/1, 9:00–18:00", "vac.industry": "Отрасль",
-"vac.industry_ph": "Полиграфия, реклама", "vac.requirements": "Требования", "vac.requirements_ph": "Опыт от 1 года, работа на Heidelberg…", "vac.notes": "Дополнительно",
+"vac.industry_ph": "Торговля, услуги, производство", "vac.requirements": "Требования", "vac.requirements_ph": "Опыт от 1 года, уверенный пользователь ПК…", "vac.notes": "Дополнительно",
 "vac.generate": "Пусть агент составит", "vac.thresholds": "Порог отбора", "vac.thr": "шорт-лист ≥ {s}, резерв ≥ {r}", "vac.must": "Обязательные требования", "vac.criteria": "Критерии оценки",
 "vac.tests": "Тестовые вопросы", "vac.weight": "вес", "vac.duties": "Обязанности", "vac.edit_hint": "Чтобы изменить — используйте «Знания о компании» или командную строку: «в вакансии печатника поставь зарплату 8 млн».",
 "ve.edit": "Редактировать", "ve.title": "Редактирование вакансии", "ve.name": "Название", "ve.status": "Статус", "ve.location_ph": "Пусто — адрес компании", "ve.location_now": "Кандидат увидит: {a}",
@@ -2636,7 +2636,7 @@ const RU = {
 "ag.g_f": "Женский",
 "ag.g_m": "Мужской",
 "ag.f_moods": "Настроение и характер",
-"ag.new_hint": "Новый агент берёт данные компании и AI-ключи у основного агента. Telegram и каналы подключаются отдельно: выберите агента и подключите его аккаунт в Настройки → Telegram.",
+"ag.new_hint": "Новый агент начинает со своим профилем компании: AI-ключи берутся у основного агента, данные о компании заполните в Настройки → Компания. Telegram и каналы подключаются отдельно: выберите агента и подключите его аккаунт в Настройки → Telegram.", "ag.f_company": "От чьего имени работает", "ag.f_company_ph": "Название компании, магазина или владельца", "ag.f_company_hint": "Если оставить пустым, укажете позже в Настройки → Компания.", "ag.f_copy": "Скопировать данные компании, вакансии и базу знаний основного агента",
 "ag.delete": "Удалить агента",
 "ag.edit_title": "{name}: личность и настроение",
 "ag.create": "Создать агента",
@@ -2885,7 +2885,7 @@ const EN = {
 "vac.ai_note": "The agent writes the vacancy text, interview questions, scoring criteria and tests from your company info. You review and approve.",
 "vac.role": "Role", "vac.role_ph": "e.g. Offset printer", "vac.headcount": "How many people", "vac.region": "Region / workplace", "vac.region_ph": "City, district",
 "vac.salary": "Salary", "vac.salary_ph": "Negotiable or 6–8M UZS", "vac.schedule": "Schedule", "vac.schedule_ph": "6/1, 9:00–18:00", "vac.industry": "Industry",
-"vac.industry_ph": "Printing, advertising", "vac.requirements": "Requirements", "vac.requirements_ph": "1+ year experience, worked with Heidelberg…", "vac.notes": "Additional",
+"vac.industry_ph": "Retail, services, manufacturing", "vac.requirements": "Requirements", "vac.requirements_ph": "1+ year experience, confident computer user…", "vac.notes": "Additional",
 "vac.generate": "Let the agent build it", "vac.thresholds": "Shortlist threshold", "vac.thr": "shortlist ≥ {s}, reserve ≥ {r}", "vac.must": "Must-haves", "vac.criteria": "Scoring criteria",
 "vac.tests": "Test questions", "vac.weight": "weight", "vac.duties": "Duties", "vac.edit_hint": "To change it, use “Company knowledge” or the command bar: “set printer salary to 8M”.",
 "ve.edit": "Edit", "ve.title": "Edit vacancy", "ve.name": "Title", "ve.status": "Status", "ve.location_ph": "Empty — company address", "ve.location_now": "Candidates see: {a}",
@@ -4041,7 +4041,7 @@ const EN = {
 "ag.g_f": "Female",
 "ag.g_m": "Male",
 "ag.f_moods": "Mood and character",
-"ag.new_hint": "A new agent takes the company details and AI keys from the main agent. Telegram and channels connect separately: pick the agent and connect its account in Settings → Telegram.",
+"ag.new_hint": "A new agent starts with its own company profile: AI keys come from the main agent, and you fill in the company details in Settings → Company. Telegram and channels connect separately: pick the agent and connect its account in Settings → Telegram.", "ag.f_company": "Works on behalf of", "ag.f_company_ph": "Company, shop or owner name", "ag.f_company_hint": "Leave empty to fill it in later in Settings → Company.", "ag.f_copy": "Copy the main agent's company details, vacancies and knowledge",
 "ag.delete": "Delete agent",
 "ag.edit_title": "{name}: personality and mood",
 "ag.create": "Create agent",
@@ -4215,8 +4215,8 @@ const EN = {
 "err.gr_off_window": "The time is outside the call window",
 };
 /* Oʻzbek lotin → kirill (avtomatik). {o'zgaruvchi}lar va brend nomlari o'zgarmaydi. */
-const KEEP = /^(base|DeepSeek|OpenRouter|xAI|URL|Anthropic|Claude|Mistral|Groq|Grok|Gemini|Google|AI|API|Telegram|Excel|Word|HR|HR-Agent|Heidelberg|Studio|Enter|UTC|ID|Hash|TTS|MB|ALCANA|username|development|tools|Live|Oʻzbekcha|Ўзбекча|Русский|English|gemini-…|my\.telegram\.org|px|Instagram|Messenger|Facebook|Meta|Cloudflare|cloudflared|Gmail|WhatsApp|YouTube|OAuth|TikTok|Viber|imo|Webhook|Callback|Verify|Direct|Business|messages|Phone|number|Access|App|Secret|Page|Client|Cloud|Authorized|redirect|https|ElevenLabs|Twilio|Zadarma|Telnyx|Uztelecom|SIP|TCP|TLS|UDP|SID|Account|Auth|Token|Console|webhook|secret|uzbek|calm|female|pbx\.zadarma\.com|XXXXXXXXX|AC|Agents|Text|to|Speech|Voices|User|Payme|Click|Merchant|HRA1|UZS|Blender|glb|jawOpen|eyeBlink|WebGL|GEMINI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY)$/;
-const BRANDS = ["OpenAI", "HR-Agent", "Telegram", "Gemini", "Excel", "Word", "Google", "API", "AI", "HR", "ALCANA", "Studio", "my.telegram.org", "ElevenLabs", "Twilio", "Zadarma", "Telnyx", "SIP"];
+const KEEP = /^(base|DeepSeek|OpenRouter|xAI|URL|Anthropic|Claude|Mistral|Groq|Grok|Gemini|Google|AI|API|Telegram|Excel|Word|HR|HR-Agent|Heidelberg|Studio|Enter|UTC|ID|Hash|TTS|MB|username|development|tools|Live|Oʻzbekcha|Ўзбекча|Русский|English|gemini-…|my\.telegram\.org|px|Instagram|Messenger|Facebook|Meta|Cloudflare|cloudflared|Gmail|WhatsApp|YouTube|OAuth|TikTok|Viber|imo|Webhook|Callback|Verify|Direct|Business|messages|Phone|number|Access|App|Secret|Page|Client|Cloud|Authorized|redirect|https|ElevenLabs|Twilio|Zadarma|Telnyx|Uztelecom|SIP|TCP|TLS|UDP|SID|Account|Auth|Token|Console|webhook|secret|uzbek|calm|female|pbx\.zadarma\.com|XXXXXXXXX|AC|Agents|Text|to|Speech|Voices|User|Payme|Click|Merchant|HRA1|UZS|Blender|glb|jawOpen|eyeBlink|WebGL|GEMINI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY)$/;
+const BRANDS = ["OpenAI", "HR-Agent", "Telegram", "Gemini", "Excel", "Word", "Google", "API", "AI", "HR", "Studio", "my.telegram.org", "ElevenLabs", "Twilio", "Zadarma", "Telnyx", "SIP"];
 const FIX = {"компютер": "компьютер", "литсенз": "лиценз"};
 const SINGLE = {a:"а",b:"б",d:"д",e:"е",f:"ф",g:"г",h:"ҳ",i:"и",j:"ж",k:"к",l:"л",m:"м",n:"н",o:"о",p:"п",q:"қ",r:"р",s:"с",t:"т",u:"у",v:"в",x:"х",y:"й",z:"з",c:"с",w:"в"};
 const APOS = "ʻʼ'‘’`";

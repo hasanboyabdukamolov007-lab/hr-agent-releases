@@ -87,7 +87,7 @@ ACTIVE = ("needs_info", "awaiting_approval", "running", "waiting_owner", "paused
 
 # ================================================================ AI sxemasi
 class PlanStepOut(BaseModel):
-    title: str = Field(description="qadam nomi, qisqa, rahbar tilida (masalan: 'Pechatnik uchun qidiruv topshirig'i')")
+    title: str = Field(description="qadam nomi, qisqa, rahbar tilida (masalan: 'Sotuvchi uchun qidiruv topshirig'i')")
     detail: str = Field(description="aniq nima qilinadi va qadam qachon bajarilgan hisoblanadi; vakansiya, son, "
                                     "sana, nomzod raqamlari kabi aniq qiymatlar bilan")
     tools: list[str] = Field(description="shu qadamda ishlatiladigan vosita nomlari (faqat ro'yxatdagilar); "
@@ -105,7 +105,7 @@ class PlanOut(BaseModel):
                                              "narsani so'rama")
     steps: list[PlanStepOut] = Field(description="bajarish tartibidagi qadamlar (12 tadan oshmasin)")
     success: str = Field(description="topshiriq qachon bajarilgan hisoblanadi — bitta gap, o'lchanadigan "
-                                     "(masalan: 'harf yasovchi bo'yicha 6 ta saralangan nomzod rahbarga topshirildi')")
+                                     "(masalan: 'sotuvchi bo'yicha 6 ta saralangan nomzod rahbarga topshirildi')")
     deadline: str = Field(default="", description="topshiriq muddati, mahalliy vaqt: 'YYYY-MM-DD HH:MM' (soat "
                                                   "aytilmagan bo'lsa 'YYYY-MM-DD'); muddat aytilmagan bo'lsa bo'sh")
     needs_new_candidates: bool = Field(default=False, description="natija uchun YANGI nomzodlar topish va saralash "
@@ -125,7 +125,7 @@ Rahbar senga HR topshirig'ini berdi. Uni bajarish uchun aniq, bosqichma-bosqich 
 - Agent qila olmaydigan ishni (yuzma-yuz suhbat o'tkazish, shartnoma, ishga qabul hujjatlari, pul to'lash va h.k.)
   kind="manual" qadam qilib yoz — bu rahbar yoki HR mutaxassisining ishi.
 - Natija vaqt o'tib to'planadigan bo'lsa (nomzodlar javob berishi, saralanishi) — kind="wait" qadam qo'sh:
-  detail ga nimani tekshirish kerakligini aniq yoz (masalan: "pechatnik bo'yicha kamida 6 ta saralangan nomzod").
+  detail ga nimani tekshirish kerakligini aniq yoz (masalan: "sotuvchi bo'yicha kamida 6 ta saralangan nomzod").
 - Odamlarga yozish yoki qo'ng'iroq qilish faqat topshiriq buni talab qilsa. Kimga ekanini aniq yoz.
 - Kanal/guruhga e'lon: draft_vacancy_post (e'lon panelda tasdiqlangach chiqadi — buni detail da ayt).
 - Vakansiya hali yo'q bo'lsa — birinchi qadam propose_config_change (taklif), keyingi qadam "manual": rahbar
