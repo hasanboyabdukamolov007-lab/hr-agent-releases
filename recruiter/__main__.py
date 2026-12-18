@@ -113,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("mcp", help="Claude Desktop uchun MCP server (stdio); --install-claude / --uninstall-claude")
     args = p.parse_args(argv)
     setup_logging()
+    from .winproc import hide_console_windows
+    hide_console_windows()       # 3.8.0: ffmpeg va boshqa yordamchi dasturlar qora oyna ochmasin
     if args.attach:              # faqat panel oynasi: server boshqa jarayonda
         from .desktop import main as desktop_main
         return desktop_main(attach=args.attach)

@@ -414,8 +414,9 @@ function openAgentMenu() {
       <small class="ag-tg ${a.telegram ? "ok" : ""}">${a.telegram ? `Telegram${a.tg_me?.username ? " · @" + esc(a.tg_me.username) : ""}` : esc(t("ag.tg_none"))}</small></span>
       ${isAdmin() && !d.locked ? `<span class="btn ghost sm" data-handover="${esc(a.workspace)}" title="${esc(t("ho.btn"))}">${icon("dl").replace("<svg", '<svg width="15" height="15"')}</span>` : ""}
       ${isAdmin() ? `<span class="btn ghost sm" data-edit="${esc(a.workspace)}" title="${esc(t("ag.edit"))}">${icon("sliders").replace("<svg", '<svg width="15" height="15"')}</span>` : ""}</button>`).join("");
-  const add = isAdmin() && d.agents.length < d.max
-    ? `<button class="btn primary" id="ag-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("ag.new")}</button>` : "";
+  const add = (isAdmin() && !d.locked ? `<button class="btn" id="ag-usage">${ic15("people")} ${t("us.btn")}</button>` : "")
+    + (isAdmin() && d.agents.length < d.max
+      ? `<button class="btn primary" id="ag-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("ag.new")}</button>` : "");
   const m = modal(t("ag.title"), `<p class="small faint" style="margin-top:0">${t("ag.lead")}</p><div class="ag-list">${rows}</div>`, add, "ag-modal");
   hydrateAvatars(m);
   $$(".ag-row", m).forEach((b) => b.onclick = async (e) => {
@@ -431,6 +432,48 @@ function openAgentMenu() {
     startShell();
   });
   $("#ag-new", m)?.addEventListener("click", () => agentForm(null));
+  $("#ag-usage", m)?.addEventListener("click", () => usageForm());
+}
+// ------------------------------------------------------------------ 3.8.0: berilgan dasturlar va hisobot boti
+async function usageForm() {
+  let r;
+  try { r = await api("/api/usage"); } catch (e) { return toast(errText(e), "bad"); }
+  const date = (iso) => { try { return new Date(iso).toLocaleString(S.lang === "en" ? "en-GB" : "ru-RU", {dateStyle: "short", timeStyle: "short"}); } catch { return iso || ""; } };
+  const yes = (v) => v ? t("us.yes") : t("us.no");
+  const rows = (r.log || []).map((x) => `<tr><td><b>${esc(x.name || "")}</b><br><small class="faint">${esc(x.role_title || "")}</small></td>
+      <td>${esc(x.company || "")}</td><td>${esc(date(x.at))}</td><td>${yes(x.keys)} / ${yes(x.data)}</td>
+      <td>${x.reports ? `<b class="us-ok">${t("us.yes")}</b>` : `<span class="faint">${t("us.no")}</span>`}</td><td class="faint">${esc(x.id || "")}</td></tr>`).join("");
+  const table = rows
+    ? `<div class="us-tbl"><table class="t"><thead><tr><th>${t("us.c_agent")}</th><th>${t("us.c_company")}</th><th>${t("us.c_when")}</th>
+        <th>${t("us.c_keys_data")}</th><th>${t("us.c_reports")}</th><th>${t("us.c_id")}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<p class="faint">${t("us.empty")}</p>`;
+  let bot;
+  if (r.connected) {
+    bot = `<div class="notice ok">${t("us.on", {bot: esc(r.username), owner: esc(r.owner)})}</div>
+      <p class="small faint">${t("us.on_hint")}</p>
+      <button type="button" class="btn sm ghost" id="us-off">${t("us.off")}</button>`;
+  } else if (r.token_set) {
+    bot = `<div class="notice warn">${t("us.need_start", {bot: esc(r.username)})}</div>
+      <div class="row wrap"><a class="btn" href="https://t.me/${encodeURIComponent(r.username)}" target="_blank" rel="noopener">${ic15("send")} @${esc(r.username)}</a>
+      <button type="button" class="btn primary" id="us-find">${t("us.check")}</button>
+      <button type="button" class="btn ghost" id="us-off">${t("us.off")}</button></div>`;
+  } else {
+    bot = `<ol class="small us-steps"><li>${t("us.s1")}</li><li>${t("us.s2")}</li><li>${t("us.s3")}</li></ol>
+      <div class="row"><input class="grow" id="us-token" placeholder="123456789:AA..." autocomplete="off" spellcheck="false">
+      <button type="button" class="btn primary" id="us-set">${t("us.connect")}</button></div>`;
+  }
+  const body = `<p style="margin-top:0">${t("us.lead")}</p>
+    <h4>${t("us.bot_title")}</h4>${bot}
+    <h4 style="margin-top:18px">${t("us.list_title")}</h4>${table}
+    <p class="small faint">${t("us.list_hint")}</p>`;
+  const m = modal(t("us.title"), body, `<button class="btn" data-close>${t("common.close")}</button>`, "wide");
+  const run = async (btn, fn) => {
+    btn.disabled = true;
+    try { await fn(); closeModal(); usageForm(); } catch (e) { toast(errText(e), "bad"); btn.disabled = false; }
+  };
+  $("#us-set", m)?.addEventListener("click", (e) => run(e.currentTarget, () => api("/api/usage/bot", {body: {token: $("#us-token", m).value.trim()}})));
+  $("#us-find", m)?.addEventListener("click", (e) => run(e.currentTarget, async () => { await api("/api/usage/bot/find", {method: "POST"}); toast(t("us.linked"), "ok"); }));
+  $("#us-off", m)?.addEventListener("click", (e) => { if (confirm(t("us.off_confirm"))) run(e.currentTarget, () => api("/api/usage/bot/off", {method: "POST"})); });
 }
 // ------------------------------------------------------------------ 3.7.0: agentni alohida dastur qilish
 async function handoverForm(ws) {
@@ -455,6 +498,7 @@ async function handoverForm(ws) {
       const x = await api(`/api/agents/${encodeURIComponent(ws)}/handover`, {body: {data: $("#ho-data", m).checked, keys: $("#ho-keys", m).checked}});
       const mb = (x.size / 1048576).toFixed(1);
       $("#ho-out", m).innerHTML = `<div class="notice ok">${t("ho.done", {mb})}${x.setup ? "" : `<br>${t("ho.no_setup")}`}</div>
+        ${x.reports ? `<p class="small faint">${t("ho.reports_on")}</p>` : `<div class="notice warn small">${t("ho.reports_off")}</div>`}
         <div class="row wrap"><a class="btn primary" href="/api/handover/file/${encodeURIComponent(x.file)}" download="${esc(x.file)}">${ic15("dl")} ${esc(x.file)}</a>
         <button type="button" class="btn" id="ho-open">${ic15("inbox")} ${t("ho.open")}</button></div>
         <p class="small faint" id="ho-path" style="margin:8px 0 0"></p>`;

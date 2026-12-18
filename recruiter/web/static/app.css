@@ -835,3 +835,8 @@ h1{font-size:23px;font-weight:600}
   .ag-form2{grid-template-columns:1fr}.ag-side{position:static}.ag-stage{height:220px}
 }
 .pv-frame{display:block;width:100%;height:72vh;border:1px solid var(--line);border-radius:12px;background:#fff}
+.us-tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+.us-tbl td{font-size:13.5px}
+.us-ok{color:var(--ok,#1a7f4b)}
+.us-steps{padding-left:20px;margin:0 0 10px}
+.us-steps li{margin:4px 0}
