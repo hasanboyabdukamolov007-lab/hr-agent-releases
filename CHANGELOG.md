@@ -2,6 +2,12 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.8.2 — Jonli suhbatda tugma bilan gapirish
+
+- Jonli suhbatda «Tugma bilan» rejimi: tugma (standart 0) bosib turilganda agent tinglaydi, qo'yib yuborilganda tinglash o'chadi va agent o'ylab javob beradi.
+- Javobdan keyin tinglash o'z-o'zidan yoqilmaydi. Mikrofon tugmasini sichqoncha bilan bosib turish ham mumkin.
+- Tugmani jonli suhbat oynasida o'zgartirish mumkin; tanlangan rejim eslab qolinadi.
+
 ## 3.8.1 — Panel nomi va logo
 
 - Sozlamalar → Interfeys: panel nomini o'zgartirish va kompaniya logosini (PNG, JPG, WEBP) yuklash.

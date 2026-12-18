@@ -17,7 +17,7 @@ def test_global_hotkeys_stop_while_live_is_open():
     live = body.index("if (LIVE.on)")
     # jonli suhbat tekshiruvi ovoz tugmasidan (pttDown) oldin turadi
     assert live < body.index("pttDown(e, true)") and live < body.index("pttDown(e, false)")
-    assert '$("#lv-mute", LIVE.root)' in body[live:live + 300]
+    assert '$("#lv-mute", LIVE.root)' in body[live:live + 900]
 
 
 def test_panel_recording_refuses_during_live():
@@ -28,7 +28,7 @@ def test_live_open_resets_push_to_talk_and_guards_space():
     body = _block("async function liveOpen()", "function liveSet(")
     assert "clearTimeout(PTT.timer)" in body and "key: null" in body
     assert 'root.addEventListener("keyup"' in body
-    assert 'lv.hint_key' in body
+    assert 'lv.hint_key' in _block("function liveHint()", "async function liveOpen()")   # 3.8.2: izoh liveHint'da
 
 
 def test_hint_key_translated():

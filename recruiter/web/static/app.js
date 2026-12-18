@@ -838,6 +838,48 @@ function lookEditor(m, ctx) {
 // Qo'l tegizmasdan: gapirasiz → jimlikdan so'ng yozuv yuboriladi → agent ovoz bilan javob beradi → yana tinglaydi.
 // Agent gapirayotganda gap boshlasangiz, u to'xtaydi (navbatni olasiz). Xarajat — oddiy ovozli xabar bilan bir xil.
 const LIVE = {on: false};
+// 3.8.2: «Tugma bilan» rejimi — tugma bosib turilganda tinglaydi, qo'yib yuborilganda o'ylaydi va javob beradi.
+const liveMode = () => localStorage.getItem("hr.live_mode") === "ptt";
+const liveKey = () => localStorage.getItem("hr.live_key") || "0";
+const liveKeyIs = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key) === liveKey().toLowerCase();
+const liveIdle = () => LIVE.ptt ? "hold" : (LIVE.muted ? "muted" : "listen");
+function liveHold(down) {
+  if (!LIVE.on || !LIVE.ptt) return;
+  if (down) {
+    if (LIVE.holding || LIVE.state === "think") return;
+    LIVE.holding = true;
+    if (LIVE.state === "speak") liveStopAudio();          // agent gapirayotgan bo'lsa — to'xtaydi, navbat sizda
+    LIVE.rec = true; LIVE.chunks = LIVE.pre.slice(-3); LIVE.recMs = 0; LIVE.silMs = 0;
+    $("#lv-mute", LIVE.root)?.classList.add("hold");
+    liveSet("listen");
+  } else {
+    if (!LIVE.holding) return;
+    LIVE.holding = false;
+    $("#lv-mute", LIVE.root)?.classList.remove("hold");
+    if (LIVE.rec) liveSend(); else liveSet(liveIdle());
+  }
+}
+function liveModeSet(ptt) {
+  localStorage.setItem("hr.live_mode", ptt ? "ptt" : "auto");
+  if (!LIVE.on) return;
+  LIVE.ptt = ptt; LIVE.holding = false;
+  if (LIVE.rec) { LIVE.rec = false; LIVE.chunks = []; }
+  const r = LIVE.root;
+  $$("[data-lvm]", r).forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.lvm === "ptt") === ptt)));
+  const mb = $("#lv-mute", r);
+  mb.classList.remove("off", "hold"); mb.setAttribute("aria-pressed", "false");
+  mb.title = t(ptt ? "lv.hold_btn" : "lv.mute");
+  if (ptt) LIVE.muted = false;
+  $("#lv-key", r).classList.toggle("hidden", !ptt);
+  liveHint();
+  if (LIVE.state !== "think" && LIVE.state !== "speak") liveSet(liveIdle());
+}
+function liveHint() {
+  const h = $(".live-hint", LIVE.root); if (!h) return;
+  h.textContent = LIVE.ptt ? t("lv.hint_ptt", {key: keyLabel(liveKey())})
+    : t("lv.hint") + (S.hotkeys?.voice ? " " + t("lv.hint_key", {key: keyLabel(S.hotkeys.voice)}) : "");
+  const kb = $("#lv-key", LIVE.root); if (kb) kb.textContent = t("lv.key", {key: keyLabel(liveKey())});
+}
 async function liveOpen() {
   if (LIVE.on) return;
   if (S.me?.status?.paused) return toast(t("err.chat_paused"), "bad");
@@ -859,23 +901,35 @@ async function liveOpen() {
       <div class="live-stage"><div class="a3d-live" id="lv-av"></div></div>
       <div class="live-state" id="lv-state" aria-live="polite"></div>
       <div class="live-lines"><p class="me" id="lv-me"></p><p class="ag" id="lv-ag"></p></div>
+      <div class="live-mode" role="group" aria-label="${t("lv.mode")}">
+        <button class="btn sm" data-lvm="auto" aria-pressed="false">${t("lv.mode_auto")}</button>
+        <button class="btn sm" data-lvm="ptt" aria-pressed="false">${t("lv.mode_ptt")}</button>
+        <button class="btn ghost sm hidden" id="lv-key"></button>
+      </div>
       <div class="live-ctl">
         <button class="live-btn" id="lv-mute" aria-pressed="false" title="${t("lv.mute")}">${icon("mic")}</button>
         <button class="live-btn end" id="lv-end">${icon("stop")}<span>${t("lv.end")}</span></button>
       </div>
-      <p class="small faint live-hint">${t("lv.hint")}${S.hotkeys?.voice ? " " + t("lv.hint_key", {key: keyLabel(S.hotkeys.voice)}) : ""}</p></div>`;
+      <p class="small faint live-hint"></p></div>`;
   document.body.append(root);
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const src = ctx.createMediaStreamSource(stream);
   const proc = ctx.createScriptProcessor(2048, 1, 1);
   const outAn = ctx.createAnalyser(); outAn.fftSize = 512;
   Object.assign(LIVE, {on: true, root, stream, ctx, src, proc, outAn, rig: new LiveRig($("#lv-av", root), a), state: "", rec: false,
-    chunks: [], pre: [], noise: 0.01, voiceMs: 0, silMs: 0, recMs: 0, audio: null, muted: false, busy: false, outBuf: new Uint8Array(256)});
+    chunks: [], pre: [], noise: 0.01, voiceMs: 0, silMs: 0, recMs: 0, audio: null, muted: false, busy: false, outBuf: new Uint8Array(256),
+    ptt: false, holding: false, keyWait: false});
   proc.onaudioprocess = (e) => liveFrame(e.inputBuffer.getChannelData(0), e.inputBuffer.duration * 1000);
   src.connect(proc); proc.connect(ctx.destination);
   $("#lv-x", root).onclick = liveClose; $("#lv-end", root).onclick = liveClose;
   $("#lv-look", root)?.addEventListener("click", () => { liveClose(); agentForm(a, "look"); });
-  $("#lv-mute", root).onclick = (e) => {
+  const mb = $("#lv-mute", root);
+  mb.addEventListener("pointerdown", (e) => { if (LIVE.ptt) { e.preventDefault(); mb.setPointerCapture?.(e.pointerId); liveHold(true); } });
+  ["pointerup", "pointercancel"].forEach((ev) => mb.addEventListener(ev, () => { if (LIVE.ptt) liveHold(false); }));
+  $$("[data-lvm]", root).forEach((b) => b.onclick = () => liveModeSet(b.dataset.lvm === "ptt"));
+  $("#lv-key", root).onclick = (e) => { LIVE.keyWait = true; e.currentTarget.textContent = t("lv.key_wait"); };
+  mb.onclick = (e) => {
+    if (LIVE.ptt) return;
     LIVE.muted = !LIVE.muted; e.currentTarget.setAttribute("aria-pressed", LIVE.muted); e.currentTarget.classList.toggle("off", LIVE.muted);
     if (LIVE.muted && LIVE.rec) { LIVE.rec = false; LIVE.chunks = []; }
     liveSet(LIVE.state === "listen" || LIVE.state === "muted" ? (LIVE.muted ? "muted" : "listen") : LIVE.state);
@@ -884,14 +938,15 @@ async function liveOpen() {
   // probel fokusdagi «Tugatish» tugmasini bosib yubormasin: ovoz tugmasi faqat mikrofonni boshqaradi
   root.addEventListener("keyup", (e) => { if ((S.hotkeys?.voice || "").toLowerCase() === (e.key.length === 1 ? e.key.toLowerCase() : e.key) && !typing(e)) e.preventDefault(); });
   $("#lv-end", root).focus();
-  liveSet("listen");
+  liveModeSet(liveMode());
+  liveSet(liveIdle());
   liveMeter();
 }
 function liveSet(s) {
   LIVE.state = s;
-  LIVE.rig?.setState(s === "muted" ? "idle" : s);
+  LIVE.rig?.setState(s === "muted" || s === "hold" ? "idle" : s);
   const el = $("#lv-state", LIVE.root);
-  if (el) el.textContent = t("lv.s_" + s);
+  if (el) el.textContent = t("lv.s_" + s, {key: keyLabel(liveKey())});
   LIVE.root?.setAttribute("data-state", s);
 }
 function liveFrame(buf, ms) {
@@ -902,6 +957,14 @@ function liveFrame(buf, ms) {
   const thr = Math.max(speakingOut ? 0.05 : 0.018, LIVE.noise * (speakingOut ? 4.5 : 3));
   const loud = !LIVE.muted && rms > thr;
   if (!loud && !LIVE.rec) LIVE.noise = LIVE.noise * 0.97 + rms * 0.03;
+  if (LIVE.ptt) {                                   // tugma rejimi: faqat bosib turilganda yoziladi
+    if (LIVE.holding && LIVE.rec) {
+      LIVE.chunks.push(new Float32Array(buf)); LIVE.recMs += ms;
+      if (LIVE.recMs > REC_MAX_SEC * 1000) { LIVE.holding = false; $("#lv-mute", LIVE.root)?.classList.remove("hold"); liveSend(); }
+    } else { LIVE.pre.push(new Float32Array(buf)); if (LIVE.pre.length > 8) LIVE.pre.shift(); }
+    if (LIVE.state === "listen") LIVE.rig?.setLevel(rms * 4);
+    return;
+  }
   if (LIVE.state === "listen" || LIVE.state === "speak") {
     if (!LIVE.rec) {
       LIVE.pre.push(new Float32Array(buf)); if (LIVE.pre.length > 8) LIVE.pre.shift();   // ~0.35 s oldingi ovoz
@@ -922,14 +985,14 @@ function liveFrame(buf, ms) {
 async function liveSend() {
   const chunks = LIVE.chunks; LIVE.rec = false; LIVE.chunks = [];
   const secs = LIVE.recMs / 1000;
-  if (secs < 0.7) return;
+  if (secs < (LIVE.ptt ? 0.4 : 0.7)) { if (LIVE.ptt) liveSet(liveIdle()); return; }
   liveSet("think");
   let r;
   try { r = await api("/api/chat/voice?live=1", {raw: wavBlob(chunks, LIVE.ctx.sampleRate, 16000), type: "audio/wav"}); }
   catch (e) {
     if (!LIVE.on) return;
     if (e.status !== 401) toast(errText(e), "bad");
-    return liveSet(LIVE.muted ? "muted" : "listen");
+    return liveSet(liveIdle());
   }
   if (!LIVE.on) return;
   $("#lv-me", LIVE.root).textContent = r.user?.text || "";
@@ -943,7 +1006,7 @@ function livePlay(url, text) {
   au.crossOrigin = "same-origin";
   LIVE.audio = au;
   try { const s = LIVE.ctx.createMediaElementSource(au); s.connect(LIVE.outAn); LIVE.outAn.connect(LIVE.ctx.destination); } catch (e) { /* jim */ }
-  au.onended = () => { if (LIVE.audio === au) { LIVE.audio = null; liveSet(LIVE.muted ? "muted" : "listen"); } };
+  au.onended = () => { if (LIVE.audio === au) { LIVE.audio = null; liveSet(liveIdle()); } };
   au.onerror = () => { if (LIVE.audio === au) { LIVE.audio = null; liveFake(text); } };
   liveSet("speak");
   au.play().catch(() => liveFake(text));
@@ -951,7 +1014,7 @@ function livePlay(url, text) {
 function liveFake(text) {         // ovoz bo'lmasa: matn ko'rsatiladi, avatar o'qish vaqtida «gapiradi»
   liveSet("speak");
   const ms = Math.min(12000, 1200 + String(text).length * 55);
-  LIVE.fake = setTimeout(() => { LIVE.fake = null; if (LIVE.on && LIVE.state === "speak") liveSet(LIVE.muted ? "muted" : "listen"); }, ms);
+  LIVE.fake = setTimeout(() => { LIVE.fake = null; if (LIVE.on && LIVE.state === "speak") liveSet(liveIdle()); }, ms);
 }
 function liveStopAudio() {
   if (LIVE.audio) { const a = LIVE.audio; LIVE.audio = null; a.pause(); }
@@ -1046,8 +1109,9 @@ function pttUp() {
   else { if (S.page !== "chat") go("#/chat"); setTimeout(recStart, S.page === "chat" ? 0 : 200); }
   return true;
 }
-window.addEventListener("blur", () => { if (PTT.key) pttUp(); });
+window.addEventListener("blur", () => { if (PTT.key) pttUp(); if (LIVE.holding) liveHold(false); });
 document.addEventListener("keyup", (e) => {
+  if (LIVE.on && LIVE.ptt && LIVE.holding && liveKeyIs(e)) { e.preventDefault(); liveHold(false); return; }
   if (PTT.key && e.key.toLowerCase() === PTT.key.toLowerCase()) { e.preventDefault(); pttUp(); }
 });
 // Saqlangan tugmalar + yangi standartlar; foydalanuvchi o'zi band qilgan tugma yangi amalga berilmaydi
@@ -1081,6 +1145,13 @@ document.addEventListener("keydown", (e) => {
   // 3.5.1: jonli suhbat ochiq bo'lsa panel tugmalari ishlamaydi — aks holda probel panelda ham ovoz yozib,
   // agent ikki joyda javob berardi. Ovoz tugmasi bu yerda faqat mikrofonni o'chiradi/yoqadi.
   if (LIVE.on) {
+    if (LIVE.keyWait) {                               // gapirish tugmasini tanlash
+      e.preventDefault(); LIVE.keyWait = false;
+      if (e.key.length === 1 || /^F\d+$/.test(e.key)) localStorage.setItem("hr.live_key", e.key.length === 1 ? e.key.toLowerCase() : e.key);
+      liveHint(); if (LIVE.state === "hold") liveSet("hold");
+      return;
+    }
+    if (LIVE.ptt) { if (liveKeyIs(e) && !typing(e)) { e.preventDefault(); if (!e.repeat) liveHold(true); } return; }
     if (is("voice") && !typing(e)) { e.preventDefault(); if (!e.repeat) $("#lv-mute", LIVE.root)?.click(); }
     return;
   }
