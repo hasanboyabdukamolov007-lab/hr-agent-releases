@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+import mimetypes
 import os
 import re
 import uuid
@@ -34,13 +35,16 @@ from ..router import load_routing, save_routing
 from ..runtime import Agent, Runtime
 from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL,
                         LIVE_SILENCE_RANGE, create_workspace, get_store, list_templates, list_workspaces, live_settings, parse_budget, slugify,
-                        unique_slug, workspace_name)
+                        unique_slug, workspace_name, key_off_setting, provider_key_source, read_provider_key)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
 from . import agents_api, billing_api, channels_api, connectors_api, contacts_api, help_api, phone_api, skills_api, ustoz_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
+# 3.5.0: Windows reestrida .js ba'zan text/plain bo'ladi — ES modul (3D avatar) yuklanmay qoladi
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("model/gltf-binary", ".glb")
 COOKIE = "hr_session"
 LANGS = ("uz", "uz_cyrl", "ru", "en")
 MAX_UPLOAD = 10 * 1024 * 1024
@@ -1639,6 +1643,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             store.set(ws, "gemini_api_key", key or None)
             if (store.get(ws, "gemini_api_key", inherit=False) or None) != (key or None):
                 raise HTTPException(500, "key_not_saved")
+            _key_off_sync(ws, "gemini", key)
         for field in ("model", "chat_model", "tts_model", "stt_model"):
             val = getattr(body, field)
             if val is not None:
@@ -1692,6 +1697,17 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"text": sorted(set(text), reverse=True), "tts": sorted(set(tts), reverse=True)}
 
     # ---------------------------------------------------------- 3.0: AI provayderlar
+    def _key_off_sync(ws: str, pid: str, key: str) -> None:
+        """3.5.0: kalit o'chirilganda umumiy yoki muhitdagi (ANTHROPIC_API_KEY kabi) kalit ham bu agentda
+        ishlatilmasin — aks holda panel «o'chirildi» deydi-yu, kalit qoladi. Yangi kalit belgini olib tashlaydi."""
+        store.set(ws, key_off_setting(pid), None)
+        if key:
+            return
+        if read_provider_key(pid, ws):
+            store.set(ws, key_off_setting(pid), True)
+        if read_provider_key(pid, ws):
+            raise HTTPException(500, "key_not_removed")
+
     def _provider(pid: str):
         p = providers.PROVIDERS.get(pid)
         if p is None:
@@ -1717,6 +1733,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                                "confirmed": bool(pr and pr.confirmed)})
             items.append({"id": p.id, "name": p.name, "kind": p.kind, "key_url": p.key_url,
                           "pricing_url": p.pricing_url, "note": p.note, "has_key": bool(key), "masked": mask_key(key),
+                          "source": provider_key_source(p.id, agent.workspace), "env": p.env,
                           "base_url": s.base_urls.get(p.id, "") if p.id == "custom" else p.base_url,
                           "models": models})
         avail = llm.available()
@@ -1734,6 +1751,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             store.set(ws, p.key_setting, key or None)
             if (store.get(ws, p.key_setting, inherit=False) or None) != (key or None):
                 raise HTTPException(500, "key_not_saved")
+            _key_off_sync(ws, pid, key)
         if body.base_url is not None:
             if pid != "custom":
                 raise HTTPException(400, "bad_request")

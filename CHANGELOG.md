@@ -2,6 +2,15 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.5.0 — Sozlanadigan 3D agentlar, AI kalitini o'chirish tuzatildi
+
+- **Odamga o'xshagan avatar o'rniga 3D agent**: har bir agent endi haqiqiy 3D personaj (WebGL, internetsiz ishlaydi). 8 ta model — Yadro, Robot, Kapsula, Kristall, Jele, Mushuk-bot, Gologramma, Sayyora — va 7 ta uslub: yaltiroq, mat, metall, shisha, multfilm, neon, loy.
+- **Ko'rinish muharriri**: agent oynasida «3D ko'rinish» bo'limi. 12 ta tayyor ko'rinish; model va uslub kichik rasmlar bilan tanlanadi; 12 ta rang to'plami yoki o'z ranglaringiz (tana, urg'u, nur); ko'z (6 xil), og'iz (4 xil) va ko'z kattaligi; 3 tagacha bezak (antenna, quloqchin, halqa, shlyapa, ko'zoynak, toj); kattaligi, yumaloqligi, nur kuchi, harakatchanligi, tezligi va orqa fon (shaffof, yorug'lik, to'r, yulduzlar). O'zgarish darhol jonli ko'rinishda chiqadi: sichqoncha bilan aylantirasiz, «Gapirib ko'rish», «Tasodifiy», «Asliga qaytarish».
+- **O'z modelingiz**: mavjud agentga .glb fayl (25 MB gacha, masalan Blender'dan) yuklash mumkin. Faylda jawOpen va eyeBlink morflari bo'lsa, gapirganda og'zi ochiladi va ko'zini pirpiratadi; animatsiyasi bo'lsa o'ynaydi. Fayl agent papkasida saqlanadi, noto'g'ri fayl qabul qilinmaydi.
+- **Jonli suhbatda**: agent tinglaganda, o'ylaganda va gapirganda turlicha harakat qiladi, og'zi ovoz balandligiga qarab ochiladi, kayfiyati ko'z va rangda ko'rinadi (quvnoq — kulib turadi, jahldor — qizg'ish, g'amgin — ko'kish). Jamoa kartochkalari va agent tanlagichida ham agentning 3D ko'rinishi. Kompyuterda WebGL o'chiq bo'lsa — bosh harflari yozilgan rangli belgi.
+- **AI kalitini o'chirish**: «Kalitni o'chirish» bosilganda panel «o'chirildi» der edi, lekin kalit umumiy sozlamada yoki kompyuterdagi muhit o'zgaruvchisida (masalan, ANTHROPIC_API_KEY) bo'lsa, qolib ketardi. Endi o'chirilgan kalit bu agentda umuman ishlatilmaydi; yangi kalit kiritilsa yana ishlaydi. Kalit qayerdan olinayotgani yonida yoziladi.
+- three.js r187 (MIT litsenziyasi) ilova ichida keladi; tashqi saytga murojaat yo'q.
+
 ## 3.4.0 — Dizayner agent kompyuterda ishlaydi, promptni ChatGPT/Claude'da ochish
 
 - **«Kompyuter» konnektori**: Skillar → Konnektorlar → «Kompyuter (Photoshop, Illustrator, CorelDRAW)». HR-Agent ilovasi o'rnatilgan Windows kompyuterdagi dasturlar bilan ishlaydi, tashqi xizmat va yangi kutubxona kerak emas. Asboblar: `list_apps` (qaysi dasturlar bor), `design_create` (yangi maket: o'lcham mm'da, chetga qo'shimcha, CMYK/RGB, fon rangi, matnlar; fayl .psd/.ai/.cdr bo'lib saqlanadi va PDF/JPG/PNG eksport qilinadi), `run_script` (rahbar `kompyuter/skriptlar` papkasiga qo'ygan .jsx/.js skriptlar — boshqa har qanday COM dasturini ham shu yo'l bilan ulash mumkin), `open_file` (natijani ochib ko'rsatish).

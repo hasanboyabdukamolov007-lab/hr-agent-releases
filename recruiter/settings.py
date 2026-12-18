@@ -213,10 +213,47 @@ class Settings:
         key = read_gemini_key(self.workspace)
         if key:
             self.gemini_api_key = key
+        elif key_off(self.workspace, "gemini"):   # 3.5.0: panelda o'chirilgan kalit eslab qolinmaydi
+            self.gemini_api_key = None
         return self.gemini_api_key
 
 
+def key_off_setting(provider_id: str) -> str:
+    """3.5.0: agent kalitni panelda o'chirgan belgisi. Umumiy sozlamadagi yoki kompyuter muhitidagi
+    (masalan, ANTHROPIC_API_KEY) kalit ham bu agentga ishlatilmaydi — «o'chirish» haqiqatan o'chiradi."""
+    return f"key_off.{provider_id}"
+
+
+def key_off(workspace: str | None, provider_id: str) -> bool:
+    try:
+        return bool(get_store().get(workspace or "_global", key_off_setting(provider_id), inherit=False))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def provider_key_source(provider_id: str, workspace: str | None = None) -> str:
+    """Kalit qayerdan olinayapti: agent | global | env | "" (yo'q)."""
+    from .providers import PROVIDERS
+    if key_off(workspace, provider_id):
+        return ""
+    setting = "gemini_api_key" if provider_id == "gemini" else getattr(PROVIDERS.get(provider_id), "key_setting", None)
+    env = "GEMINI_API_KEY" if provider_id == "gemini" else getattr(PROVIDERS.get(provider_id), "env", "")
+    if not setting:
+        return ""
+    try:
+        st = get_store()
+        if st.get(workspace or "_global", setting, inherit=False):
+            return "agent"
+        if workspace and workspace != "_global" and st.get("_global", setting, inherit=False):
+            return "global"
+    except Exception:  # noqa: BLE001
+        pass
+    return "env" if env and _env(env) else ""
+
+
 def read_gemini_key(workspace: str | None = None) -> str | None:
+    if key_off(workspace, "gemini"):
+        return None
     try:
         key = get_store().get(workspace or "_global", "gemini_api_key")
     except Exception:  # noqa: BLE001
@@ -230,7 +267,7 @@ def read_provider_key(provider_id: str, workspace: str | None = None) -> str | N
         return read_gemini_key(workspace)
     from .providers import PROVIDERS
     p = PROVIDERS.get(provider_id)
-    if p is None:
+    if p is None or key_off(workspace, provider_id):
         return None
     try:
         key = get_store().get(workspace or "_global", p.key_setting)

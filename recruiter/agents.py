@@ -111,6 +111,6 @@ def card(store, ws: str, home: str, rec=None) -> dict:
     if rec is not None:
         p = rec.cfg.company.persona
         role = rec.main_role()
-        out.update(name=p.name, gender=p.gender, moods=dict(p.moods), role=role.slug if role else "",
+        out.update(name=p.name, gender=p.gender, moods=dict(p.moods), look=dict(p.look), role=role.slug if role else "",
                    role_title=role.title() if role else "", roles=rec.roles.enabled_slugs())
     return out
