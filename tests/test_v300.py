@@ -267,7 +267,7 @@ def test_pages_and_router():
     app_js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '["contacts", "user", "nav.contacts"]' in app_js and '["ustoz", "check", "nav.ustoz"]' in app_js
     assert "ustoz: pageUstoz" in app_js and "contacts: pageContacts" in app_js
-    assert 'p[0] !== "ustoz" || isAdmin()' in app_js
+    assert 'id !== "ustoz" || isAdmin()' in app_js            # 3.3.0: guruhlangan menyu
 
 
 def _texts(obj, lang):

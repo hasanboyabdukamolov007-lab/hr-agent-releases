@@ -639,3 +639,120 @@ details.us-step:not([open])>summary{border-bottom:0}
 .mood input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--c);cursor:pointer}
 .mood input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid var(--c);cursor:pointer}
 .modal.ag-modal{max-width:640px}
+
+/* =====================================================================
+   3.3.0 — «Bosmaxona» dizayni. Har bo'lim o'z bo'yog'ida: Ish — havorang (C),
+   Odamlar — pushti (M), Sozlash — sariq (Y), Yordam — qora (K).
+   Sarlavha ostidagi to'rt rangli chiziq — bosmaxonadagi registratsiya belgisi:
+   faol bo'lim chizig'i kengayadi. Qolgan hamma narsa sokin.
+   ===================================================================== */
+:root{
+  --c-ink:#0096D6; --m-ink:#D6157A; --y-ink:#F2B705; --k-ink:#2B3245;
+  --bg:#F4F6FA; --panel:#fff; --panel-2:#F7F8FB; --line:#D9DEE7; --line-2:#E8EBF1; --text:#1C2233;
+  --side:#1C2233; --side-2:#2A3248; --side-text:#CDD4E2; --side-mute:#8E99B0;
+  --display:"Bahnschrift","Plex","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --r:7px; --r-lg:12px;
+}
+:root.dark{ --bg:#0E1220; --panel:#151B2C; --panel-2:#1A2134; --line:#2A3348; --line-2:#212A3D; --side:#0A0E19; --side-2:#1B2337; }
+/* bo'lim rangi butun ish maydoniga beriladi */
+:root[data-sec="ish"]{--accent:#0077B6;--accent-2:#E3F2FA;--accent-ink:#00598A;--mark:var(--c-ink)}
+:root[data-sec="odam"]{--accent:#C2136F;--accent-2:#FBE6F1;--accent-ink:#930E54;--mark:var(--m-ink)}
+:root[data-sec="sozla"]{--accent:#8A6300;--accent-2:#FDF4D6;--accent-ink:#694B00;--mark:var(--y-ink)}
+:root[data-sec="yordam"]{--accent:#2B3245;--accent-2:#E7E9EF;--accent-ink:#151a27;--mark:#8E99B0}
+:root.dark[data-sec="ish"]{--accent:#4FC3F7;--accent-2:#10283A;--accent-ink:#BFE8FB}
+:root.dark[data-sec="odam"]{--accent:#FF6FB0;--accent-2:#38142A;--accent-ink:#FFD0E5}
+:root.dark[data-sec="sozla"]{--accent:#F2C94C;--accent-2:#33290C;--accent-ink:#FBEBB8}
+:root.dark[data-sec="yordam"]{--accent:#A9B4CC;--accent-2:#232B3F;--accent-ink:#E2E7F1}
+:root.dark .btn.primary{color:#0B1020}
+
+h1,.card-h h2,.team-h h2{font-family:var(--display);letter-spacing:0}
+h1{font-size:23px;font-weight:600}
+
+/* menyu: guruhlar, har guruh boshida o'z bo'yog'idagi kichik belgi */
+.nav{gap:14px;overflow:auto;margin:0 -4px;padding:0 4px}
+.nav-g{display:flex;flex-direction:column;gap:1px}
+.nav-gh{display:flex;align-items:center;gap:8px;padding:0 10px 4px;font-size:12px;font-weight:600;color:var(--side-mute)}
+.nav-gh:before{content:"";width:10px;height:10px;border-radius:50%;background:var(--g)}
+.nav-g[data-sec="ish"]{--g:var(--c-ink)} .nav-g[data-sec="odam"]{--g:var(--m-ink)}
+.nav-g[data-sec="sozla"]{--g:var(--y-ink)} .nav-g[data-sec="yordam"]{--g:#8E99B0}
+.nav a{padding:8px 10px}
+.nav a.on:before{background:var(--g);width:4px}
+.nav a.on svg{color:var(--g);opacity:1}
+
+/* registratsiya chizig'i */
+.reg{display:flex;height:4px;flex:none}
+.reg b{flex:1;transition:flex .35s ease}
+.reg b:nth-child(1){background:var(--c-ink)} .reg b:nth-child(2){background:var(--m-ink)}
+.reg b:nth-child(3){background:var(--y-ink)} .reg b:nth-child(4){background:var(--k-ink)}
+:root[data-sec="ish"] .reg b:nth-child(1),:root[data-sec="odam"] .reg b:nth-child(2),
+:root[data-sec="sozla"] .reg b:nth-child(3),:root[data-sec="yordam"] .reg b:nth-child(4){flex:6}
+:root.dark .reg b:nth-child(4){background:#6B7690}
+.top{border-bottom-color:var(--line-2)}
+.card{border-color:var(--line-2);box-shadow:0 1px 0 rgba(28,34,51,.04)}
+
+/* bosh sahifa: agentlar jamoasi */
+.team{margin-bottom:20px}
+.team-h{display:flex;align-items:baseline;gap:12px;margin-bottom:10px}
+.team-h h2{font-size:18px}
+.team-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.tm{position:relative;display:grid;grid-template-columns:auto 1fr;gap:12px 14px;align-items:start;padding:14px 16px 14px 18px;background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r-lg);overflow:hidden}
+.tm:before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:hsl(var(--h) 70% 52%)}
+.tm.on{border-color:hsl(var(--h) 60% 70%);box-shadow:0 0 0 3px hsl(var(--h) 80% 60% / .14)}
+.tm-b{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tm-b b{font-family:var(--display);font-size:16px;font-weight:600}
+.tm-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tm-tg,.tm-mood{font-size:12px;line-height:20px;padding:0 8px;border-radius:20px;background:var(--panel-2);color:var(--text-2);border:1px solid var(--line-2)}
+.tm-tg.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.tm-mood{border-color:color-mix(in srgb,var(--c) 40%,transparent);color:color-mix(in srgb,var(--c) 75%,var(--text))}
+.tm-act{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
+.tm-add{display:flex;align-items:center;justify-content:center;gap:8px;min-height:120px;border-style:dashed;color:var(--text-2);cursor:pointer;font-weight:600}
+.tm-add:before{display:none}
+.tm-add:hover{color:var(--accent);border-color:var(--accent)}
+
+/* jonli suhbat oynasi */
+.live{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgba(10,14,25,.72);backdrop-filter:blur(6px);padding:16px}
+.live-card{width:min(440px,100%);background:var(--panel);border-radius:18px;box-shadow:var(--shadow-lg);padding:16px 18px 14px;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative;overflow:hidden}
+.live-card:before{content:"";position:absolute;inset:0 0 auto;height:4px;background:linear-gradient(90deg,var(--c-ink) 0 25%,var(--m-ink) 25% 50%,var(--y-ink) 50% 75%,var(--k-ink) 75%)}
+.live-top{align-self:stretch;display:flex;align-items:center;justify-content:space-between}
+.live-top b{display:block;font-family:var(--display);font-size:17px}
+.live-top small{color:var(--text-3)}
+.live-stage{width:260px;height:290px;display:grid;place-items:center;perspective:700px}
+.av3d{position:relative;width:240px;height:276px}
+.av-head{width:100%;height:100%;transform-style:preserve-3d;will-change:transform}
+.av-head svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 14px 18px rgba(20,24,40,.25))}
+.av-hair-b,.av-hair-f{fill:url(#avHair)}
+.av-brow{fill:none;stroke:hsl(var(--h) 30% 18%);stroke-width:4;stroke-linecap:round}
+.av-mouth{fill:hsl(350 55% 32%);stroke:hsl(350 50% 40%);stroke-width:1.5;stroke-linejoin:round}
+.av-shadow{position:absolute;left:50%;bottom:-6px;width:150px;height:16px;margin-left:-75px;border-radius:50%;background:radial-gradient(rgba(0,0,0,.28),transparent 70%)}
+.av-ring{position:absolute;inset:8% 12% 18%;border-radius:50%;pointer-events:none;box-shadow:0 0 0 calc(var(--lv,0) * 22px) hsl(var(--h) 80% 60% / .22);transition:box-shadow .08s linear}
+.live-state{font-weight:600;color:var(--accent);min-height:21px}
+.live[data-state="speak"] .live-state{color:hsl(var(--agent-h,199) 60% 42%)}
+.live-lines{align-self:stretch;min-height:44px;max-height:120px;overflow:auto;font-size:13.5px}
+.live-lines p{margin:4px 0}
+.live-lines .me{color:var(--text-3)}
+.live-lines .me:not(:empty):before{content:"— "}
+.live-ctl{display:flex;gap:12px;align-items:center;margin-top:6px}
+.live-btn{display:inline-flex;align-items:center;gap:8px;height:48px;min-width:48px;justify-content:center;border-radius:24px;border:1px solid var(--line);background:var(--panel-2);cursor:pointer;padding:0 14px}
+.live-btn svg{width:20px;height:20px}
+.live-btn.off{background:var(--bad-bg);color:var(--bad);border-color:transparent}
+.live-btn.end{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:600;padding:0 20px}
+.live-hint{text-align:center;margin:6px 0 0}
+.pc-live svg{width:15px;height:15px}
+@media (prefers-reduced-motion:reduce){.reg b{transition:none}.av-ring{transition:none}}
+
+/* telefon: chap menyu pastki qatorga aylanadi */
+@media (max-width:640px){
+  .shell{grid-template-columns:1fr;grid-template-rows:1fr auto;height:100dvh}
+  .side{order:2;flex-direction:row;padding:4px 6px;position:sticky;bottom:0;z-index:30}
+  .brand,.ag-switch,.side-foot,.nav-gh{display:none}
+  .nav{flex-direction:row;gap:0;overflow-x:auto;width:100%;margin:0;padding:0}
+  .nav-g{flex-direction:row;gap:0}
+  .nav a{flex-direction:column;gap:2px;padding:6px 10px;font-size:11px;min-width:64px}
+  .nav a span{display:block!important}
+  .nav a.on:before{left:10px;right:10px;top:0;bottom:auto;width:auto;height:3px;border-radius:0 0 3px 3px}
+  .main{height:auto;min-height:0}
+  .top{padding:10px 14px;min-height:52px}.cmd-hint{display:none}
+  .content{padding:16px 14px 32px}
+  .team-grid{grid-template-columns:1fr}
+  .live-stage{width:220px;height:250px}.av3d{width:200px;height:230px}
+}
