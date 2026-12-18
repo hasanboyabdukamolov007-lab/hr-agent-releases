@@ -2,7 +2,7 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
-## 3.8.4 — Dizayner maketni mijozga o'zi yuboradi
+## 3.9.1 — Dizayner maketni mijozga o'zi yuboradi
 
 - Dizayner agent maket tayyorlagach, «Tasdiqlash» da ruxsat bersangiz, panelda «Maketni mijozga yuborish» oynasi ochiladi:
   maket rasmi katta ko'rinadi, kimga ketishi (mijoz ismi va kanali) yoziladi, fayl bilan ketadigan matnni o'zgartirish mumkin.
@@ -11,6 +11,13 @@ Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `doc
 - Yuborilgan maket belgilanadi, tasodifan ikki marta ketmaydi; kerak bo'lsa «Qayta yuborish» bor. Keyinroq «Konnektorlar» →
   tarixdan ham yuborish mumkin.
 - Yuborilgach agent buni biladi va mijoz fikrini kutadi; mijoz o'zgartirish so'rasa, yangi variant tayyorlaydi.
+
+## 3.9.0 — Tabrikchi agent, telefon orqali tabrik va tezroq javob
+
+- Yangi «Tabrikchi» roli: siz qo'shgan kontaktlarni O'zbekiston bayramlari (Navro'z, 8-mart, hayitlar, Yangi yil va boshqalar) va tug'ilgan kunlarida o'z Telegrami orqali tabriklaydi, javob bersa odamdek iliq suhbatlashadi. Har kontakt uchun til, ohang va munosabat; AI kaliti bo'lmasa tayyor shablonlar ishlatiladi.
+- Panelda «Tabriklar» sahifasi: navbat (tasdiqlash/tahrirlash), kontaktlar (ro'yxatdan import), bayramlar taqvimi va sozlamalar. Standart rejim — har tabrik siz tasdiqlagandan keyin ketadi.
+- Telegram bot orqali tabrik buyurtmasi: mijoz kimni, qaysi raqamga, qaysi munosabat bilan va qachon tabriklashni yozadi, agent 3 ta variant beradi, mijoz tanlaydi. Belgilangan vaqtda agent o'sha raqamga qo'ng'iroq qilib (ElevenLabs) tabrikni o'qib beradi. Buyurtmalar «Tabriklar → Buyurtmalar»da tasdiqlanadi; qo'ng'iroq oynasi, kunlik va mijoz bo'yicha cheklovlar bor, «qo'ng'iroq qilmang» ro'yxati doim hurmat qilinadi.
+- Tezroq javob: rollar suhbatida tezkor model, suhbat va administrator uchun kam o'ylash, javobdan oldingi kutish (4 s gacha) va «yozmoqda» vaqti (4 s gacha) qisqartirildi.
 
 ## 3.8.3 — Berilgan agentda rol o'zgarmaydi
 

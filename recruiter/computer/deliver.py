@@ -1,4 +1,4 @@
-"""3.8.4: tayyor maketni mijozga agentning o'z akkauntidan yuborish — faqat rahbar panelda bosgandan keyin.
+"""3.9.1: tayyor maketni mijozga agentning o'z akkauntidan yuborish — faqat rahbar panelda bosgandan keyin.
 
 Qanday ishlaydi:
 - Dizayner agent `design_create` bilan maket qiladi (rahbar tasdig'idan keyin). Natija `dizayn/<sana>-<nom>/`
@@ -40,7 +40,7 @@ DEFAULT_CAPTION = {
 }
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS design_sends (        -- 3.8.4: mijozga yuborilgan maketlar
+CREATE TABLE IF NOT EXISTS design_sends (        -- 3.9.1: mijozga yuborilgan maketlar
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     call_id   INTEGER NOT NULL,
     file      TEXT NOT NULL,

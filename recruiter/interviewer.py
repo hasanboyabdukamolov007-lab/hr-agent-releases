@@ -483,7 +483,7 @@ class Interviewer:
         # Suhbat — tezkor "chat" modelida (Sozlamalar → AI): nomzod javobni soniyalarda oladi va arzon.
         # Yakuniy baholash baribir asosiy (kuchliroq) modelda bo'ladi (evaluator).
         turn = await self.llm.parse(system=self.active_system(cand.get("channel")), messages=messages, schema=InterviewTurn,
-                                    purpose="interview", effort="medium", max_tokens=6000,
+                                    purpose="interview", effort="low", max_tokens=4000,
                                     fast=True, hedge=15.0)
         return self.apply(cand, plan, turn, custom=bool(next_step), verify=verify)
 

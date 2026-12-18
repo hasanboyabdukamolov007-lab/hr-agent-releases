@@ -507,7 +507,7 @@ textarea.mono{line-height:1.5}
 .cn-row{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px}
 .cn-call{border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
 .cn-args{margin:0;max-height:180px;overflow:auto;background:var(--panel-2);padding:8px;border-radius:8px;font-size:12px;white-space:pre-wrap;word-break:break-word}
-/* 3.8.4: maketni mijozga yuborish — maket katta ko'rinadi (shaffof joylar shaxmat fonida), yuborilgani yashil chiziq bilan */
+/* 3.9.1: maketni mijozga yuborish — maket katta ko'rinadi (shaffof joylar shaxmat fonida), yuborilgani yashil chiziq bilan */
 .ds-to{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--r-lg);background:var(--accent-2);color:var(--accent-ink)}
 .ds-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
 .ds-file{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:var(--r-lg);padding:10px;background:var(--panel)}

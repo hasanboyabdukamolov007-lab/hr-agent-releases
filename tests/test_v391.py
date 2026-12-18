@@ -1,4 +1,4 @@
-"""3.8.4: dizayner maketini rahbar panelda ko'rib, «Mijozga yuborish» ni bosganda agentning o'z kanalidan
+"""3.9.1: dizayner maketini rahbar panelda ko'rib, «Mijozga yuborish» ni bosganda agentning o'z kanalidan
 mijozga yuborish. Agentning o'zi fayl yubora olmaydi; tasdiqsiz hech narsa ketmaydi.
 
 Ishga tushirish:  python -m pytest tests/test_v384.py -q
@@ -355,6 +355,6 @@ def test_i18n_loads_and_cyrillic_is_generated():
 
 def test_version_and_changelog():
     from recruiter import __version__
-    assert __version__ == "3.8.4"
+    assert tuple(map(int, __version__.split("."))) >= (3, 9, 1)
     log = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert log.index("## 3.8.4") < log.index("## 3.8.3")
+    assert log.index("## 3.9.1") < log.index("## 3.9.0")

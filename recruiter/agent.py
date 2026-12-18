@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import prompts
+from . import greet_orders, greetings, prompts
 from .llm_errors import LLMQuotaError
 from .roles import COMMON_LIMITS, Role
 from .schemas import Language, _all_required
@@ -181,7 +181,7 @@ class RoleAgent:
             messages = [*messages, {"role": "user", "content": "(Suhbatdoshdan yangi xabar yo'q.)"}]
         messages = self.rec.llm.add_system_note(messages, state)
         return await self.rec.llm.parse(system=role_system(self.rec, role, tools), messages=messages, schema=RoleTurn,
-                                        purpose=f"role:{role.slug}", effort="low", max_tokens=3000)
+                                        purpose=f"role:{role.slug}", effort="low", max_tokens=2000, fast=True)
 
     async def preview(self, role: Role, dialog: list[dict]) -> RoleTurn:
         """Panel sinovi. dialog: [{"direction": "in"/"out", "text": ...}] — hech narsa saqlanmaydi.
@@ -212,7 +212,9 @@ class RoleAgent:
                               "Tasdiqlash yoki rad etish: panel → Skillar → Konnektorlar → Tasdiq kutmoqda.")
 
     def _others(self, role: Role) -> list[Role]:
-        return [r for r in self.rec.roles.enabled().values() if not r.hr and r.slug != role.slug]
+        return [r for r in self.rec.roles.enabled().values()
+                if not r.hr and r.slug != role.slug
+                and r.slug not in (greetings.GREET_SLUG, greet_orders.ORDER_SLUG)]
 
     async def respond(self, chat_id: int, *, _hop: int = 0) -> str | None:
         """Javob yozadi va yuboradi. Yuborilgan matn yoki None (javob kerak emas / bo'lmadi)."""
@@ -226,10 +228,15 @@ class RoleAgent:
         if role is None:
             await self._handoff(chat, None, "Bu suhbatning roli o'chirilgan yoki o'chirib yuborilgan")
             return None
-        if chat["turns"] >= role.max_turns:
+        if chat["turns"] >= role.max_turns and role.slug != greet_orders.ORDER_SLUG:
             await self._handoff(chat, role, f"Suhbat uzun bo'ldi ({chat['turns']} ta javob) — davomini xodim olib "
                                             "borgani ma'qul")
             return None
+        # 3.9.0: tabrik buyurtmasi — AI'siz qadamma-qadam (tez javob, API faqat variantlarga)
+        if role.slug == greet_orders.ORDER_SLUG:
+            orders = getattr(self.rec, "greet_orders", None)
+            if orders is not None:
+                return await orders.step(chat)
         # 2.9.0: APIsiz shablon (AI ishlamasa yoki shablon «always» bo'lsa) — savollarni birma-bir beradi
         dialog = getattr(self.rec, "template_dialog", None)
         if dialog is not None and await dialog.step(chat, role):
@@ -242,6 +249,8 @@ class RoleAgent:
                  + ("Suhbatdoshga boshqa xodim kerak bo'lsa, transfer_to ga shulardan birini yoz: "
                     + "; ".join(f"{r.slug} ({r.title()}: {r.goal[:120]})" for r in others)
                     if others else "Boshqa rolga o'tkazish yo'q (transfer_to bo'sh)."))
+        if role.slug == greetings.GREET_SLUG:   # 3.9.0: tabrikka javob — kim bu odam va nima bilan tabriklangan
+            state += "\n" + greetings.context_note(self.rec, chat)
         tools = self.tools(role)
         try:
             msgs = history(rc.messages(chat_id))

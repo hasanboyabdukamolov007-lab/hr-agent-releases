@@ -178,11 +178,11 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
     @app.get("/api/connector-calls")
     def calls_list(status: str | None = None, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
         calls = book(agent).calls(status=status or None, limit=200)
-        for c in calls:   # 3.8.4: tayyor maketni mijozga yuborish tugmasi
+        for c in calls:   # 3.9.1: tayyor maketni mijozga yuborish tugmasi
             c["deliver"] = can_deliver(c)
         return {"calls": calls}
 
-    # ------------------------------------------------------------------ 3.8.4: maketni mijozga yuborish
+    # ------------------------------------------------------------------ 3.9.1: maketni mijozga yuborish
     @app.get("/api/connector-calls/{call_id}/design")
     def design_files(call_id: int, lang: str = "uz", user: dict = Depends(admin_only),
                      agent=Depends(agent_of)) -> dict:
@@ -219,7 +219,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         except ConnectorError as e:
             raise _err(e) from e
         agent.rec.role_agent.tool_decided(res)
-        res["deliver"] = can_deliver(res)   # 3.8.4: tayyor maket — panel darhol «Mijozga yuborish» oynasini ochadi
+        res["deliver"] = can_deliver(res)   # 3.9.1: tayyor maket — panel darhol «Mijozga yuborish» oynasini ochadi
         return res
 
     @app.post("/api/connector-calls/{call_id}/deny")

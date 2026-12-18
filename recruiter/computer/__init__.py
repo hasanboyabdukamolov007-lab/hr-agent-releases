@@ -14,7 +14,7 @@ Xavfsizlik (sozlab o'chirib bo'lmaydi):
   qochiriladi (kod sifatida emas).
 - Fayl ochish faqat natijalar papkasi ichida va bajariladigan kengaytmalarsiz.
 - Faqat Windows; boshqa tizimda asboblar aniq xato qaytaradi.
-- 3.8.4: tayyor maketni mijozga yuborish — `deliver.py`: faqat rahbar panelda bosganda, maket so'ralgan suhbatga.
+- 3.9.1: tayyor maketni mijozga yuborish — `deliver.py`: faqat rahbar panelda bosganda, maket so'ralgan suhbatga.
 """
 from __future__ import annotations
 
