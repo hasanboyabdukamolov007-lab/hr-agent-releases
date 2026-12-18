@@ -692,6 +692,7 @@ async function liveOpen() {
   try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
   catch (e) { return toast(t(e && e.name === "NotFoundError" ? "chat.mic_none" : "chat.mic_denied"), "bad"); }
   recStop(false);
+  clearTimeout(PTT.timer); Object.assign(PTT, {key: null, timer: null, started: false, released: true});
   const root = document.createElement("div");
   root.className = "live";
   root.setAttribute("role", "dialog"); root.setAttribute("aria-modal", "true"); root.setAttribute("aria-label", t("lv.title"));
@@ -706,7 +707,7 @@ async function liveOpen() {
         <button class="live-btn" id="lv-mute" aria-pressed="false" title="${t("lv.mute")}">${icon("mic")}</button>
         <button class="live-btn end" id="lv-end">${icon("stop")}<span>${t("lv.end")}</span></button>
       </div>
-      <p class="small faint live-hint">${t("lv.hint")}</p></div>`;
+      <p class="small faint live-hint">${t("lv.hint")}${S.hotkeys?.voice ? " " + t("lv.hint_key", {key: keyLabel(S.hotkeys.voice)}) : ""}</p></div>`;
   document.body.append(root);
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const src = ctx.createMediaStreamSource(stream);
@@ -724,6 +725,8 @@ async function liveOpen() {
     liveSet(LIVE.state === "listen" || LIVE.state === "muted" ? (LIVE.muted ? "muted" : "listen") : LIVE.state);
   };
   root.addEventListener("keydown", (e) => { if (e.key === "Escape") liveClose(); });
+  // probel fokusdagi «Tugatish» tugmasini bosib yubormasin: ovoz tugmasi faqat mikrofonni boshqaradi
+  root.addEventListener("keyup", (e) => { if ((S.hotkeys?.voice || "").toLowerCase() === (e.key.length === 1 ? e.key.toLowerCase() : e.key) && !typing(e)) e.preventDefault(); });
   $("#lv-end", root).focus();
   liveSet("listen");
   liveMeter();
@@ -919,6 +922,12 @@ document.addEventListener("keydown", (e) => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const H = S.hotkeys;
   const is = (a) => (H[a] || "").toLowerCase() === k;
+  // 3.5.1: jonli suhbat ochiq bo'lsa panel tugmalari ishlamaydi — aks holda probel panelda ham ovoz yozib,
+  // agent ikki joyda javob berardi. Ovoz tugmasi bu yerda faqat mikrofonni o'chiradi/yoqadi.
+  if (LIVE.on) {
+    if (is("voice") && !typing(e)) { e.preventDefault(); if (!e.repeat) $("#lv-mute", LIVE.root)?.click(); }
+    return;
+  }
   // Suhbat maydoni bo'sh bo'lsa — ovoz tugmasini bosib turib gapirish mumkin (qisqa bosish hech narsa qilmaydi)
   if (typing(e)) {
     if (is("voice") && e.target.id === "pc-in" && !e.target.value && !e.isComposing) { e.preventDefault(); pttDown(e, true); }
@@ -1387,7 +1396,7 @@ async function chatSendVoice(blob, secs) {
   } catch (e) { /* xato toast bilan ko'rsatildi */ }
 }
 async function recStart() {
-  if (CHAT.busy || CHAT.rec) return;
+  if (CHAT.busy || CHAT.rec || LIVE.on) return;   // 3.5.1: jonli suhbat paytida panel ovozi yozilmaydi
   if (S.me?.status?.paused) return toast(t("err.chat_paused"), "bad");   // 2.6.5: pauzada ovoz matnga o'girilmaydi
   if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return toast(t("chat.mic_unavailable"), "bad");
   let stream;
