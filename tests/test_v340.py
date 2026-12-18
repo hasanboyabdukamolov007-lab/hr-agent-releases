@@ -248,7 +248,8 @@ def test_panel_js_wires_handoff_buttons():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "async function handoffOpen(btn, path, target)" in js
     assert "/api/claude-prompts/${b.dataset.pid}/handoff" in js and "/api/skill-runs/${run.id}/handoff" in js
-    assert 'window.open("about:blank", "_blank")' in js and "navigator.clipboard.writeText(r.prompt)" in js
+    # 3.8.5: endi bo'sh brauzer oynasi oldindan ochilmaydi (shu sabab prompt brauzerga «yashirin» chiqib ketardi)
+    assert 'window.open("about:blank", "_blank")' not in js and "copyPrompt(r.prompt)" in js
     assert "data-cho" in js and "HANDOFF_TARGETS" in js
     src = (STATIC / "i18n.js").read_text(encoding="utf-8")
     for k in ("chat.open_in", "chat.ho_hint", "cn.result"):

@@ -846,3 +846,11 @@ h1{font-size:23px;font-weight:600}
 .br-row{display:flex;gap:16px;align-items:flex-start}
 .br-logo{width:72px;height:72px;object-fit:contain;border-radius:14px;border:1px solid var(--line);background:var(--panel-2);padding:6px}
 .brand img,.auth-logo{object-fit:contain}
+
+/* 3.8.5: prompt AI ilovasida ochilganda — nima ochildi va qaysi tugmani bosish kerak */
+.ho-modal{max-width:460px}
+.ho-lead{margin:0;font-size:15px;line-height:1.45;color:var(--text)}
+.ho-steps{margin:0;padding:0;list-style:none;counter-reset:ho;display:flex;flex-direction:column;gap:8px}
+.ho-steps li{counter-increment:ho;display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.4}
+.ho-steps li::before{content:counter(ho);flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent-2);color:var(--accent-ink);font-size:12px;font-weight:600;line-height:22px;text-align:center}
+.ho-modal #ho-p{font-size:12.5px}
