@@ -591,6 +591,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         upd_task = None
         if rt.autostart and os.environ.get("HR_AGENT_UPDATES", "1") != "0":
             upd_task = asyncio.create_task(app.state.updater.run(), name="updater")
+        usage_task = None
+        if rt.autostart:   # 3.8.0: berilgan nusxa egasiga ish holatini yuboradi (sozlanmagan bo'lsa darhol tugaydi)
+            from .. import usage
+            usage_task = asyncio.create_task(usage.loop(store, rt), name="usage-report")
         if rt.autostart:   # Telegram uzilsa yoki ulanmasa — o'zi qayta ulanadi
             rt.start_watchdog()
         if rt.autostart:   # 2.11.0: ochiq manzil (oldin yoqilgan bo'lsa) — WhatsApp/Instagram xabarlari uchun
@@ -602,6 +606,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             log.exception("Tunnel to'xtatilmadi")
         if upd_task is not None:
             upd_task.cancel()
+        if usage_task is not None:
+            usage_task.cancel()
         try:   # yopilish osilib qolsa yangilanish o'rnatuvchisi band fayllarni almashtira olmaydi
             await asyncio.wait_for(rt.stop_all(), STOP_TIMEOUT)
         except asyncio.TimeoutError:

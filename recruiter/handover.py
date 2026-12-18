@@ -105,8 +105,10 @@ def settings_for(store, ws: str, *, include_keys: bool) -> dict:
 
 
 def build_package(store, ws: str, dest: Path, *, name: str, role_title: str = "", db=None,
-                  include_data: bool = False, include_keys: bool = False) -> Path:
-    """Agent paketini (.hragent) yozadi. db — ishlab turgan agent bazasi (izchil nusxa uchun)."""
+                  include_data: bool = False, include_keys: bool = False, export_id: str = "",
+                  usage: dict | None = None) -> Path:
+    """Agent paketini (.hragent) yozadi. db — ishlab turgan agent bazasi (izchil nusxa uchun).
+    usage — 3.8.0: egasining hisobot boti (berilgan nusxa egasiga ish holatini yuboradi)."""
     src = workspaces_dir() / ws
     if not (src / "config" / "company.yaml").exists():
         raise HandoverError("not_found")
@@ -114,12 +116,13 @@ def build_package(store, ws: str, dest: Path, *, name: str, role_title: str = ""
     part = dest.with_name(dest.name + ".part")
     manifest = {"kind": KIND, "format": FORMAT, "version": __version__, "created": _now(), "workspace": ws,
                 "name": name, "role_title": role_title, "company": workspace_name(ws),
-                "data": bool(include_data), "keys": bool(include_keys)}
+                "data": bool(include_data), "keys": bool(include_keys), "export_id": export_id,
+                "reports": bool(usage)}
     try:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
-            z.writestr("settings.json", json.dumps({"ws": settings_for(store, ws, include_keys=include_keys)},
-                                                   ensure_ascii=False))
+            z.writestr("settings.json", json.dumps({"ws": settings_for(store, ws, include_keys=include_keys),
+                                                    "usage": usage or None}, ensure_ascii=False))
             _add_tree(z, src, "ws", {"data"})
             if include_data:
                 data = src / "data"
@@ -165,7 +168,7 @@ O'rnatish (5 daqiqa):
 Agar dastur agentni ko'rsatmasa: ro'yxatdan o'tish oynasidagi «Agent paketini ochish» tugmasini bosib,
 shu papkadagi {package} faylini tanlang.
 
-Dastur yangi versiyalarni o'zi o'rnatadi.
+Dastur yangi versiyalarni o'zi o'rnatadi.{reports_note}
 
 ---------------------------------------------------------------
 {name} — отдельная программа
@@ -174,17 +177,26 @@ Dastur yangi versiyalarni o'zi o'rnatadi.
 2. Запустите {setup}. Если Windows предупредит — «Подробнее» → «Выполнить в любом случае».
 3. Программа покажет агента «{name}». Создайте учётную запись руководителя.
 4. Пройдите шаги «Устоз»: ключ AI, подключение Telegram, тестовое сообщение.
-Если агент не появился: на экране регистрации нажмите «Открыть пакет агента» и выберите {package}.
+Если агент не появился: на экране регистрации нажмите «Открыть пакет агента» и выберите {package}.{reports_note_ru}
 """
+
+
+REPORTS_UZ = ("\nDastur o'rnatib bergan kishiga ish holatini yuboradi: kompaniya va agent nomi, versiya, oxirgi faollik vaqti,\n"
+              "nomzodlar soni va litsenziya. Nomzodlarning ismi, telefoni va yozishmalari yuborilmaydi.\n")
+REPORTS_RU = ("\nПрограмма сообщает установившему её человеку о работе: название компании и агента, версия, время\n"
+              "последней активности, число кандидатов и лицензия. Имена, телефоны и переписка кандидатов не передаются.\n")
 
 
 def write_bundle(package: Path, setup: Path | None, dest: Path, *, name: str, role_title: str) -> Path:
     """Topshirish arxivi: papka ichida o'rnatuvchi, paket va yo'riqnoma (o'rnatuvchi paketni yonidan topadi)."""
     folder = slugify(name) or "agent"
     setup_name = setup.name if setup else "HR-Agent-Setup.exe"
-    keys = json.loads(zipfile.ZipFile(package).read("manifest.json")).get("keys")
+    with zipfile.ZipFile(package) as pz:
+        man = json.loads(pz.read("manifest.json"))
+    reports = bool(man.get("reports"))
     text = README.format(name=name, role=role_title or "agent", setup=setup_name, package=package.name,
-                         keys_note=" (paketda bor, tekshiring)" if keys else "")
+                         keys_note=" (paketda bor, tekshiring)" if man.get("keys") else "",
+                         reports_note=REPORTS_UZ if reports else "", reports_note_ru=REPORTS_RU if reports else "")
     if setup is None:
         text = ("DIQQAT: o'rnatuvchi arxivga qo'shilmadi (internet yo'q edi). Uni shu sahifadan yuklab oling:\n"
                 "https://github.com/hasanboyabdukamolov007-lab/hr-agent-releases/releases/latest\n"
@@ -308,7 +320,9 @@ def import_package(store, path: Path) -> dict:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(info) as fi, open(target, "wb") as fo:
                     shutil.copyfileobj(fi, fo, 1 << 20)
-            settings = json.loads(z.read("settings.json")).get("ws") or {}
+            sj = json.loads(z.read("settings.json"))
+            settings = sj.get("ws") or {}
+            usage_cfg = sj.get("usage")
         if not (tmp / "config" / "company.yaml").exists():
             raise HandoverError("bad_package")
         tmp.rename(root / slug)
@@ -326,6 +340,11 @@ def import_package(store, path: Path) -> dict:
             "company": str(man.get("company") or "")[:120], "from_version": str(man.get("version") or ""),
             "imported": _now(), "data": bool(man.get("data"))}
     store.set(GLOBAL, LOCK_KEY, lock)
+    try:
+        from . import usage
+        usage.install_from_package(store, usage_cfg, str(man.get("export_id") or ""))
+    except Exception:  # noqa: BLE001 — hisobot sozlanmasa ham agent ishlayversin
+        log.warning("Hisobot sozlamasi o'qilmadi", exc_info=True)
     log.info("Agent paketi ochildi: %s (%s) — ilova «faqat shu agent» rejimida", lock["name"], slug)
     return lock
 

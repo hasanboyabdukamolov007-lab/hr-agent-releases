@@ -2,6 +2,17 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.8.0 — Qora oynalar yo'q, berilgan dasturlardan hisobot
+
+- Qora oynalar yo'q: ovozni o'girish (ffmpeg), ochiq manzil (cloudflared) va boshqa yordamchi dasturlar endi
+  Windows'da oynasiz ishga tushadi. Ilgari agent ishlayotganda qora oyna bir lahzaga ochilib yopilardi.
+- «Foydalanuvchilar» (Agentlar oynasi): kimga dastur berganingiz ro'yxati (agent, kompaniya, sana, kalit/ma'lumot).
+- Hisobot boti: o'z Telegram botingizni ulaysiz; shundan keyin yig'ilgan arxivdan o'rnatilgan har bir dastur sizga
+  bitta xabar yuboradi va uni har 6 soatda yangilaydi (kompaniya, agent, versiya, oxirgi faollik, nomzodlar soni,
+  litsenziya). Nomzodlarning ismi, telefoni va yozishmalari yuborilmaydi; bu haqda arxivdagi yo'riqnomada yozilgan.
+- Onlayn anketa: «Har bir dasturni qanchalik bilasiz (foizda)?» savolida dasturlar ro'yxati o'rniga
+  «[object HTMLDivElement]» yozuvi chiqardi. Endi har bir dastur o'z surgichi bilan ko'rinadi.
+
 ## 3.7.1 — Dastur oynasida yuklab olish ishlaydi
 
 - **Yuklab olish tuzatildi**: dastur oynasida yuklab olish havolalari (agent arxivi, nomzod anketasining Word fayli, skill natijasi, eksportlar) bosilganda hech narsa bo'lmasdi: oyna yuklab olishni jimgina bekor qilardi. Endi Windows «Saqlash» oynasi chiqadi va faylni qayerga saqlashni tanlaysiz.

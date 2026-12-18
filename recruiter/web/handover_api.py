@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+import secrets
 import subprocess
+
+import httpx
 import sys
 import tempfile
 from pathlib import Path
@@ -19,10 +22,14 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .. import __version__, agents, handover
+from .. import __version__, agents, handover, usage
 from . import ustoz_api
 
 _NAME_RE = re.compile(r"^[a-z0-9-]{1,60}-dastur\.zip$")
+
+
+class BotIn(BaseModel):
+    token: str
 
 
 class HandoverIn(BaseModel):
@@ -78,12 +85,15 @@ def register(app, *, current_user, admin_only, runtime_get, store) -> None:
             out = handover.exports_dir()
             name = handover.export_name(info["name"])
             pkg_name = f"{(name[:-len('-dastur.zip')] or 'agent')}{handover.EXT}"
+            export_id = secrets.token_hex(3)
+            report_cfg = usage.package_config(store)
 
             def build() -> Path:
                 with tempfile.TemporaryDirectory(dir=str(out.parent) if out.parent.is_dir() else None) as td:
                     pkg = handover.build_package(store, ws, Path(td) / pkg_name, name=info["name"],
                                                  role_title=info["role_title"], db=a.rec.db,
-                                                 include_data=body.data, include_keys=body.keys)
+                                                 include_data=body.data, include_keys=body.keys,
+                                                 export_id=export_id, usage=report_cfg)
                     dest = handover.write_bundle(pkg, setup, out / name, name=info["name"], role_title=info["role_title"])
                 handover.cleanup_exports()
                 return dest
@@ -94,7 +104,12 @@ def register(app, *, current_user, admin_only, runtime_get, store) -> None:
                 raise HTTPException(400, str(e)) from e
             except OSError as e:
                 raise HTTPException(500, f"handover_io: {e.__class__.__name__}") from e
-        return {"file": dest.name, "size": dest.stat().st_size, "setup": setup is not None, **info}
+            usage.log_export(store, {"id": export_id, "at": handover._now(), "name": info["name"],
+                                     "role_title": info["role_title"], "company": a.rec.cfg.company.name or "",
+                                     "data": body.data, "keys": body.keys, "reports": bool(report_cfg),
+                                     "by": user.get("name") or user.get("username") or ""})
+        return {"file": dest.name, "size": dest.stat().st_size, "setup": setup is not None,
+                "reports": bool(report_cfg), **info}
 
     @app.get("/api/handover/file/{name}")
     def handover_file(name: str, user: dict = Depends(admin_only)):
@@ -117,6 +132,41 @@ def register(app, *, current_user, admin_only, runtime_get, store) -> None:
             raise HTTPException(501, "not_windows")
         subprocess.Popen(["explorer", f"/select,{p}"])  # noqa: S603,S607 — faqat eksport papkasidagi fayl
         return {"ok": True, "path": str(p)}
+
+    # ---------------------------------------------- 3.8.0: berilgan dasturlar va egasining hisobot boti
+    def _owner_only() -> None:
+        if handover.locked(store):
+            raise HTTPException(403, "locked")
+
+    def _http() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=getattr(app.state, "usage_transport", None))
+
+    async def _usage(fn, *args):
+        try:
+            async with _http() as http:
+                return await fn(store, *args, http)
+        except usage.UsageError as e:
+            raise HTTPException(400, "us_" + str(e).split(":", 1)[0]) from e
+
+    @app.get("/api/usage")
+    def usage_state(user: dict = Depends(admin_only)) -> dict:
+        _owner_only()
+        return usage.owner_state(store)
+
+    @app.post("/api/usage/bot")
+    async def usage_bot(body: BotIn, user: dict = Depends(admin_only)) -> dict:
+        _owner_only()
+        return await _usage(usage.set_token, body.token)
+
+    @app.post("/api/usage/bot/find")
+    async def usage_find(user: dict = Depends(admin_only)) -> dict:
+        _owner_only()
+        return await _usage(usage.find_owner)
+
+    @app.post("/api/usage/bot/off")
+    def usage_off(user: dict = Depends(admin_only)) -> dict:
+        _owner_only()
+        return usage.disconnect(store)
 
     @app.post("/api/auth/import")
     async def auth_import(request: Request) -> dict:
