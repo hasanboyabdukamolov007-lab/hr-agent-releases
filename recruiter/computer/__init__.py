@@ -14,6 +14,7 @@ Xavfsizlik (sozlab o'chirib bo'lmaydi):
   qochiriladi (kod sifatida emas).
 - Fayl ochish faqat natijalar papkasi ichida va bajariladigan kengaytmalarsiz.
 - Faqat Windows; boshqa tizimda asboblar aniq xato qaytaradi.
+- 3.8.4: tayyor maketni mijozga yuborish — `deliver.py`: faqat rahbar panelda bosganda, maket so'ralgan suhbatga.
 """
 from __future__ import annotations
 
@@ -70,7 +71,10 @@ TOOLS: list[dict] = [
     {"name": "design_create",
      "description": "Tanlangan dasturda yangi maket ochadi: o'lcham (mm), chetga qo'shimcha (bleed), CMYK/RGB, "
                     "fon rangi va matnlar; faylni saqlaydi va PDF/JPG/PNG eksport qiladi. Natija rahbarga "
-                    "ko'rib chiqish uchun boradi — mijozga o'zing yuborma.",
+                    "ko'rib chiqish uchun boradi: rahbar panelda ko'rib, «Mijozga yuborish»ni bossa, maket shu "
+                    "suhbatga sening akkauntingdan o'zi yuboriladi. Faylni o'zing yubormaysan va «tayyor» demaysan; "
+                    "mijozga maket ko'rib chiqilgach shu yerga yuborilishini ayt. Mijoz ko'rishi uchun export'ga "
+                    "jpg yoki png ham qo'sh.",
      "input_schema": {
          "type": "object", "required": ["app", "title", "width_mm", "height_mm"],
          "properties": {
@@ -470,7 +474,7 @@ class Computer:
         lines += [f"- {Path(p).name}" for p in ok]
         if err:
             lines.append("Bajarilmadi: " + "; ".join(err))
-        lines.append("Fayllarni rahbar yoki dizayner ko'rib chiqib mijozga o'zi yuboradi.")
+        lines.append("Rahbar panelda ko'rib chiqadi va «Mijozga yuborish» bilan shu suhbatga yuboradi.")
         return Result("\n".join(lines))
 
     async def _run_script(self, args: dict) -> Result:

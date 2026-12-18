@@ -22,6 +22,7 @@ from .roles import RoleBook
 from .roles.chats import RoleChats
 from .router import Router
 from .settings import Settings, load_settings
+from .computer.deliver import DesignDelivery
 from .connectors import ConnectorBook
 from .skillpacks import SkillBook
 from .skillpacks.video import VideoJobs
@@ -92,6 +93,9 @@ class Recruiter:
         self.connectors = ConnectorBook(db, settings.workspace_dir)   # 2.10.0: MCP konnektorlar
         # kanal -> rol suhbatiga yuborish: sender(tashqi_id, matn) → yetkazildimi
         self.role_senders: dict[str, Callable[[str, str], Awaitable[bool]]] = {}
+        # 3.8.4: kanal -> rol suhbatiga fayl: sender(tashqi_id, yo'l, izoh) → yetkazildimi (maketni mijozga yuborish)
+        self.role_file_senders: dict[str, Callable[..., Awaitable[bool]]] = {}
+        self.design_delivery = DesignDelivery(self)
         self._role_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.forms = anketa.FormStore(db)   # 3.6.0: onlayn anketa kalitlari va javoblari
         self.paused = False   # panel: "0" tugmasi — AI vaqtincha to'xtaydi (xabarlar saqlanadi, keyin javob beriladi)

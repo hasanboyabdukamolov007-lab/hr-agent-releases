@@ -12,9 +12,10 @@ import time
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
+from ..computer.deliver import SEND_EXT, DeliveryError, can_deliver
 from ..connectors import ConnectorError
 from ..connectors.catalog import BY_SLUG, CHECKED, localized
 
@@ -44,6 +45,12 @@ class ConnectorPatch(BaseModel):
     enabled: bool | None = None
 
 
+class DesignSendIn(BaseModel):
+    name: str = Field(max_length=200)
+    caption: str = Field(default="", max_length=2000)
+    again: bool = False
+
+
 class RulesIn(BaseModel):
     rules: dict[str, dict[str, Any]] = Field(default_factory=dict, max_length=300)
 
@@ -51,6 +58,11 @@ class RulesIn(BaseModel):
 def _err(e: ConnectorError) -> HTTPException:
     return HTTPException(404 if e.code == "not_found" else 400,
                          f"conn_{e.code}" + (f": {e.detail}" if e.detail else ""))
+
+
+def _derr(e: DeliveryError) -> HTTPException:
+    return HTTPException(404 if e.code in ("not_found", "bad_file", "gone") else 400,
+                         f"ds_{e.code}" + (f": {e.detail}" if e.detail else ""))
 
 
 def redirect_uri(request: Request) -> str:
@@ -165,7 +177,40 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
     # ------------------------------------------------------------------ tasdiq navbati
     @app.get("/api/connector-calls")
     def calls_list(status: str | None = None, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
-        return {"calls": book(agent).calls(status=status or None, limit=200)}
+        calls = book(agent).calls(status=status or None, limit=200)
+        for c in calls:   # 3.8.4: tayyor maketni mijozga yuborish tugmasi
+            c["deliver"] = can_deliver(c)
+        return {"calls": calls}
+
+    # ------------------------------------------------------------------ 3.8.4: maketni mijozga yuborish
+    @app.get("/api/connector-calls/{call_id}/design")
+    def design_files(call_id: int, lang: str = "uz", user: dict = Depends(admin_only),
+                     agent=Depends(agent_of)) -> dict:
+        try:
+            return agent.rec.design_delivery.files(call_id, lang)
+        except DeliveryError as e:
+            raise _derr(e) from e
+
+    @app.get("/api/connector-calls/{call_id}/design/file")
+    def design_file(call_id: int, name: str, user: dict = Depends(admin_only), agent=Depends(agent_of)):
+        try:
+            p = agent.rec.design_delivery.path(call_id, name)
+        except DeliveryError as e:
+            raise _derr(e) from e
+        media = {"image": "image/png" if p.suffix.lower() == ".png" else "image/jpeg",
+                 "pdf": "application/pdf"}[SEND_EXT[p.suffix.lower()]]
+        return FileResponse(p, media_type=media, headers={"Cache-Control": "no-store",
+                                                          "Content-Disposition": "inline",
+                                                          "X-Content-Type-Options": "nosniff"})
+
+    @app.post("/api/connector-calls/{call_id}/design/send")
+    async def design_send(call_id: int, body: DesignSendIn, user: dict = Depends(admin_only),
+                          agent=Depends(agent_of)) -> dict:
+        try:
+            return await agent.rec.design_delivery.send(call_id, body.name, body.caption, again=body.again,
+                                                        by=user.get("username") or str(user.get("id")))
+        except DeliveryError as e:
+            raise _derr(e) from e
 
     @app.post("/api/connector-calls/{call_id}/approve")
     async def call_approve(call_id: int, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
@@ -174,6 +219,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         except ConnectorError as e:
             raise _err(e) from e
         agent.rec.role_agent.tool_decided(res)
+        res["deliver"] = can_deliver(res)   # 3.8.4: tayyor maket — panel darhol «Mijozga yuborish» oynasini ochadi
         return res
 
     @app.post("/api/connector-calls/{call_id}/deny")

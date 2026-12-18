@@ -147,6 +147,7 @@ class TelegramAgent:
         self.client.add_event_handler(self.on_outgoing, events.NewMessage(outgoing=True))
         self.rec.senders["telegram"] = self.send_to_candidate
         self.rec.role_senders["telegram"] = self.send_role_message
+        self.rec.role_file_senders["telegram"] = self.send_role_file
         self.rec.chat_cleaners["telegram"] = self.clear_chat
         self.rec.file_senders["telegram"] = self.send_file_to_candidate
         self.rec.voice_channels.add("telegram")
@@ -632,6 +633,31 @@ class TelegramAgent:
         except (errors.UserIsBlockedError, errors.InputUserDeactivatedError, errors.UserPrivacyRestrictedError):
             log.warning("Rol suhbati %s: xabar yetkazilmadi (bloklangan yoki o'chirilgan)", external_id)
             return False
+        self._sent.add((m.chat_id, m.id))
+        return True
+
+    async def send_role_file(self, external_id: str, path: Path, caption: str = "") -> bool:
+        """3.8.4: rol suhbatiga fayl (rahbar panelda tasdiqlagan maket). PNG/JPG rasm bo'lib, PDF hujjat bo'lib
+        boradi. Yetkazildimi."""
+        ent = await self.client.get_entity(int(external_id))
+        photo = Path(path).suffix.lower() in (".png", ".jpg", ".jpeg")
+        self._sending_until[ent.id] = time.time() + 30
+
+        async def go():
+            async with self.client.action(ent, "photo" if photo else "document"):
+                return await self.client.send_file(ent, str(path), caption=caption or None, force_document=not photo)
+
+        try:
+            m = await _with_retry(go)
+        except errors.FloodWaitError as e:
+            await asyncio.sleep(min(e.seconds + 1, 300))
+            m = await _with_retry(go)
+        except (errors.UserIsBlockedError, errors.InputUserDeactivatedError, errors.UserPrivacyRestrictedError):
+            log.warning("Rol suhbati %s: fayl yetkazilmadi (bloklangan yoki o'chirilgan)", external_id)
+            return False
+        except errors.PhotoInvalidDimensionsError:   # juda cho'zinchoq rasm — hujjat bo'lib ketadi
+            m = await _with_retry(lambda: self.client.send_file(ent, str(path), caption=caption or None,
+                                                                force_document=True))
         self._sent.add((m.chat_id, m.id))
         return True
 

@@ -2,6 +2,16 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.8.4 — Dizayner maketni mijozga o'zi yuboradi
+
+- Dizayner agent maket tayyorlagach, «Tasdiqlash» da ruxsat bersangiz, panelda «Maketni mijozga yuborish» oynasi ochiladi:
+  maket rasmi katta ko'rinadi, kimga ketishi (mijoz ismi va kanali) yoziladi, fayl bilan ketadigan matnni o'zgartirish mumkin.
+- «Mijozga yuborish» ni bosganingizda fayl (PNG, JPG yoki PDF) agentning o'z Telegrami yoki kanalidan maket so'ralgan
+  suhbatga ketadi. Siz bosmaguningizcha hech narsa yuborilmaydi; agentning o'zi fayl yubora olmaydi.
+- Yuborilgan maket belgilanadi, tasodifan ikki marta ketmaydi; kerak bo'lsa «Qayta yuborish» bor. Keyinroq «Konnektorlar» →
+  tarixdan ham yuborish mumkin.
+- Yuborilgach agent buni biladi va mijoz fikrini kutadi; mijoz o'zgartirish so'rasa, yangi variant tayyorlaydi.
+
 ## 3.8.3 — Berilgan agentda rol o'zgarmaydi
 
 - Berilgan (topshirilgan) dasturda agentning roli paketdagidek qoladi: agent oynasida rol faqat ko'rinadi, tanlab bo'lmaydi.
