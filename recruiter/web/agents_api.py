@@ -133,6 +133,11 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
         _check(user, ws)
         a = await runtime_get(ws)
         role_title = None
+        if body.role and handover.locked(store):     # 3.8.3: berilgan dasturda rol paketdagidek qoladi
+            cur = a.rec.main_role()
+            if not cur or cur.slug != body.role:
+                raise HTTPException(403, "locked")
+            body.role = None
         if body.role:
             try:
                 set_main_role(a.rec, body.role)

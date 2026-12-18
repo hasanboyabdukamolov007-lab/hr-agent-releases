@@ -2,6 +2,12 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.8.3 — Berilgan agentda rol o'zgarmaydi
+
+- Berilgan (topshirilgan) dasturda agentning roli paketdagidek qoladi: agent oynasida rol faqat ko'rinadi, tanlab bo'lmaydi.
+- «Rollar» sahifasi menyudan olib tashlandi; server ham rol qo'shish, tahrirlash, yoqish, o'chirish va yo'naltirishni rad etadi.
+- Ism, kayfiyat va ko'rinishni o'zgartirish avvalgidek ishlaydi.
+
 ## 3.8.2 — Jonli suhbatda tugma bilan gapirish
 
 - Jonli suhbatda «Tugma bilan» rejimi: tugma (standart 0) bosib turilganda agent tinglaydi, qo'yib yuborilganda tinglash o'chadi va agent o'ylab javob beradi.
