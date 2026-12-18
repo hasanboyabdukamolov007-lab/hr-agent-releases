@@ -213,6 +213,7 @@ async function boot() {
   let st;
   try { st = await api("/api/auth/state"); } catch (e) { $("#app").innerHTML = `<div class="auth"><div class="card">${esc(errText(e))}</div></div>`; return; }
   S.templates = st.templates || [];
+  S.locked = st.locked || null;
   if (!st.user) { S.setup = st.setup; return renderAuth(); }
   S.user = st.user;
   if (st.user.lang && !localStorage.getItem("hr.lang")) setLang(st.user.lang);
@@ -226,21 +227,40 @@ function renderAuth() {
   stopTimers();
   const setup = S.setup;
   const tpl = S.templates || [];
+  const lk = setup ? S.locked : null;     // 3.7.0: alohida dastur — agent paketdan keldi
+  const head = lk ? t("auth.locked_title", {name: esc(lk.name || lk.role_title || "")}) : setup ? t("auth.setup_title") : t("auth.login_title");
+  const sub = lk ? t("auth.locked_sub") : setup ? t("auth.setup_sub") : t("auth.login_sub");
   $("#app").innerHTML = `<div class="auth"><div class="card">
     <img src="/static/icon.svg" width="44" height="44" alt="">
-    <h1>${setup ? t("auth.setup_title") : t("auth.login_title")}</h1>
-    <div class="muted">${setup ? t("auth.setup_sub") : t("auth.login_sub")}</div>
+    <h1>${head}</h1>
+    <div class="muted">${sub}</div>
     <form id="auth-f">
-      ${setup ? `
+      ${setup && !lk ? `
         <label class="f">${t("auth.company")}<input class="input" name="company" required maxlength="120" placeholder="${t("auth.company_ph")}"></label>
-        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x)).join("")}</select></label>` : ""}
-        <label class="f">${t("auth.name")}<input class="input" name="name" required maxlength="80"></label>` : ""}
+        ${tpl.length ? `<label class="f">${t("auth.template")}<select class="input" name="template">${opt("", t("auth.template_none"))}${tpl.map((x) => opt(x, x)).join("")}</select></label>` : ""}` : ""}
+      ${setup ? `<label class="f">${t("auth.name")}<input class="input" name="name" required maxlength="80"></label>` : ""}
       <label class="f">${t("auth.username")}<input class="input" name="username" required autocomplete="username" minlength="2" maxlength="40"></label>
       <label class="f">${t("auth.password")}${setup ? `<span class="hint">${t("auth.password_hint")}</span>` : ""}<input class="input" type="password" name="password" required autocomplete="${setup ? "new-password" : "current-password"}" minlength="${setup ? 6 : 1}"></label>
       <button class="btn primary" type="submit">${setup ? t("auth.create") : t("auth.enter")}</button>
       <div id="auth-err" class="notice bad hidden"></div>
-    </form>${langSwitch()}</div></div>`;
+    </form>
+    ${setup && !lk ? `<div class="auth-imp"><span class="small faint">${t("auth.import_hint")}</span>
+      <button type="button" class="btn sm" id="auth-imp">${ic15("dl")} ${t("auth.import")}</button><input type="file" id="auth-imp-f" accept=".hragent" hidden></div>` : ""}
+    ${langSwitch()}</div></div>`;
   bindLang($("#app"), renderAuth);
+  $("#auth-imp")?.addEventListener("click", () => $("#auth-imp-f").click());
+  $("#auth-imp-f")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const b = $("#auth-imp"); b.disabled = true; b.textContent = t("auth.importing");
+    try {
+      const r = await api("/api/auth/import", {raw: f, type: "application/octet-stream"});
+      S.locked = r.locked; renderAuth();
+    } catch (err) {
+      const box = $("#auth-err"); box.textContent = errText(err); box.classList.remove("hidden");
+      b.disabled = false; b.innerHTML = `${ic15("dl")} ${t("auth.import")}`;
+    }
+  });
   $("#auth-f").onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
@@ -392,6 +412,7 @@ function openAgentMenu() {
   const rows = d.agents.map((a) => `<button class="ag-row${a.workspace === d.active ? " on" : ""}" data-ws="${esc(a.workspace)}">${agentAvatar(a, 40)}
       <span class="grow"><b>${esc(agentTitle(a))}</b><small>${esc(a.role_title || "")}${a.home ? ` · ${esc(t("ag.home"))}` : ""}</small>
       <small class="ag-tg ${a.telegram ? "ok" : ""}">${a.telegram ? `Telegram${a.tg_me?.username ? " · @" + esc(a.tg_me.username) : ""}` : esc(t("ag.tg_none"))}</small></span>
+      ${isAdmin() && !d.locked ? `<span class="btn ghost sm" data-handover="${esc(a.workspace)}" title="${esc(t("ho.btn"))}">${icon("dl").replace("<svg", '<svg width="15" height="15"')}</span>` : ""}
       ${isAdmin() ? `<span class="btn ghost sm" data-edit="${esc(a.workspace)}" title="${esc(t("ag.edit"))}">${icon("sliders").replace("<svg", '<svg width="15" height="15"')}</span>` : ""}</button>`).join("");
   const add = isAdmin() && d.agents.length < d.max
     ? `<button class="btn primary" id="ag-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("ag.new")}</button>` : "";
@@ -400,6 +421,8 @@ function openAgentMenu() {
   $$(".ag-row", m).forEach((b) => b.onclick = async (e) => {
     const ed = e.target.closest("[data-edit]");
     if (ed) { e.stopPropagation(); return agentForm(d.agents.find((a) => a.workspace === ed.dataset.edit)); }
+    const ho = e.target.closest("[data-handover]");
+    if (ho) { e.stopPropagation(); return handoverForm(ho.dataset.handover); }
     if (b.dataset.ws === d.active) return closeModal();
     const r = await act(null, () => api(`/api/agents/${encodeURIComponent(b.dataset.ws)}/activate?lang=${S.lang}`, {body: {}}));
     if (!r) return;
@@ -408,6 +431,34 @@ function openAgentMenu() {
     startShell();
   });
   $("#ag-new", m)?.addEventListener("click", () => agentForm(null));
+}
+// ------------------------------------------------------------------ 3.7.0: agentni alohida dastur qilish
+async function handoverForm(ws) {
+  let r;
+  try { r = await api(`/api/agents/${encodeURIComponent(ws)}/handover`); } catch (e) { return toast(errText(e), "bad"); }
+  const miss = (r.missing || []).map((s) => `<li>${t("ust.s_" + s)}</li>`).join("");
+  const warn = (r.warn || []).map((w) => `<li>${t("ho.w_" + w)}</li>`).join("");
+  const body = `<p style="margin-top:0">${t("ho.lead", {name: esc(r.name)})}</p>
+    ${miss ? `<div class="notice warn"><b>${t("ho.missing")}</b><ul>${miss}</ul><span class="small">${t("ho.missing_hint")}</span></div>` : `<div class="notice ok">${t("ho.ready")}</div>`}
+    ${warn ? `<div class="notice"><b>${t("ho.again")}</b><ul>${warn}</ul></div>` : ""}
+    <label class="row"><span class="switch"><input type="checkbox" id="ho-data"><span></span></span>${t("ho.data")}</label>
+    <p class="small faint" style="margin:2px 0 12px">${t("ho.data_hint")}</p>
+    <label class="row"><span class="switch"><input type="checkbox" id="ho-keys"><span></span></span>${t("ho.keys")}</label>
+    <p class="small faint" style="margin:2px 0 12px">${t("ho.keys_hint")}</p>
+    <p class="small faint">${t("ho.how")}</p>
+    <div id="ho-out"></div>`;
+  const m = modal(t("ho.title", {name: esc(r.name)}), body, `<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ho-go">${ic15("dl")} ${t("ho.go")}</button>`);
+  $("#ho-go", m).onclick = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true; b.textContent = t("ho.building");
+    try {
+      const x = await api(`/api/agents/${encodeURIComponent(ws)}/handover`, {body: {data: $("#ho-data", m).checked, keys: $("#ho-keys", m).checked}});
+      const mb = (x.size / 1048576).toFixed(1);
+      $("#ho-out", m).innerHTML = `<div class="notice ok">${t("ho.done", {mb})}${x.setup ? "" : `<br>${t("ho.no_setup")}`}</div>
+        <a class="btn primary" href="/api/handover/file/${encodeURIComponent(x.file)}" download="${esc(x.file)}">${ic15("dl")} ${esc(x.file)}</a>`;
+      b.remove();
+    } catch (err) { toast(errText(err), "bad"); b.disabled = false; b.innerHTML = `${ic15("dl")} ${t("ho.go")}`; }
+  };
 }
 function moodSliders(moods) {
   return `<div class="mood-grid">${(S.agents?.moods || []).map((k) => {

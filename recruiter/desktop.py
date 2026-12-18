@@ -29,6 +29,19 @@ log = logging.getLogger("recruiter.desktop")
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 TITLE = "HR-Agent"
+
+
+def title() -> str:
+    """3.7.0: alohida dastur (agent paketi) bo'lsa — oyna va belgi agent nomida."""
+    try:
+        from .handover import locked
+        lock = locked(get_store()) or {}
+    except Exception:  # noqa: BLE001
+        lock = {}
+    name = str(lock.get("name") or "").strip()
+    return f"{name} — HR-Agent" if name else TITLE
+
+
 RESTART_DELAYS = (5, 15, 60, 300)   # soniya
 HEALTHY_AFTER = 600                 # shuncha ishlagan server qayta «sog'lom» hisoblanadi (kutish qayta boshlanadi)
 
@@ -150,7 +163,7 @@ def _open_window(url: str) -> bool:
         log.warning("pywebview yo'q — panel brauzerda ochiladi")
         return False
     try:
-        _window = webview.create_window(TITLE, url, width=1360, height=860, min_size=(1024, 640), text_select=True)
+        _window = webview.create_window(title(), url, width=1360, height=860, min_size=(1024, 640), text_select=True)
         webview.start(private_mode=False, storage_path=str(get_store().path.parent / "webview"))
         return True
     except Exception:  # noqa: BLE001
@@ -222,7 +235,7 @@ def _start_tray(on_open: Callable[[], None], on_exit: Callable[[], None]):
     try:
         import pystray
         icon = pystray.Icon(
-            "HR-Agent", _tray_image(), "HR-Agent — agent ishlayapti",
+            "HR-Agent", _tray_image(), f"{title()} — agent ishlayapti"[:120],
             menu=pystray.Menu(
                 pystray.MenuItem("Panelni ochish", lambda _i, _m: on_open(), default=True),
                 pystray.MenuItem("Chiqish (agent to'xtaydi)", lambda _i, _m: on_exit()),
@@ -236,7 +249,7 @@ def _start_tray(on_open: Callable[[], None], on_exit: Callable[[], None]):
 
 def _notify(icon, text: str) -> None:
     try:
-        icon.notify(text, TITLE)
+        icon.notify(text, title())
     except Exception:  # noqa: BLE001
         pass
 
@@ -263,6 +276,11 @@ def main(background: bool = False, attach: int | None = None) -> int:
     if background and consume_reopen_marker():
         background = False      # paneldan bosilgan yangilanishdan keyin yangi versiya oynasi bilan ochiladi
     store = get_store()
+    try:                                         # 3.7.0: o'rnatuvchi qo'ygan agent paketi — oyna nomi to'g'ri bo'lsin
+        from .handover import apply_pending
+        apply_pending(store)
+    except Exception:  # noqa: BLE001
+        log.exception("Agent paketi ochilmadi")
     port = int(store.get("_global", "port", DEFAULT_PORT) or DEFAULT_PORT)
     if not _port_free(port):
         if _is_ours(port):                       # ilova allaqachon ishlayapti

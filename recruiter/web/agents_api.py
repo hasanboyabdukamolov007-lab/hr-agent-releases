@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .. import agents, looks
+from .. import agents, handover, looks
 from ..billing import limits
 from ..config import MOODS, NEGATIVE_MOODS, Persona
 from ..media import VOICES
@@ -76,7 +76,9 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
             a = await runtime_get(ws)
             out.append(agents.card(store, ws, home, a.rec) | {"status": a.status()})
         roles = [{"slug": s, "title": r.title(lang), "hr": r.hr} for s, r in builtin().items()]
-        return {"active": agents.active(store, user), "agents": out, "max": agents.MAX_AGENTS,
+        lock = handover.locked(store)    # 3.7.0: alohida dastur — faqat shu agent
+        return {"active": agents.active(store, user), "agents": out, "max": 1 if lock else agents.MAX_AGENTS,
+                "locked": bool(lock),
                 "moods": list(MOODS), "negative": list(NEGATIVE_MOODS), "roles": roles,
                 "looks": looks.catalog()}
 
@@ -90,6 +92,8 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
 
     @app.post("/api/agents")
     async def agents_create(body: AgentIn, lang: str = "uz", user: dict = Depends(admin_only)) -> dict:
+        if handover.locked(store):
+            raise HTTPException(403, "locked")
         role = builtin().get(body.role or "")
         if role is None:
             raise HTTPException(400, "bad_role")

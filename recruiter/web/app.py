@@ -38,7 +38,8 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name, key_off_setting, provider_key_source, read_provider_key)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import agents_api, anketa_api, billing_api, channels_api, connectors_api, contacts_api, help_api, phone_api, skills_api, ustoz_api
+from . import (agents_api, anketa_api, billing_api, channels_api, connectors_api, contacts_api, handover_api, help_api,
+               phone_api, skills_api, ustoz_api)
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -57,7 +58,7 @@ class RegisterIn(BaseModel):
     username: str = Field(min_length=2, max_length=40)
     password: str = Field(min_length=6, max_length=200)
     lang: str = "uz"
-    company: str = Field(min_length=1, max_length=120)
+    company: str = Field("", max_length=120)     # 3.7.0: alohida dasturda (paketdan) kerak emas
     template: str = ""
 
 
@@ -570,6 +571,11 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     rt = runtime or Runtime(autostart=os.environ.get("HR_AGENT_AUTOSTART", "1") != "0")
     store = get_store()
     tg_logins: dict[str, object] = {}
+    try:                         # 3.7.0: o'rnatuvchi qo'ygan agent paketi (alohida dastur) — birinchi ochilishda
+        from .. import handover
+        handover.apply_pending(store)
+    except Exception:  # noqa: BLE001 — paket buzuq bo'lsa ham panel ochilsin
+        logging.getLogger("recruiter").exception("Agent paketi ochilmadi")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -667,16 +673,26 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.get("/api/auth/state")
     def auth_state(request: Request) -> dict:
         u = store.session_user(request.cookies.get(COOKIE, ""))
-        return {"setup": store.user_count() == 0, "user": user_json(u) if u else None, "templates": list_templates()}
+        from .. import handover
+        lock = handover.locked(store)
+        return {"setup": store.user_count() == 0, "user": user_json(u) if u else None, "templates": list_templates(),
+                "locked": {k: lock.get(k, "") for k in ("name", "role_title", "company")} if lock else None}
 
     @app.post("/api/auth/register")
     def register(body: RegisterIn, response: Response) -> dict:
         """Birinchi ishga tushirish: administrator va uning agenti (kompaniya) yaratiladi."""
         if store.user_count() > 0:
             raise HTTPException(403, "already_setup")
-        tpl = body.template if body.template in list_templates() else None
-        ws = unique_slug(slugify(body.company) or "agent")
-        create_workspace(ws, template=tpl, company_name=body.company.strip())
+        from .. import handover
+        lock = handover.locked(store)
+        if lock:                     # 3.7.0: alohida dastur — rahbar paketdagi agentga bog'lanadi
+            ws = lock["workspace"]
+        else:
+            if not body.company.strip():
+                raise HTTPException(400, "company_required")
+            tpl = body.template if body.template in list_templates() else None
+            ws = unique_slug(slugify(body.company) or "agent")
+            create_workspace(ws, template=tpl, company_name=body.company.strip())
         lang = body.lang if body.lang in LANGS else "uz"
         try:
             u = store.create_user(body.username, body.name, body.password, workspace=ws, role="admin", lang=lang)
@@ -1255,6 +1271,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     contacts_api.register(app, agent_of=agent_of, current_user=current_user)
     agents_api.register(app, current_user=current_user, admin_only=admin_only, runtime_get=rt.get,
                         runtime_drop=rt.drop, store=store, save_cfg=_save_cfg)
+    handover_api.register(app, current_user=current_user, admin_only=admin_only, runtime_get=rt.get, store=store)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")
