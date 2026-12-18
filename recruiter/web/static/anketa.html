@@ -105,7 +105,7 @@ label.l { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
       if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
       else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
     }
-    for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : String(c));
+    for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c.nodeType ? c : String(c));
     return n;
   };
   const fmt = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k] ?? "");

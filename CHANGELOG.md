@@ -10,6 +10,8 @@ Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `doc
 - Hisobot boti: o'z Telegram botingizni ulaysiz; shundan keyin yig'ilgan arxivdan o'rnatilgan har bir dastur sizga
   bitta xabar yuboradi va uni har 6 soatda yangilaydi (kompaniya, agent, versiya, oxirgi faollik, nomzodlar soni,
   litsenziya). Nomzodlarning ismi, telefoni va yozishmalari yuborilmaydi; bu haqda arxivdagi yo'riqnomada yozilgan.
+- Onlayn anketa: «Har bir dasturni qanchalik bilasiz (foizda)?» savolida dasturlar ro'yxati o'rniga
+  «[object HTMLDivElement]» yozuvi chiqardi. Endi har bir dastur o'z surgichi bilan ko'rinadi.
 
 ## 3.7.1 — Dastur oynasida yuklab olish ishlaydi
 

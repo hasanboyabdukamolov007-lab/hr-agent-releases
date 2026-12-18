@@ -228,3 +228,10 @@ def test_i18n_usage_keys_in_all_languages():
                                                                       "err.us_tg_webhook_set"}
     for k in keys:
         assert i18n.count(f'"{k}":') == 3, k
+
+
+def test_anketa_nested_children_render_as_elements():
+    """22-savol (dasturlarni foizda baholash) «[object HTMLDivElement]» bo'lib chiqardi: ichma-ich ro'yxat yoyilmagan."""
+    html = (STATIC / "anketa.html").read_text(encoding="utf-8")
+    assert "kids.flat(Infinity)" in html
+    assert "kids.flat()" not in html
