@@ -2,6 +2,13 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.9.0 — Tabrikchi agent, telefon orqali tabrik va tezroq javob
+
+- Yangi «Tabrikchi» roli: siz qo'shgan kontaktlarni O'zbekiston bayramlari (Navro'z, 8-mart, hayitlar, Yangi yil va boshqalar) va tug'ilgan kunlarida o'z Telegrami orqali tabriklaydi, javob bersa odamdek iliq suhbatlashadi. Har kontakt uchun til, ohang va munosabat; AI kaliti bo'lmasa tayyor shablonlar ishlatiladi.
+- Panelda «Tabriklar» sahifasi: navbat (tasdiqlash/tahrirlash), kontaktlar (ro'yxatdan import), bayramlar taqvimi va sozlamalar. Standart rejim — har tabrik siz tasdiqlagandan keyin ketadi.
+- Telegram bot orqali tabrik buyurtmasi: mijoz kimni, qaysi raqamga, qaysi munosabat bilan va qachon tabriklashni yozadi, agent 3 ta variant beradi, mijoz tanlaydi. Belgilangan vaqtda agent o'sha raqamga qo'ng'iroq qilib (ElevenLabs) tabrikni o'qib beradi. Buyurtmalar «Tabriklar → Buyurtmalar»da tasdiqlanadi; qo'ng'iroq oynasi, kunlik va mijoz bo'yicha cheklovlar bor, «qo'ng'iroq qilmang» ro'yxati doim hurmat qilinadi.
+- Tezroq javob: rollar suhbatida tezkor model, suhbat va administrator uchun kam o'ylash, javobdan oldingi kutish (4 s gacha) va «yozmoqda» vaqti (4 s gacha) qisqartirildi.
+
 ## 3.8.3 — Berilgan agentda rol o'zgarmaydi
 
 - Berilgan (topshirilgan) dasturda agentning roli paketdagidek qoladi: agent oynasida rol faqat ko'rinadi, tanlab bo'lmaydi.

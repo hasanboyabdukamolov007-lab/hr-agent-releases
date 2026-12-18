@@ -106,7 +106,8 @@ class PhoneService:
             "first_message": first_message(company, lang, s.get("greeting_extra", "")),
             "language": agent_lang(lang),
             "prompt": {"prompt": voice_prompt(cfg, role)},
-            "dynamic_variables": {"dynamic_variable_placeholders": {"call_purpose": "", "contact_name": ""}},
+            "dynamic_variables": {"dynamic_variable_placeholders": {"call_purpose": "", "contact_name": "",
+                                                                  "greeting_text": ""}},
         }
         tts: dict[str, Any] = {"model_id": s.get("tts_model")}
         if s.get("voice_id"):
@@ -262,7 +263,11 @@ class PhoneService:
             return True, "called_us"
         return False, "no_consent"
 
-    async def call(self, to: str, purpose: str = "", name: str = "", by: str = "") -> dict:
+    async def call(self, to: str, purpose: str = "", name: str = "", by: str = "", *,
+                   greeting: str = "", hours: tuple[str, str] | None = None, allow_new: bool = False) -> dict:
+        """greeting — tabrik qo'ng'irog'i (3.9.0): agent shu matnni so'zma-so'z aytadi. hours — kompaniya ish vaqti
+        o'rniga ishlatiladigan qo'ng'iroq oynasi (masalan tabriklar uchun 09:00–21:00). allow_new — rahbar tasdiqlagan
+        tabrik buyurtmasi: oldin aloqa bo'lmagan raqamga ham mumkin («qo'ng'iroq qilinmasin» ro'yxati baribir to'sadi)."""
         cfg = self.rec.view.company
         number = normalize_phone(to, cfg.phone_country_code)
         if not number:
@@ -278,11 +283,11 @@ class PhoneService:
             raise PhoneError("no_key", "")
         if not num.get("phone_number_id"):
             raise PhoneError("no_number", "")
-        wh = cfg.working_hours
-        if not within_hours(cfg.utc_offset_hours, wh.start, wh.end):
-            raise PhoneError("off_hours", f"{wh.start}–{wh.end}")
+        start, end = hours or (cfg.working_hours.start, cfg.working_hours.end)
+        if not within_hours(cfg.utc_offset_hours, start, end):
+            raise PhoneError("off_hours", f"{start}–{end}")
         ok, why = self.can_call(number)
-        if not ok:
+        if not ok and not (allow_new and why == "no_consent"):
             raise PhoneError(why, number)
         async with self._lock:
             if self.today_outbound() >= int(s.get("daily_limit") or 20):
@@ -290,10 +295,13 @@ class PhoneService:
             aid = await self.sync_agent()
             purpose = " ".join((purpose or "").split())[:300]
             name = " ".join((name or "").split())[:80]
+            dyn = {"call_purpose": purpose, "contact_name": name}
+            greeting = " ".join((greeting or "").split())[:900]
+            if greeting:
+                dyn["greeting_text"] = greeting
             res = await self.client().outbound(num.get("provider", "twilio"), {
                 "agent_id": aid, "agent_phone_number_id": num["phone_number_id"], "to_number": number,
-                "conversation_initiation_client_data": {
-                    "dynamic_variables": {"call_purpose": purpose, "contact_name": name}}})
+                "conversation_initiation_client_data": {"dynamic_variables": dyn}})
             conv = res.get("conversation_id") or f"local:{res.get('call_id') or int(time.time() * 1000)}"
             cands = self.rec.db.find_by_phone(number)
             cid = int(cands[0]["id"]) if cands else None
