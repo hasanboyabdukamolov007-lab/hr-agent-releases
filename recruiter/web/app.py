@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import (__version__, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
+from .. import (__version__, agents, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
                providers, reports, screening, updater)
 from ..agent import generate_role
 from ..channels.tunnel import TUNNEL
@@ -37,7 +37,7 @@ from ..settings import (DEFAULT_CHAT_MODEL, DEFAULT_LIVE_MODEL, DEFAULT_MODEL, D
                         unique_slug, workspace_name)
 from ..stages import IN_PROGRESS, ORDER, STAGES
 from ..textutil import local_now
-from . import billing_api, channels_api, connectors_api, contacts_api, help_api, phone_api, skills_api, ustoz_api
+from . import agents_api, billing_api, channels_api, connectors_api, contacts_api, help_api, phone_api, skills_api, ustoz_api
 
 log = logging.getLogger("recruiter.web")
 STATIC = Path(__file__).parent / "static"
@@ -617,7 +617,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return user
 
     async def agent_of(user: dict = Depends(current_user)) -> Agent:
-        ws = user.get("workspace")
+        ws = agents.active(store, user)   # 3.2.0: tanlangan agent (o'z Telegrami, kanallari, bazasi bilan)
         if not ws or ws not in list_workspaces():
             raise HTTPException(409, "no_workspace")
         return await rt.get(ws)
@@ -708,10 +708,11 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if body.lang in LANGS:
             fields["lang"] = body.lang
             if user.get("workspace"):
-                store.set(user["workspace"], "report_lang", body.lang)
-                live = rt.agents.get(user["workspace"])   # ishlab turgan agent tilni darhol olsin
-                if live is not None:
-                    live.rec.set_report_lang(body.lang)
+                for ws in agents.family(store, user["workspace"]):
+                    store.set(ws, "report_lang", body.lang)
+                    live = rt.agents.get(ws)   # ishlab turgan agent tilni darhol olsin
+                    if live is not None:
+                        live.rec.set_report_lang(body.lang)
         if body.name:
             fields["name"] = body.name.strip()[:80]
         if body.password:
@@ -1241,6 +1242,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     billing_api.register(app, agent_of=agent_of, admin_only=admin_only, current_user=current_user)
     ustoz_api.register(app, agent_of=agent_of, admin_only=admin_only)
     contacts_api.register(app, agent_of=agent_of, current_user=current_user)
+    agents_api.register(app, current_user=current_user, admin_only=admin_only, runtime_get=rt.get,
+                        runtime_drop=rt.drop, store=store, save_cfg=_save_cfg)
 
     # ------------------------------------------------------------------ tasdiqlar
     @app.get("/api/approvals")

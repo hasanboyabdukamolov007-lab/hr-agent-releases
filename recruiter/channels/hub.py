@@ -235,7 +235,7 @@ class ChannelHub:
                 await self._on_role(inb, chat)
                 return "role"
         pre = None
-        if cand is None and len(rec.roles.enabled_slugs()) > 1:
+        if cand is None and rec.routes_new():
             pre = await self._extract(inb, "digest")
             if not pre[0]:
                 return "empty"

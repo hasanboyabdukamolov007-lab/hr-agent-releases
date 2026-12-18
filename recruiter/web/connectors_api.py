@@ -144,7 +144,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         now = time.time()
         for k in [k for k, (_, exp) in _STATES.items() if exp < now]:
             _STATES.pop(k, None)
-        _STATES[state] = (user["workspace"], now + 600)
+        _STATES[state] = (agent.workspace, now + 600)
         return {"url": url}
 
     @app.get(CALLBACK, include_in_schema=False)

@@ -2,6 +2,13 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.2.0 — Alohida agentlar, kayfiyat, ElevenLabs ovozi
+
+- **Rol xatosi tuzatildi**: agentda bitta HR bo'lmagan rol (masalan, faqat «Savdo menejeri») yoqilgan bo'lsa ham, yangi suhbatlar HR oqimiga tushib, agent o'zini HR menejer deb tanishtirardi. Endi suhbat o'sha rolga boradi, rahbar bilan suhbatda ham agent o'zini o'z roli bo'yicha tanishtiradi.
+- **Alohida agentlar**: panelning chap yuqorisida agent tanlagichi. «Yangi agent» — ism, rol, jins va kayfiyat bilan. Har bir agentning o'z Telegram akkaunti, kanallari, bazasi, chati va sozlamalari bor; HR agentning Telegram akkaunti faqat HR ishiga ishlaydi, boshqa agentlarga ko'chmaydi. Yangi agent kompaniya ma'lumotlari va AI kalitlarini asosiy agentdan oladi. Agent o'chirilsa, yozishmalari diskda saqlanib qoladi. Tarifdagi rollar chegarasi barcha agentlar bo'yicha jami hisoblanadi.
+- **Shaxs va kayfiyat**: har bir agentga ism, jins (ovoz shunga mos tanlanadi) va 12 ta kayfiyat slayderi (quvnoq, samimiy, jur'atli, jiddiy, jahldor, xafa, g'amgin va boshqalar, 0–100%). Kayfiyat gapirish uslubiga ta'sir qiladi; salbiy kayfiyatda ham agent haqorat va qo'pollik qilmaydi.
+- **ElevenLabs ovozi sukut bo'yicha**: ElevenLabs kaliti ulangan bo'lsa, barcha ovozli javoblar (Telegram, panel) ElevenLabs ovozida chiqadi. Ovoz tanlanmagan bo'lsa, agent jinsiga mos ovoz o'zi tanlanadi. Sozlamalar → Qo'ng'iroqlar'da o'chirish mumkin; kalit yoki tarmoq bo'lmasa Gemini ovozi ishlaydi.
+
 ## 3.1.0 — Claude Desktop bilan ishlash (MCP)
 
 - **Agent Claude uchun prompt yozadi**: rahbar «buni Claude'ga ber», «Claude uchun prompt yoz» desa, agent topshiriqni tushunib, Claude uchun mustaqil to'liq prompt yozadi (`ask_claude`) va uni navbatga qo'yadi. Noaniq joyi bo'lsa avval rahbardan so'raydi.

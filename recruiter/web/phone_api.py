@@ -95,7 +95,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
     @app.get("/api/phone")
     def phone_status(request: Request, lang: str = "uz", user: dict = Depends(admin_only),
                      agent=Depends(agent_of)) -> dict:
-        return view(request, svc_of(agent), user["workspace"], lang)
+        return view(request, svc_of(agent), agent.workspace, lang)
 
     # ------------------------------------------------------------------ kalit
     @app.put("/api/phone/key")
@@ -107,14 +107,14 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         except PhoneError as e:
             raise _err(e) from e
         agent.rec.db.log(None, "phone_key", "saved")
-        return view(request, svc, user["workspace"])
+        return view(request, svc, agent.workspace)
 
     @app.delete("/api/phone/key")
     def phone_key_forget(request: Request, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
         svc = svc_of(agent)
         svc.forget_key()
         agent.rec.db.log(None, "phone_key", "forgotten")
-        return view(request, svc, user["workspace"])
+        return view(request, svc, agent.workspace)
 
     # ------------------------------------------------------------------ ovozlar
     @app.get("/api/phone/voices")
@@ -147,7 +147,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         except PhoneError as e:
             raise _err(e) from e
         warn = await resync(svc)
-        out = view(request, svc, user["workspace"])
+        out = view(request, svc, agent.workspace)
         out["warning"] = warn
         return out
 
@@ -164,7 +164,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         except PhoneError as e:
             svc._fail(e)
             raise _err(e) from e
-        return view(request, svc, user["workspace"])
+        return view(request, svc, agent.workspace)
 
     @app.delete("/api/phone/number")
     async def phone_number_off(request: Request, user: dict = Depends(admin_only), agent=Depends(agent_of)) -> dict:
@@ -173,7 +173,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
             await svc.disconnect_number()
         except PhoneError as e:
             raise _err(e) from e
-        return view(request, svc, user["workspace"])
+        return view(request, svc, agent.workspace)
 
     # ------------------------------------------------------------------ chiquvchi qo'ng'iroq
     @app.post("/api/phone/call")
@@ -245,7 +245,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         except PhoneError as e:
             svc._fail(e)
             raise _err(e) from e
-        out = view(request, svc, user["workspace"])
+        out = view(request, svc, agent.workspace)
         out["processed"] = n
         return out
 
@@ -258,7 +258,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         svc = svc_of(agent)
         svc.book.set_secret(webhook_secret=secret)      # bo'sh qiymat sirni o'chiradi
         agent.rec.db.log(None, "phone_webhook", "on" if secret else "off")
-        return view(request, svc, user["workspace"])
+        return view(request, svc, agent.workspace)
 
     # ------------------------------------------------------------------ tashqi: ElevenLabs webhook
     @app.post("/phone-hook/{ws}/{token}", include_in_schema=False)

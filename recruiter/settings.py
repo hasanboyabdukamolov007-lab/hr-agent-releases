@@ -334,7 +334,7 @@ def load_settings(workspace: str | None = None) -> Settings:
         tts_model=g("tts_model", "GEMINI_TTS_MODEL", DEFAULT_TTS_MODEL),
         whisper_model=g("whisper_model", "WHISPER_MODEL", "small"),
         report_lang=g("report_lang", "", "uz"),
-        tg_session=g("tg_session"),
+        tg_session=store.get(slug, "tg_session", None, inherit=False),   # 3.2.0: akkaunt faqat shu agentniki
         **live_settings(slug),
         daily_budget_usd=budget,
         max_task_usd=parse_budget(g("max_task_usd", "MAX_TASK_USD", "")),

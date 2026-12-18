@@ -145,6 +145,38 @@ class Voice(BaseModel):
     owner: Literal["mirror", "always", "never"] = "mirror"
 
 
+# 3.2.0: agent kayfiyati (emotsiya) — har biri 0–100%, rahbar panelda slayder bilan sozlaydi
+MOODS: dict[str, str] = {
+    "quvnoq": "quvnoq", "samimiy": "samimiy", "mehribon": "mehribon", "hazilkash": "hazilkash",
+    "xotirjam": "xotirjam", "juratli": "jur'atli", "hayajonli": "hayajonli", "jiddiy": "jiddiy",
+    "rasmiy": "rasmiy", "jahldor": "jahldor", "xafa": "xafa", "gamgin": "g'amgin",
+}
+NEGATIVE_MOODS = ("jahldor", "xafa", "gamgin")
+
+
+class Persona(BaseModel):
+    """Agentning shaxsi: ismi, jinsi (ovoz va avatar shunga qarab) va kayfiyati."""
+    name: str = ""
+    gender: Literal["f", "m"] = "f"
+    moods: dict[str, int] = {}
+
+    @model_validator(mode="after")
+    def _clean(self):
+        self.name = " ".join(str(self.name or "").split())[:40]
+        clean: dict[str, int] = {}
+        for k, v in (self.moods or {}).items():
+            if k in MOODS:
+                try:
+                    n = int(round(float(v)))
+                except (TypeError, ValueError):
+                    continue
+                n = max(0, min(100, n))
+                if n:
+                    clean[k] = n
+        self.moods = clean
+        return self
+
+
 class Link(BaseModel):
     """Nomzodga yuborish mumkin bo'lgan havola (IQ test, sayt, anketa)."""
     title: str = ""
@@ -242,6 +274,7 @@ class Company(BaseModel):
     followup: Followup = Followup()
     reply_timing: ReplyTiming = ReplyTiming()
     voice: Voice = Voice()
+    persona: Persona = Persona()      # 3.2.0
     max_agent_turns: int = 30
     screening: Screening = Screening()
 

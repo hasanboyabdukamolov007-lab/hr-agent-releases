@@ -151,6 +151,14 @@ class Runtime:
                 await old.stop()
         return await self.get(workspace)
 
+    async def drop(self, workspace: str) -> None:
+        """3.2.0: agentni to'xtatib, ro'yxatdan chiqaradi (agent o'chirilganda)."""
+        async with self._lock:
+            old = self.agents.pop(workspace, None)
+            self._reconnect.pop(workspace, None)
+        if old is not None:
+            await old.stop()
+
     def call_active(self) -> bool:
         """Biror agentda jonli Telegram qo'ng'iroq davom etyaptimi."""
         for a in list(self.agents.values()):

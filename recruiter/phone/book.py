@@ -60,7 +60,8 @@ PROVIDERS = ("twilio", "sip_trunk")
 SECRET_FIELDS = ("api_key", "twilio_token", "sip_password", "webhook_secret")
 DEFAULTS: dict[str, Any] = {"role": "", "lang": "", "voice_id": "", "voice_name": "", "tts_model": AGENT_TTS_MODELS[0],
                             "greeting_extra": "", "inbound": True, "outbound": False, "daily_limit": 20,
-                            "keep_days": 90, "notify": True, "voice_messages": False}
+                            "keep_days": 90, "notify": True, "voice_messages": False,
+                            "eleven_voice": True}
 MAX_TURNS = 200
 MAX_TURN_CHARS = 1000
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
@@ -88,7 +89,7 @@ def clean_settings(fields: dict) -> dict:
     for k, v in fields.items():
         if k not in DEFAULTS:
             continue
-        if k in ("inbound", "outbound", "notify", "voice_messages"):
+        if k in ("inbound", "outbound", "notify", "voice_messages", "eleven_voice"):
             out[k] = bool(v)
         elif k in ("daily_limit", "keep_days"):
             try:
