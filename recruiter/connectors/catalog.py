@@ -26,6 +26,44 @@ GOOGLE_OAUTH = {
 
 TEMPLATES: list[dict] = [
     {
+        # 3.4.0: o'rnatilgan mahalliy konnektor — dizayner agent shu kompyuterdagi dasturlarda ishlaydi
+        "slug": "computer", "name": "Kompyuter (Photoshop, Illustrator, CorelDRAW)", "url": "local://computer",
+        "auth": "none", "links": [],
+        "price": {"uz": "HR-Agent'ning o'zida, bepul. Dasturlar (Photoshop, Illustrator, CorelDRAW) litsenziyasi sizniki.",
+                  "ru": "Встроено в HR-Agent, бесплатно. Лицензии программ (Photoshop, Illustrator, CorelDRAW) — ваши.",
+                  "en": "Built into HR-Agent, free. The program licences (Photoshop, Illustrator, CorelDRAW) are yours."},
+        "steps": {
+            "uz": ["HR-Agent ilovasi Windows kompyuterda ishlashi va Photoshop, Illustrator yoki CorelDRAW o'rnatilgan "
+                   "bo'lishi kerak.",
+                   "«Qo'shish» ni bosing, keyin «Tekshirish» — asboblar ro'yxati chiqadi.",
+                   "«Asboblar» da dizayner roli uchun list_apps va design_create ni yoqing.",
+                   "Agent maket so'raganda panel → «Tasdiq kutmoqda» da ma'lumotni ko'rib «Tasdiqlash» ni bosing — "
+                   "dastur ochiladi, maket saqlanadi va PDF/JPG chiqadi.",
+                   "O'z skriptlaringizni (.jsx yoki .js) ishchi papkadagi kompyuter/skriptlar ga qo'ysangiz, agent "
+                   "run_script bilan ularni ham ishga tushira oladi."],
+            "ru": ["Приложение HR-Agent должно работать на компьютере с Windows, где установлен Photoshop, Illustrator "
+                   "или CorelDRAW.",
+                   "Нажмите «Добавить», затем «Проверить» — появится список инструментов.",
+                   "В «Инструментах» включите list_apps и design_create для роли дизайнера.",
+                   "Когда агент запросит макет, откройте «Ждут подтверждения», проверьте данные и нажмите "
+                   "«Подтвердить» — программа откроется, макет сохранится и выгрузится в PDF/JPG.",
+                   "Свои скрипты (.jsx или .js) положите в папку kompyuter/skriptlar рабочей папки — агент сможет "
+                   "запускать их через run_script."],
+            "en": ["The HR-Agent app must run on a Windows computer with Photoshop, Illustrator or CorelDRAW installed.",
+                   "Click “Add”, then “Check” — the tool list appears.",
+                   "Under “Tools”, turn on list_apps and design_create for the designer role.",
+                   "When the agent asks for a layout, open “Waiting for approval”, review it and click “Approve” — the "
+                   "program opens, the file is saved and exported to PDF/JPG.",
+                   "Put your own scripts (.jsx or .js) in the kompyuter/skriptlar folder of the workspace and the agent "
+                   "can run them with run_script."]},
+        "note": {"uz": "Har bir maket va skript faqat siz tasdiqlagandan keyin bajariladi. Agent mijozga faylni o'zi "
+                       "yubormaydi — natijani siz ko'rib chiqasiz.",
+                 "ru": "Каждый макет и скрипт выполняется только после вашего подтверждения. Агент не отправляет файлы "
+                       "клиенту сам — результат проверяете вы.",
+                 "en": "Every layout and script runs only after you approve it. The agent never sends files to the client "
+                       "itself — you review the result."},
+    },
+    {
         "slug": "notion", "name": "Notion", "url": "https://mcp.notion.com/mcp", "auth": "oauth",
         "links": ["https://developers.notion.com/guides/mcp/get-started-with-mcp",
                   "https://developers.notion.com/guides/mcp/build-mcp-client"],
@@ -163,7 +201,8 @@ TEMPLATES: list[dict] = [
 BY_SLUG = {t["slug"]: t for t in TEMPLATES}
 
 # Kirillga o'girilmaydigan narsalar: havolalar, domenlar, xizmat va tugma nomlari (ular o'sha xizmatda lotincha)
-_KEEP_WORDS = ("Notion", "HubSpot", "Google Cloud", "Google", "Sheets", "Drive", "Workspace", "Bitrix24", "Vibe+",
+_KEEP_WORDS = ("Photoshop", "Illustrator", "CorelDRAW", "Windows", "HR-Agent", "list_apps",
+               "design_create", "run_script", "kompyuter/skriptlar", "Notion", "HubSpot", "Google Cloud", "Google", "Sheets", "Drive", "Workspace", "Bitrix24", "Vibe+",
                "Composio", "Zapier", "Kommo", "amoCRM", "MCP", "API", "OAuth", "Client ID", "Client Secret", "Secret",
                "Redirect URI", "Web application", "Use this client for an AI-powered agent", "Personal mode onboarding",
                "AI", "app", "task", "client_id", "https://…")

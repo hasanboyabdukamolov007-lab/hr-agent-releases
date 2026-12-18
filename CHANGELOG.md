@@ -2,6 +2,14 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.4.0 — Dizayner agent kompyuterda ishlaydi, promptni ChatGPT/Claude'da ochish
+
+- **«Kompyuter» konnektori**: Skillar → Konnektorlar → «Kompyuter (Photoshop, Illustrator, CorelDRAW)». HR-Agent ilovasi o'rnatilgan Windows kompyuterdagi dasturlar bilan ishlaydi, tashqi xizmat va yangi kutubxona kerak emas. Asboblar: `list_apps` (qaysi dasturlar bor), `design_create` (yangi maket: o'lcham mm'da, chetga qo'shimcha, CMYK/RGB, fon rangi, matnlar; fayl .psd/.ai/.cdr bo'lib saqlanadi va PDF/JPG/PNG eksport qilinadi), `run_script` (rahbar `kompyuter/skriptlar` papkasiga qo'ygan .jsx/.js skriptlar — boshqa har qanday COM dasturini ham shu yo'l bilan ulash mumkin), `open_file` (natijani ochib ko'rsatish).
+- **Dizayner agent**: «Grafik dizayner yordamchisi» roli Telegram'da mijozdan TZ yig'adi, Kompyuter asboblari yoqilgan bo'lsa maket qoralamasini dasturda tayyorlaydi va mijozga dizayner ko'rib chiqib yuborishini aytadi. Faylni mijozga o'zi yubormaydi, «tayyor» demaydi.
+- **Xavfsizlik**: maket, skript va fayl ochish faqat rahbar «Tasdiq kutmoqda» da tasdiqlagandan keyin bajariladi. Agent o'zi kod yoza olmaydi — maket faqat tekshirilgan parametrlardan quriladi, matnlar kod sifatida emas, oddiy matn sifatida beriladi. Fayl ochish faqat natijalar papkasi (`dizayn`) ichida, .exe/.bat/.js kabi fayllarsiz. Tasdiqlangandan keyin natija (papka va fayllar) panelda darhol ko'rinadi.
+- **Promptni ChatGPT/Claude'da ochish**: panel suhbatida agent prompt yozsa («ChatGPT uchun prompt yoz», «buni Claude'ga ber»), javob ostida «ChatGPT'da ochish», «Claude'da ochish», «Gemini'da ochish» tugmalari chiqadi. ChatGPT va Claude prompt maydonga yozilgan holda ochiladi — faqat Enter bosasiz. Gemini va juda uzun promptlar nusxalanadi va ilova ochiladi — joylab yuborasiz. Tugmalar suhbat tarixida saqlanadi; Claude Desktop orqali olish ham avvalgidek ishlaydi.
+- Testlar: maket parametrlari, skript generatsiyasi (Node'da soxta COM bilan ishga tushirib), papkadan chiqib ketmaslik, tasdiqsiz ishga tushmaslik va prompt havolalari uchun yangi testlar.
+
 ## 3.3.0 — Yangi panel dizayni, jonli ovozli suhbat, avatar
 
 - **Yangi dizayn**: menyu to'rt guruhga bo'lindi — Ish, Odamlar, Sozlash, Yordam. Har guruhning o'z rangi bor (bosmaxona bo'yoqlari: havorang, pushti, sariq, qora); qaysi bo'limda tursangiz, tugmalar, belgilar va sarlavha ostidagi rangli chiziq o'sha rangga o'tadi. Yorug' va qorong'i mavzuda ham ishlaydi.
