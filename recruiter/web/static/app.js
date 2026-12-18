@@ -257,6 +257,18 @@ const PAGES = [
   ["home", "home", "nav.home"], ["chat", "chat", "nav.chat"], ["tasks", "tasks", "nav.tasks"], ["candidates", "people", "nav.candidates"], ["contacts", "user", "nav.contacts"], ["inbox", "inbox", "nav.inbox"], ["calls", "phone", "nav.calls"],
   ["approvals", "check", "nav.approvals"], ["vacancies", "brief", "nav.vacancies"], ["roles", "grid", "nav.roles"], ["skills", "spark", "nav.skills"], ["settings", "gear", "nav.settings"], ["ustoz", "check", "nav.ustoz"], ["help", "book", "nav.help"],
 ];
+// 3.3.0: bo'limlar guruhlangan — har guruhning o'z rangi (bosmaxona CMYK bo'yoqlari)
+const NAV_GROUPS = [["ish", ["home", "chat", "tasks", "approvals"]], ["odam", ["candidates", "contacts", "inbox", "calls"]],
+  ["sozla", ["vacancies", "roles", "skills", "settings"]], ["yordam", ["ustoz", "help"]]];
+const secOf = (page) => (NAV_GROUPS.find((g) => g[1].includes(page)) || NAV_GROUPS[0])[0];
+function navHtml() {
+  const byId = Object.fromEntries(PAGES.map((p) => [p[0], p]));
+  return NAV_GROUPS.map(([g, ids]) => {
+    const items = ids.filter((id) => byId[id] && (id !== "ustoz" || isAdmin())).map((id) => { const [, ic, k] = byId[id];
+      return `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`; }).join("");
+    return `<div class="nav-g" data-sec="${g}"><div class="nav-gh">${t("navg." + g)}</div>${items}</div>`;
+  }).join("");
+}
 async function startShell() {
   try { S.me = await api("/api/me"); } catch (e) {
     if (e.status === 409) { $("#app").innerHTML = `<div class="auth"><div class="card"><div class="notice bad">${t("err.no_workspace")}</div></div></div>`; return; }
@@ -267,7 +279,7 @@ async function startShell() {
     <aside class="side">
       <div class="brand"><img src="/static/icon.svg" alt=""><div><b>HR-Agent</b><span id="co-name">${esc(S.me.company)}</span></div></div>
       <div class="ag-switch" id="ag-switch"></div>
-      <nav class="nav">${PAGES.filter((p) => p[0] !== "ustoz" || isAdmin()).map(([id, ic, k]) => `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`).join("")}</nav>
+      <nav class="nav">${navHtml()}</nav>
       <div class="side-foot">
         <div class="status-line" id="st-ai"><i class="dot"></i><span></span></div>
         <div class="status-line" id="st-tg"><i class="dot"></i><span></span></div>
@@ -275,6 +287,7 @@ async function startShell() {
       </div>
     </aside>
     <section class="main">
+      <i class="reg" aria-hidden="true"><b></b><b></b><b></b><b></b></i>
       <header class="top"><h1 id="page-title"></h1>
         <div class="cmd-hint" id="cmd-open">${icon("bolt").replace("<svg", '<svg width="16" height="16"')}<span class="grow">${t("cmd.hint")}</span><kbd>${keyLabel(S.hotkeys.cmd)}</kbd></div>
         <button class="btn ghost sm" id="help-btn" title="${t("keys.title")}">?</button>
@@ -329,6 +342,7 @@ function route() {
   S.page = page; S.param = parts[1] || null;
   if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
   $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
+  document.documentElement.dataset.sec = secOf(page);
   $("#page-title").textContent = t("nav." + page);
   const content = $("#content");
   content.className = "content" + (page === "candidates" || page === "chat" || page === "contacts" ? " flush" : "");
@@ -437,6 +451,267 @@ function agentForm(a) {
     if (!r) return;
     S.agents = r; toast(t("ag.deleted"), "ok"); startShell();
   });
+}
+
+// ------------------------------------------------------------------ 3.3.0: jonli avatar
+// SVG bosh CSS 3D perspektivada aylanadi; yuz qismlari boshdan ko'proq siljiydi (chuqurlik hissi).
+// Og'iz ovoz balandligiga qarab ochiladi, ko'z pirpiraydi, qosh va tabassum kayfiyatdan olinadi.
+function moodFace(moods) {
+  const m = (k) => (+(moods?.[k] || 0)) / 100;
+  const smile = Math.max(-1, Math.min(1, 0.25 + m("quvnoq") * 0.7 + m("hazilkash") * 0.5 + m("mehribon") * 0.4 + m("samimiy") * 0.3
+    - m("xafa") * 0.8 - m("gamgin") * 0.9 - m("jahldor") * 0.6 - m("jiddiy") * 0.3 - m("rasmiy") * 0.2));
+  const brow = Math.max(-1, Math.min(1, m("jahldor") * 1.1 + m("jiddiy") * 0.3 - m("xafa") * 0.8 - m("gamgin") * 0.9 + m("juratli") * 0.2));
+  const lift = m("hayajonli") * 0.8 + m("quvnoq") * 0.3;   // ko'z kattaroq ochiladi
+  return {smile, brow, lift};
+}
+function avatarSvg(a) {
+  const h = agentHue(a.workspace), male = a.gender === "m";
+  const hair = male ? `<path class="av-hair-b" d="M52 92c-2-40 24-62 48-62s52 20 48 62c-6-18-20-30-48-30s-42 12-48 30z"/>`
+    : `<path class="av-hair-b" d="M44 104c-6-50 22-78 56-78s62 28 56 78c4 40-4 66-12 80H56c-8-14-16-40-12-80z"/>`;
+  const fringe = male ? `<path class="av-hair-f" d="M56 86c8-26 28-36 46-34 20 2 36 12 42 34-14-10-30-14-44-12-18 2-32 6-44 12z"/>`
+    : `<path class="av-hair-f" d="M54 96c4-34 24-52 48-52 22 0 40 16 46 50-18-22-34-28-50-26-12 12-26 22-44 28z"/>`;
+  return `<div class="av3d" style="--h:${h}"><div class="av-head" id="av-head">
+    <svg viewBox="0 0 200 230" role="img" aria-label="${esc(agentTitle(a))}">
+      <defs>
+        <radialGradient id="avSkin" cx="42%" cy="38%" r="70%"><stop offset="0" stop-color="hsl(28 70% 84%)"/><stop offset=".65" stop-color="hsl(25 52% 70%)"/><stop offset="1" stop-color="hsl(20 45% 52%)"/></radialGradient>
+        <radialGradient id="avHair" cx="40%" cy="25%" r="80%"><stop offset="0" stop-color="hsl(${h} 30% 34%)"/><stop offset="1" stop-color="hsl(${h} 35% 14%)"/></radialGradient>
+        <linearGradient id="avShirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${h} 80% 58%)"/><stop offset="1" stop-color="hsl(${h} 75% 38%)"/></linearGradient>
+        <radialGradient id="avIris" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="hsl(${h} 70% 55%)"/><stop offset="1" stop-color="hsl(${h} 60% 22%)"/></radialGradient>
+      </defs>
+      <g class="av-back">${hair}</g>
+      <path d="M40 230c4-34 28-48 60-48s56 14 60 48z" fill="url(#avShirt)"/>
+      <path d="M86 160h28v26c-6 6-22 6-28 0z" fill="hsl(22 48% 62%)"/>
+      <g class="av-skull">
+        <ellipse cx="54" cy="122" rx="9" ry="14" fill="hsl(23 50% 64%)"/><ellipse cx="146" cy="122" rx="9" ry="14" fill="hsl(23 50% 64%)"/>
+        <ellipse cx="100" cy="112" rx="47" ry="58" fill="url(#avSkin)"/>
+      </g>
+      <g class="av-face" id="av-face">
+        <ellipse cx="74" cy="138" rx="10" ry="6" fill="hsl(350 80% 70% / .35)"/><ellipse cx="126" cy="138" rx="10" ry="6" fill="hsl(350 80% 70% / .35)"/>
+        <g class="av-eyes" id="av-eyes">
+          <ellipse cx="80" cy="114" rx="9" ry="7" fill="#fff"/><ellipse cx="120" cy="114" rx="9" ry="7" fill="#fff"/>
+          <circle class="av-iris" cx="81" cy="115" r="5" fill="url(#avIris)"/><circle class="av-iris" cx="121" cy="115" r="5" fill="url(#avIris)"/>
+          <circle cx="83" cy="113" r="1.6" fill="#fff"/><circle cx="123" cy="113" r="1.6" fill="#fff"/>
+        </g>
+        <path id="av-brow-l" class="av-brow" d="M70 100 Q80 96 90 100"/><path id="av-brow-r" class="av-brow" d="M110 100 Q120 96 130 100"/>
+        <path d="M100 118 q-5 14 -2 18 q3 2 7 0" fill="none" stroke="hsl(20 40% 48%)" stroke-width="2" stroke-linecap="round"/>
+        <path id="av-mouth" class="av-mouth" d="M86 150 Q100 156 114 150 Q100 156 86 150z"/>
+      </g>
+      <g class="av-front">${fringe}</g>
+    </svg></div><div class="av-shadow"></div><div class="av-ring" id="av-ring"></div></div>`;
+}
+class AvatarRig {
+  constructor(root, a) {
+    this.root = root; this.face = moodFace(a.moods); this.level = 0; this.mouth = 0; this.t0 = performance.now();
+    this.blinkAt = this.t0 + 1500; this.state = "idle"; this.raf = 0;
+    this.head = $("#av-head", root); this.faceG = $("#av-face", root); this.eyes = $("#av-eyes", root);
+    this.mouthP = $("#av-mouth", root); this.bl = $("#av-brow-l", root); this.br = $("#av-brow-r", root);
+    this.front = $(".av-front", root); this.back = $(".av-back", root); this.ring = $("#av-ring", root);
+    this.still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.tick = this.tick.bind(this); this.raf = requestAnimationFrame(this.tick);
+  }
+  setLevel(v) { this.level = Math.max(0, Math.min(1, v)); }
+  setState(s) { this.state = s; this.root.dataset.state = s; }
+  stop() { cancelAnimationFrame(this.raf); }
+  tick(now) {
+    const t = (now - this.t0) / 1000, f = this.face;
+    const talk = this.state === "speak", listen = this.state === "listen", think = this.state === "think";
+    // bosh harakati: sekin tebranish + gapirganda bosh irg'ash
+    let ry = Math.sin(t * 0.6) * 9 + Math.sin(t * 1.7) * 2, rx = Math.sin(t * 0.9) * 3;
+    if (talk) { rx += this.mouth * 6; ry += Math.sin(t * 3.1) * 3; }
+    if (think) { ry = 14 + Math.sin(t * 0.8) * 3; rx = -6; }
+    if (listen) { ry *= 0.5; rx = 2 + Math.sin(t * 1.2) * 1.5; }
+    if (this.still) { ry = 0; rx = 0; }
+    this.head.style.transform = `rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg)`;
+    const px = ry * 0.55, py = -rx * 0.5;          // yuz old tomonda: ko'proq siljiydi
+    this.faceG.setAttribute("transform", `translate(${px.toFixed(2)} ${py.toFixed(2)})`);
+    this.front.setAttribute("transform", `translate(${(px * 0.7).toFixed(2)} ${(py * 0.7).toFixed(2)})`);
+    this.back.setAttribute("transform", `translate(${(-px * 0.35).toFixed(2)} ${(-py * 0.3).toFixed(2)})`);
+    // pirpirash
+    let open = 1 + f.lift * 0.25;
+    if (now > this.blinkAt) { const k = (now - this.blinkAt) / 140; open = k < 1 ? Math.abs(1 - k * 2) : open; if (k >= 1) this.blinkAt = now + 2200 + Math.random() * 3000; }
+    if (think) open *= 0.8;
+    this.eyes.setAttribute("transform", `translate(0 114) scale(1 ${open.toFixed(3)}) translate(0 -114)`);
+    // qosh: jahl — ichki uchi pastga, xafalik — ichki uchi tepaga
+    const b = f.brow * 5, up = (listen ? -2 : 0) - f.lift * 3;
+    this.bl.setAttribute("d", `M70 ${100 - b * 0.4 + up} Q80 ${96 + up} 90 ${100 + b + up}`);
+    this.br.setAttribute("d", `M110 ${100 + b + up} Q120 ${96 + up} 130 ${100 - b * 0.4 + up}`);
+    // og'iz: ovoz darajasi silliqlanadi
+    const target = talk ? Math.min(1, this.level * 3.2) : 0;
+    this.mouth += (target - this.mouth) * (target > this.mouth ? 0.55 : 0.25);
+    const s = f.smile * 7, o = this.mouth * 16, w = 14 - this.mouth * 3;
+    this.mouthP.setAttribute("d", `M${100 - w} 150 Q100 ${150 + s - o * 0.15} ${100 + w} 150 Q100 ${150 + s + 3 + o} ${100 - w} 150z`);
+    this.ring.style.setProperty("--lv", (talk ? this.mouth : listen ? this.level * 2.5 : 0).toFixed(3));
+    this.raf = requestAnimationFrame(this.tick);
+  }
+}
+
+// ------------------------------------------------------------------ 3.3.0: jonli ovozli suhbat
+// Qo'l tegizmasdan: gapirasiz → jimlikdan so'ng yozuv yuboriladi → agent ovoz bilan javob beradi → yana tinglaydi.
+// Agent gapirayotganda gap boshlasangiz, u to'xtaydi (navbatni olasiz). Xarajat — oddiy ovozli xabar bilan bir xil.
+const LIVE = {on: false};
+async function liveOpen() {
+  if (LIVE.on) return;
+  if (S.me?.status?.paused) return toast(t("err.chat_paused"), "bad");
+  if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return toast(t("chat.mic_unavailable"), "bad");
+  if (!S.agents) await loadAgents();
+  const a = curAgent() || {workspace: S.me?.workspace || "a", name: S.me?.company || ""};
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
+  catch (e) { return toast(t(e && e.name === "NotFoundError" ? "chat.mic_none" : "chat.mic_denied"), "bad"); }
+  recStop(false);
+  const root = document.createElement("div");
+  root.className = "live";
+  root.setAttribute("role", "dialog"); root.setAttribute("aria-modal", "true"); root.setAttribute("aria-label", t("lv.title"));
+  root.innerHTML = `<div class="live-card">
+      <div class="live-top"><div><b>${esc(agentTitle(a))}</b><small>${esc(a.role_title || "")}</small></div>
+        <button class="btn ghost sm" id="lv-x" title="${t("lv.end")}">${icon("x")}</button></div>
+      <div class="live-stage">${avatarSvg(a)}</div>
+      <div class="live-state" id="lv-state" aria-live="polite"></div>
+      <div class="live-lines"><p class="me" id="lv-me"></p><p class="ag" id="lv-ag"></p></div>
+      <div class="live-ctl">
+        <button class="live-btn" id="lv-mute" aria-pressed="false" title="${t("lv.mute")}">${icon("mic")}</button>
+        <button class="live-btn end" id="lv-end">${icon("stop")}<span>${t("lv.end")}</span></button>
+      </div>
+      <p class="small faint live-hint">${t("lv.hint")}</p></div>`;
+  document.body.append(root);
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(2048, 1, 1);
+  const outAn = ctx.createAnalyser(); outAn.fftSize = 512;
+  Object.assign(LIVE, {on: true, root, stream, ctx, src, proc, outAn, rig: new AvatarRig($(".av3d", root), a), state: "", rec: false,
+    chunks: [], pre: [], noise: 0.01, voiceMs: 0, silMs: 0, recMs: 0, audio: null, muted: false, busy: false, outBuf: new Uint8Array(256)});
+  proc.onaudioprocess = (e) => liveFrame(e.inputBuffer.getChannelData(0), e.inputBuffer.duration * 1000);
+  src.connect(proc); proc.connect(ctx.destination);
+  $("#lv-x", root).onclick = liveClose; $("#lv-end", root).onclick = liveClose;
+  $("#lv-mute", root).onclick = (e) => {
+    LIVE.muted = !LIVE.muted; e.currentTarget.setAttribute("aria-pressed", LIVE.muted); e.currentTarget.classList.toggle("off", LIVE.muted);
+    if (LIVE.muted && LIVE.rec) { LIVE.rec = false; LIVE.chunks = []; }
+    liveSet(LIVE.state === "listen" || LIVE.state === "muted" ? (LIVE.muted ? "muted" : "listen") : LIVE.state);
+  };
+  root.addEventListener("keydown", (e) => { if (e.key === "Escape") liveClose(); });
+  $("#lv-end", root).focus();
+  liveSet("listen");
+  liveMeter();
+}
+function liveSet(s) {
+  LIVE.state = s;
+  LIVE.rig?.setState(s === "muted" ? "idle" : s);
+  const el = $("#lv-state", LIVE.root);
+  if (el) el.textContent = t("lv.s_" + s);
+  LIVE.root?.setAttribute("data-state", s);
+}
+function liveFrame(buf, ms) {
+  if (!LIVE.on) return;
+  let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+  const rms = Math.sqrt(sum / buf.length);
+  const speakingOut = LIVE.state === "speak";
+  const thr = Math.max(speakingOut ? 0.05 : 0.018, LIVE.noise * (speakingOut ? 4.5 : 3));
+  const loud = !LIVE.muted && rms > thr;
+  if (!loud && !LIVE.rec) LIVE.noise = LIVE.noise * 0.97 + rms * 0.03;
+  if (LIVE.state === "listen" || LIVE.state === "speak") {
+    if (!LIVE.rec) {
+      LIVE.pre.push(new Float32Array(buf)); if (LIVE.pre.length > 8) LIVE.pre.shift();   // ~0.35 s oldingi ovoz
+      LIVE.voiceMs = loud ? LIVE.voiceMs + ms : 0;
+      if (LIVE.voiceMs > (speakingOut ? 280 : 120)) {          // gap boshlandi (agent gapirayotgan bo'lsa — uni to'xtatamiz)
+        if (speakingOut) liveStopAudio();
+        LIVE.rec = true; LIVE.chunks = LIVE.pre.slice(); LIVE.recMs = 0; LIVE.silMs = 0;
+        liveSet("listen");
+      }
+    } else {
+      LIVE.chunks.push(new Float32Array(buf)); LIVE.recMs += ms;
+      LIVE.silMs = loud ? 0 : LIVE.silMs + ms;
+      if (LIVE.silMs > 950 || LIVE.recMs > REC_MAX_SEC * 1000) liveSend();
+    }
+  }
+  if (LIVE.state === "listen") LIVE.rig?.setLevel(LIVE.rec ? rms * 4 : 0);
+}
+async function liveSend() {
+  const chunks = LIVE.chunks; LIVE.rec = false; LIVE.chunks = [];
+  const secs = LIVE.recMs / 1000;
+  if (secs < 0.7) return;
+  liveSet("think");
+  let r;
+  try { r = await api("/api/chat/voice?live=1", {raw: wavBlob(chunks, LIVE.ctx.sampleRate, 16000), type: "audio/wav"}); }
+  catch (e) {
+    if (!LIVE.on) return;
+    if (e.status !== 401) toast(errText(e), "bad");
+    return liveSet(LIVE.muted ? "muted" : "listen");
+  }
+  if (!LIVE.on) return;
+  $("#lv-me", LIVE.root).textContent = r.user?.text || "";
+  $("#lv-ag", LIVE.root).textContent = r.agent?.text || "";
+  CHAT.dirty = true;
+  if (r.agent?.audio) livePlay(r.agent.audio, r.agent.text || "");
+  else liveFake(r.agent?.text || "");
+}
+function livePlay(url, text) {
+  const au = new Audio(url);
+  au.crossOrigin = "same-origin";
+  LIVE.audio = au;
+  try { const s = LIVE.ctx.createMediaElementSource(au); s.connect(LIVE.outAn); LIVE.outAn.connect(LIVE.ctx.destination); } catch (e) { /* jim */ }
+  au.onended = () => { if (LIVE.audio === au) { LIVE.audio = null; liveSet(LIVE.muted ? "muted" : "listen"); } };
+  au.onerror = () => { if (LIVE.audio === au) { LIVE.audio = null; liveFake(text); } };
+  liveSet("speak");
+  au.play().catch(() => liveFake(text));
+}
+function liveFake(text) {         // ovoz bo'lmasa: matn ko'rsatiladi, avatar o'qish vaqtida «gapiradi»
+  liveSet("speak");
+  const ms = Math.min(12000, 1200 + String(text).length * 55);
+  LIVE.fake = setTimeout(() => { LIVE.fake = null; if (LIVE.on && LIVE.state === "speak") liveSet(LIVE.muted ? "muted" : "listen"); }, ms);
+}
+function liveStopAudio() {
+  if (LIVE.audio) { const a = LIVE.audio; LIVE.audio = null; a.pause(); }
+  if (LIVE.fake) { clearTimeout(LIVE.fake); LIVE.fake = null; }
+}
+function liveMeter() {
+  if (!LIVE.on) return;
+  if (LIVE.state === "speak") {
+    if (LIVE.audio) {
+      LIVE.outAn.getByteTimeDomainData(LIVE.outBuf);
+      let s = 0; for (const v of LIVE.outBuf) { const x = (v - 128) / 128; s += x * x; }
+      LIVE.rig.setLevel(Math.sqrt(s / LIVE.outBuf.length) * 2.2);
+    } else LIVE.rig.setLevel(0.15 + Math.abs(Math.sin(performance.now() / 95)) * 0.25);
+  }
+  requestAnimationFrame(liveMeter);
+}
+function liveClose() {
+  if (!LIVE.on) return;
+  LIVE.on = false;
+  liveStopAudio();
+  LIVE.rig?.stop();
+  try { LIVE.proc.disconnect(); LIVE.src.disconnect(); } catch (e) { /* jim */ }
+  LIVE.stream?.getTracks().forEach((x) => x.stop());
+  LIVE.ctx?.close();
+  LIVE.root?.remove();
+  if (S.page === "chat" && CHAT.dirty) { CHAT.dirty = false; route(); }
+}
+
+// ------------------------------------------------------------------ 3.3.0: bosh sahifadagi jamoa
+function teamStrip() {
+  const d = S.agents;
+  if (!d || !d.agents?.length) return "";
+  const top = (moods) => Object.entries(moods || {}).sort((x, y) => y[1] - x[1]).slice(0, 2)
+    .map(([k, v]) => `<span class="tm-mood" style="--c:${MOOD_COLOR[k] || "var(--accent)"}">${t("mood." + k)} ${v}%</span>`).join("");
+  const cards = d.agents.map((a) => `<article class="tm${a.workspace === d.active ? " on" : ""}" data-ws="${esc(a.workspace)}" style="--h:${agentHue(a.workspace)}">
+      ${agentAvatar(a, 52)}
+      <div class="tm-b"><b>${esc(agentTitle(a))}</b><span class="faint small">${esc(a.role_title || "")}</span>
+        <div class="tm-tags"><span class="tm-tg ${a.telegram ? "ok" : ""}">${a.telegram ? "Telegram" + (a.tg_me?.username ? " @" + esc(a.tg_me.username) : "") : esc(t("ag.tg_none"))}</span>${top(a.moods)}</div></div>
+      <div class="tm-act"><button class="btn sm" data-tm="chat">${ic15("chat")} ${t("tm.chat")}</button><button class="btn sm primary" data-tm="live">${ic15("mic")} ${t("tm.live")}</button></div>
+    </article>`).join("");
+  const add = isAdmin() && d.agents.length < d.max ? `<button class="tm tm-add" id="tm-add">${icon("plus")}<span>${t("ag.new")}</span></button>` : "";
+  return `<section class="team"><div class="team-h"><h2>${t("tm.title")}</h2><span class="faint small">${t("tm.sub")}</span></div><div class="team-grid">${cards}${add}</div></section>`;
+}
+function bindTeam(root) {
+  $$(".tm[data-ws]", root).forEach((card) => $$("[data-tm]", card).forEach((b) => b.onclick = async () => {
+    const ws = card.dataset.ws;
+    if (ws !== S.agents.active) {
+      const r = await act(b, () => api(`/api/agents/${encodeURIComponent(ws)}/activate?lang=${S.lang}`, {body: {}}));
+      if (!r) return;
+      S.agents = r; await startShell();
+    }
+    if (b.dataset.tm === "chat") go("#/chat"); else liveOpen();
+  }));
+  $("#tm-add", root)?.addEventListener("click", () => agentForm(null));
 }
 
 // ------------------------------------------------------------------ tugmalar
@@ -815,6 +1090,7 @@ async function pageChat() {
       <span class="pchat-lbl">${icon("speaker")}${t("chat.voice_label")}</span>
       <div class="seg" id="pc-mode">${["mirror", "always", "never"].map((m) => `<button data-m="${m}">${t("voice.o_" + m)}</button>`).join("")}</div>
       <span class="grow"></span>
+      <button class="btn sm primary pc-live" id="pc-live" title="${t("lv.title")}">${ic15("mic")} ${t("tm.live")}</button>
       <button class="btn ghost sm" id="pc-clear">${t("chat.clear")}</button>
     </div>
     <div class="pchat-log" id="pc-log"><div class="pchat-inner" id="pc-inner"><div class="muted" style="padding:24px"><i class="spin"></i></div></div></div>
@@ -858,6 +1134,7 @@ async function pageChat() {
   c.querySelector(".pchat").onkeydown = (e) => { if (e.key === "Escape" && !$("#pc-act").classList.contains("hidden")) { e.stopPropagation(); actClose(); $("#pc-in").focus(); } };
   $("#pc-rec-x").onclick = () => recStop(false);
   $("#pc-resume").onclick = () => togglePause();
+  $("#pc-live").onclick = liveOpen;
   $("#pc-clear").onclick = async () => {
     if (!(await confirmBox(t("chat.clear_q"), t("chat.clear"), true))) return;
     if (await act(null, () => api("/api/chat", {method: "DELETE"}))) { CHAT.msgs = []; drawChat(); }
@@ -1060,7 +1337,8 @@ async function pageHome() {
   const stage = (v, l, cls = "") => `<a href="#/candidates" class="${cls}"><div class="v">${v}</div><div class="l">${l}</div></a>`;
   const stale = ov.status.scheduler_ok === false ? `<div class="notice warn">${esc(t("home.sched_stale", {at: fmtFull(ov.status.scheduler_last)}))}</div>` : "";
   const usCard = !pending && usBtn && !us.dismissed ? `<div class="card setup"><div class="card-h"><div class="grow"><h2>${t("ust.home_title")}</h2><div class="sub">${t("ust.home_sub")}</div></div>${usBtn}</div></div>` : "";
-  c.innerHTML = `${stale}${setup}${usCard}
+  if (!S.agents) await loadAgents();
+  c.innerHTML = `${teamStrip()}${stale}${setup}${usCard}
     <div class="top-row">
       <div class="card pipe">${stage(k.today, t("home.k_today"))}${stage(k.talking, t("home.k_talking"))}${stage(k.shortlisted, t("home.k_short"), "key")}${stage(k.interview, t("home.k_interview"))}${stage(k.hired, t("home.k_hired"))}</div>
       <a class="need ${k.approvals ? "on" : ""}" href="#/approvals"><div class="v">${k.approvals}</div><div class="l">${k.approvals ? t("home.need") : t("home.need_none")}</div></a>
@@ -1081,6 +1359,7 @@ async function pageHome() {
       </div>
     </div>`;
   $("#h-new").onclick = taskModal;
+  bindTeam(c);
   $$(".att").forEach((el) => el.onclick = () => go("#/candidates/" + el.dataset.cid));
   bindTaskRows(c, pageHome);
 }

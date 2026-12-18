@@ -2,6 +2,14 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.3.0 — Yangi panel dizayni, jonli ovozli suhbat, avatar
+
+- **Yangi dizayn**: menyu to'rt guruhga bo'lindi — Ish, Odamlar, Sozlash, Yordam. Har guruhning o'z rangi bor (bosmaxona bo'yoqlari: havorang, pushti, sariq, qora); qaysi bo'limda tursangiz, tugmalar, belgilar va sarlavha ostidagi rangli chiziq o'sha rangga o'tadi. Yorug' va qorong'i mavzuda ham ishlaydi.
+- **Bosh sahifada jamoa**: barcha agentlar kartochkada — ism, rol, Telegram holati, eng kuchli ikki kayfiyati. Har kartochkadan bir bosishda o'sha agent bilan «Suhbat» yoki «Jonli suhbat» ochiladi (agent o'zi tanlanadi). Har bir agentning panel suhbati alohida.
+- **Jonli ovozli suhbat**: Suhbat sahifasida va jamoa kartochkasida «Jonli suhbat». Tugma bosib turish shart emas: gapirasiz, jim qolganingizda agent ovoz bilan javob beradi va yana tinglaydi. Agent gapirayotganda gap boshlasangiz, u to'xtaydi. Mikrofonni vaqtincha o'chirish mumkin. Xarajati oddiy ovozli xabar bilan bir xil (ovoz → matn → javob → ovoz), doimiy ochiq ulanish yo'q. ElevenLabs ulangan bo'lsa, javob o'sha ovozda. AI pauzada bo'lsa ochilmaydi.
+- **Jonli avatar**: jonli suhbatda agentning 3D uslubidagi boshi — sekin harakatlanadi, ko'zini pirpiratadi, gapirganda og'zi ovoz balandligiga qarab ochiladi. Qosh va tabassum agent kayfiyatidan olinadi (quvnoq — kulib turadi, jahldor — qoshi chimirilgan, g'amgin — ma'yus). Rang agentga, soch turmagi jinsiga mos. Harakatni kamaytirish sozlamasi yoqilgan kompyuterda avatar qimirlamaydi.
+- **Telefonda**: 640 px dan tor ekranda menyu pastki qatorga o'tadi.
+
 ## 3.2.0 — Alohida agentlar, kayfiyat, ElevenLabs ovozi
 
 - **Rol xatosi tuzatildi**: agentda bitta HR bo'lmagan rol (masalan, faqat «Savdo menejeri») yoqilgan bo'lsa ham, yangi suhbatlar HR oqimiga tushib, agent o'zini HR menejer deb tanishtirardi. Endi suhbat o'sha rolga boradi, rahbar bilan suhbatda ham agent o'zini o'z roli bo'yicha tanishtiradi.

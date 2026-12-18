@@ -134,7 +134,7 @@ async def ask(rec: "Recruiter", uid: int | str, text: str, *, spoke: bool = Fals
     return {"user": user_msg, "agent": agent_msg}
 
 
-async def ask_voice(rec: "Recruiter", uid: int | str, data: bytes, content_type: str) -> dict:
+async def ask_voice(rec: "Recruiter", uid: int | str, data: bytes, content_type: str, *, voice: bool = False) -> dict:
     """Mikrofondan yozilgan ovozli savol: saqlanadi, matnga o'giriladi, so'ng ask()."""
     if rec.paused:   # 2.6.5: AI pauzada — ovoz matnga o'girilmaydi (AI ishlatilmaydi)
         raise ChatError("chat_paused")
@@ -152,7 +152,7 @@ async def ask_voice(rec: "Recruiter", uid: int | str, data: bytes, content_type:
     if not text:
         path.unlink(missing_ok=True)
         raise ChatError("chat_stt_failed")
-    return await ask(rec, uid, text, spoke=True, user_audio=name)
+    return await ask(rec, uid, text, spoke=True, user_audio=name, voice=voice)
 
 
 async def speak_message(rec: "Recruiter", uid: int | str, mid: int) -> dict:

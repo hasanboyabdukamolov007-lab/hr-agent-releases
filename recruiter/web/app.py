@@ -1553,14 +1553,16 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"user": panelchat.public(r["user"]), "agent": panelchat.public(r["agent"])}
 
     @app.post("/api/chat/voice")
-    async def chat_voice(request: Request, user: dict = Depends(current_user),
+    async def chat_voice(request: Request, live: bool = False, user: dict = Depends(current_user),
                          agent: Agent = Depends(agent_of)) -> dict:
-        """Mikrofon yozuvi (xom tana, Content-Type: audio/wav) → matnga o'giriladi → agent javobi."""
+        """Mikrofon yozuvi (xom tana, Content-Type: audio/wav) → matnga o'giriladi → agent javobi.
+        live=1 — 3.3.0 jonli suhbat: javob har doim ovoz bilan (rejim «faqat matn» bo'lsa ham)."""
         if int(request.headers.get("content-length") or 0) > panelchat.MAX_AUDIO_BYTES:
             raise HTTPException(413, "chat_audio_big")
         data = await request.body()
         try:
-            r = await panelchat.ask_voice(agent.rec, user["id"], data, request.headers.get("content-type", ""))
+            r = await panelchat.ask_voice(agent.rec, user["id"], data, request.headers.get("content-type", ""),
+                                          voice=live)
         except panelchat.ChatError as e:
             raise HTTPException(400, str(e)) from e
         return {"user": panelchat.public(r["user"]), "agent": panelchat.public(r["agent"])}
