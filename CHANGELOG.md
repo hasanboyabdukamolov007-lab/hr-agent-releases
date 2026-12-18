@@ -2,6 +2,11 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.5.1 — Jonli suhbatda probel panelda ovoz yozmaydi
+
+- **Ikki joyda javob berish tuzatildi**: jonli ovozli suhbat ochiq turganda probel (ovoz tugmasi) panel suhbatida ham ovoz yozishni boshlab, agent bir vaqtda ikki joyda javob berardi. Endi jonli suhbat paytida panel tugmalari ishlamaydi, panel ovozi yozilmaydi.
+- Jonli suhbatda ovoz tugmasi mikrofonni o'chiradi yoki yoqadi va «Tugatish» tugmasini tasodifan bosib yubormaydi. Bu oynaning pastida yozib qo'yilgan.
+
 ## 3.5.0 — Sozlanadigan 3D agentlar, AI kalitini o'chirish tuzatildi
 
 - **Odamga o'xshagan avatar o'rniga 3D agent**: har bir agent endi haqiqiy 3D personaj (WebGL, internetsiz ishlaydi). 8 ta model — Yadro, Robot, Kapsula, Kristall, Jele, Mushuk-bot, Gologramma, Sayyora — va 7 ta uslub: yaltiroq, mat, metall, shisha, multfilm, neon, loy.
