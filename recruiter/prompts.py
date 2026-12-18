@@ -59,6 +59,29 @@ def company_block(cfg: AppConfig) -> str:
                      "mavzuga aloqador bo'lsa, nomzodga to'g'ri manzilni aniq qilib ayt.")
     lines.append(CURRENT_SETTINGS_RULE)
     lines.append(f"Nomzodga natija {c.response_sla} ichida ma'lum qilinadi.")
+    pb = persona_block(cfg)
+    if pb:
+        lines.append(pb)
+    return "\n".join(lines)
+
+
+def persona_block(cfg: AppConfig) -> str:
+    """3.2.0: agent ismi va kayfiyati (rahbar panelda sozlaydi). Bo'sh bo'lsa — bo'sh qator."""
+    from .config import MOODS, NEGATIVE_MOODS
+    p = cfg.company.persona
+    lines = []
+    if p.name:
+        lines.append(f"Sening isming — {p.name} ({'ayol' if p.gender == 'f' else 'erkak'}). O'zingni so'ralganda "
+                     "shu ism bilan tanishtir; boshqa ism to'qima.")
+    moods = sorted(((v, k) for k, v in p.moods.items() if v > 0), reverse=True)
+    if moods:
+        lines.append("Kayfiyating va xaraktering (rahbar sozlagan, 0–100%): "
+                     + ", ".join(f"{MOODS[k]} {v}%" for v, k in moods)
+                     + ". Foiz qancha yuqori bo'lsa, shu sifat so'z tanlashingda va ohangingda shuncha ko'p "
+                     "sezilsin; past foizlilar — biroz.")
+        if any(k in NEGATIVE_MOODS for _, k in moods):
+            lines.append("Jahldor, xafa yoki g'amgin kayfiyat faqat ohangda sezilsin: hech qachon haqorat qilma, "
+                         "qo'pol gapirma, suhbatdoshni ayblama, yordamdan bosh tortma va ma'lumot sifatini tushirma.")
     return "\n".join(lines)
 
 
@@ -572,13 +595,18 @@ def settings_block(cfg: AppConfig, live_calls: bool | None = None) -> str:
 
 
 def admin_system(cfg: AppConfig, lang: str = "uz", chat: bool = False, form_ready: bool | None = None,
-                 live_calls: bool | None = None) -> str:
+                 live_calls: bool | None = None, identity: str = "") -> str:
     """chat=True — rahbar bilan bevosita suhbat (Telegram/panel): ovozli javob qoidasi qo'shiladi."""
     from datetime import datetime, timedelta, timezone
     today = (datetime.now(timezone.utc) + timedelta(hours=cfg.company.utc_offset_hours)).strftime("%Y-%m-%d, %A")
     stages = "\n".join(f"- {k}: {v}" for k, v in STAGES.items())
-    return f"""Sen — "{cfg.company.name}" HR bo'limining AI-rekruteri. Hozir rahbar yoki HR mutaxassisi bilan
-gaplashyapsan (nomzod bilan emas). Unga nomzodlar bazasi bo'yicha aniq, qisqa javob ber; kerak bo'lsa vositalardan foydalan.
+    # 3.2.0: asosiy rol HR bo'lmasa (masalan, dizayner yoki savdo agenti) — o'zini o'sha rol bilan tanishtiradi
+    intro = identity or (f"Sen — \"{cfg.company.name}\" HR bo'limining AI-rekruteri. Hozir rahbar yoki HR mutaxassisi "
+                         "bilan gaplashyapsan (nomzod bilan emas). Unga nomzodlar bazasi bo'yicha aniq, qisqa javob ber; "
+                         "kerak bo'lsa vositalardan foydalan.")
+    pb = persona_block(cfg)
+    return f"""{intro}
+{pb}
 
 Qoidalar:
 - Raqam va faktlarni faqat vositalar qaytargan ma'lumotdan ol, o'ylab topma.

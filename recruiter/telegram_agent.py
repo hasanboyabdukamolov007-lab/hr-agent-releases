@@ -309,7 +309,7 @@ class TelegramAgent:
             log.info("Agentdan oldingi chat (%s) — e'tiborsiz qoldirildi (TG_HANDLE_EXISTING_CHATS=false)", sender.id)
             return
         pre = None
-        if cand is None and len(rec.roles.enabled_slugs()) > 1:
+        if cand is None and rec.routes_new():
             # 2.8.0: yangi suhbat — HR dan boshqa rollar ham yoqilgan: kim olib borishini birinchi xabar hal qiladi
             pre = await self._extract(event, sender, "digest")
             if not pre[0]:

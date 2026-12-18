@@ -117,7 +117,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         hub = hub_of(agent)
         items = [view(hub, kind) for kind in KINDS]
         yt = hub.adapters.get("youtube")
-        return {"channels": items, "urls": urls(request, hub, user["workspace"]), "tunnel": TUNNEL.status(),
+        return {"channels": items, "urls": urls(request, hub, agent.workspace), "tunnel": TUNNEL.status(),
                 "guides": localized(lang[:8]),
                 "youtube": {"units": yt.units_today(), "replies": yt.replies_today(),
                             "pending": sum(1 for i in yt.recent() if i["status"] == "pending")} if yt else None}
@@ -179,7 +179,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         """Webhook/sayt chati manzilini yangilaydi (eskisi ishlamay qoladi — Meta va saytda yangilash kerak)."""
         hub = hub_of(agent)
         hub.book.rotate_hook_token()
-        return urls(request, hub, user["workspace"])
+        return urls(request, hub, agent.workspace)
 
     # ------------------------------------------------------------------ YouTube: Google bilan kirish va izohlar
     @app.post("/api/inbox/youtube/oauth")
@@ -192,7 +192,7 @@ def register(app: FastAPI, *, agent_of: Callable, admin_only: Callable, runtime_
         now = time.time()
         for k in [k for k, (_, exp) in _YT_STATES.items() if exp < now]:
             _YT_STATES.pop(k, None)
-        _YT_STATES[state] = (user["workspace"], now + 600)
+        _YT_STATES[state] = (agent.workspace, now + 600)
         return {"url": YouTube(hub).auth_url(str(request.base_url).rstrip("/") + YT_CALLBACK, state)}
 
     @app.get(YT_CALLBACK, include_in_schema=False)

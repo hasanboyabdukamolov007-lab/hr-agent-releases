@@ -142,7 +142,33 @@ class Recruiter:
         """Rahbar agentining tizim matni — har chaqiruvda JORIY sozlamalardan (manzil render qilingan nusxa)."""
         return prompts.admin_system(self.view, self.settings.report_lang, chat=chat,
                                     form_ready=self.interviewer.form_file is not None,
-                                    live_calls=self.live_calls_on())
+                                    live_calls=self.live_calls_on(), identity=self.owner_identity())
+
+    def main_role(self):
+        """3.2.0: agentning asosiy roli — yagona yoqilgan rol yoki sozlamadagi asosiy rol."""
+        enabled = list(self.roles.enabled().values())
+        if len(enabled) == 1:
+            return enabled[0]
+        return self.roles.get(self.router.default_role(enabled))
+
+    def owner_identity(self) -> str:
+        """Rahbar bilan suhbatda agent o'zini kim deb biladi. HR bo'lsa — bo'sh (odatdagi HR matni)."""
+        role = self.main_role()
+        if role is None or role.hr:
+            return ""
+        name = self.cfg.company.name or "kompaniya"
+        goal = " ".join((role.goal or "").split())[:600]
+        return (f"Sen — «{name}» kompaniyasining AI-xodimisan, asosiy roling: «{role.title()}». "
+                + (f"Vazifang: {goal} " if goal else "")
+                + "Hozir rahbar (egang) bilan gaplashyapsan, mijoz bilan emas. O'zingni HR yoki rekruter deb "
+                  "tanishtirma. Rahbarga rolingga oid ishlarda aniq, qisqa yordam ber; quyidagi nomzodlar bazasi "
+                  "vositalari ham bor, lekin ularni faqat rahbar so'rasa ishlat.")
+
+    def routes_new(self) -> bool:
+        """3.2.0: yangi suhbat rolga yo'naltiriladimi. Bir nechta rol yoqilgan bo'lsa yoki yagona rol HR
+        bo'lmasa — ha (avval yagona rol HR bo'lmasa ham hammasi HR oqimiga tushardi)."""
+        slugs = self.roles.enabled_slugs()
+        return len(slugs) > 1 or (len(slugs) == 1 and not self.is_hr_role(slugs[0]))
 
     def reload_config(self) -> None:
         self.cfg = load_config(self.settings.config_dir, allow_empty=True)

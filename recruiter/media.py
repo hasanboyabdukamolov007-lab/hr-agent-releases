@@ -214,27 +214,53 @@ def speech_text(text: str) -> str:
     return t[:MAX_TTS_CHARS]
 
 
-async def _eleven_voice(settings: Settings, text: str, db) -> tuple[bytes, int] | None:
-    """2.12.0: Sozlamalar → Qo'ng'iroqlar'da «ovozli xabarlar ham shu ovozda» yoqilgan bo'lsa — ElevenLabs ovozi.
-    Kalit, ovoz yoki tarmoq bo'lmasa None (keyin odatdagi Gemini ovozi ishlatiladi)."""
+async def _eleven_voice(settings: Settings, text: str, db, gender: str = "f") -> tuple[bytes, int] | None:
+    """3.2.0: ElevenLabs kaliti ulangan bo'lsa — barcha ovozli javoblar (Telegram, panel, jonli suhbat) shu ovozda.
+    Ovoz tanlanmagan bo'lsa, agent jinsiga mos birinchi ovoz avtomatik olinadi. Rahbar Sozlamalar → Qo'ng'iroqlar'da
+    o'chirib qo'yishi mumkin. Kalit yoki tarmoq bo'lmasa None (keyin odatdagi Gemini ovozi ishlatiladi)."""
     try:
         from .phone.book import PhoneBook
         from .phone.eleven import ElevenClient, PhoneError
         book = PhoneBook(db, settings.workspace_dir)
         cfg = book.settings()
-        key = book.api_key() if cfg.get("voice_messages") and cfg.get("voice_id") else ""
+        key = book.api_key() if cfg.get("eleven_voice", True) else ""
     except Exception:  # noqa: BLE001  — telefon sozlanmagan / eski baza
         return None
     if not key:
         return None
+    client = ElevenClient(key, timeout=40)
+    vid = str(cfg.get("voice_id") or "")
+    if not vid:
+        vid = await _eleven_auto_voice(book, client, gender)
+        if not vid:
+            return None
     try:
-        pcm = await ElevenClient(key, timeout=40).tts(str(cfg["voice_id"]), text)
+        pcm = await client.tts(vid, text)
     except PhoneError as e:
         log.warning("ElevenLabs ovozi yaratilmadi (%s) — Gemini ovoziga o'tamiz", e.code)
         return None
     if not pcm:
         return None
     return polish_pcm(pcm, 24000), 24000
+
+
+async def _eleven_auto_voice(book, client, gender: str) -> str:
+    """Jinsga mos ElevenLabs ovozi (bir marta so'raladi va eslab qolinadi)."""
+    key = f"auto_voice_{'m' if gender == 'm' else 'f'}"
+    vid = str(book.state().get(key) or "")
+    if vid:
+        return vid
+    try:
+        voices = await client.voices(page_size=50)
+    except Exception as e:  # noqa: BLE001
+        log.warning("ElevenLabs ovozlar ro'yxati olinmadi: %s", e)
+        return ""
+    want = "male" if gender == "m" else "female"
+    pick = next((v for v in voices if v.get("gender") == want), None) or (voices[0] if voices else None)
+    if not pick:
+        return ""
+    book.set_state(**{key: pick["voice_id"]})
+    return pick["voice_id"]
 
 
 async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None) -> tuple[bytes, int] | None:
@@ -247,7 +273,8 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     text = speech_text(text)
     if not text:
         return None
-    if db is not None and (got := await _eleven_voice(settings, text, db)):   # 2.12.0
+    gender = VOICES.get(voice, ("f", ""))[0]
+    if db is not None and (got := await _eleven_voice(settings, text, db, gender)):   # 2.12.0, 3.2.0
         return got
     key = settings.gemini_api_key or settings.refresh_gemini_key()
     if not key:

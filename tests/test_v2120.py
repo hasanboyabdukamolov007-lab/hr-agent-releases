@@ -732,8 +732,9 @@ def test_media_uses_eleven_voice_with_fallback(rec, monkeypatch):
     assert run(media._eleven_voice(rec.settings, "Salom", rec.db)) is None          # sozlanmagan
     book.set_secret(api_key=KEY)
     book.save_settings({"voice_id": "v0ice1"})
-    assert run(media._eleven_voice(rec.settings, "Salom", rec.db)) is None          # yoqilmagan
-    book.save_settings({"voice_messages": True})
+    book.save_settings({"eleven_voice": False})
+    assert run(media._eleven_voice(rec.settings, "Salom", rec.db)) is None          # o'chirilgan
+    book.save_settings({"eleven_voice": True})                                     # 3.2.0: sukut bo'yicha yoqiq
     got = run(media._eleven_voice(rec.settings, "Salom", rec.db))
     assert got is not None and got[1] == 24000 and seen == [("v0ice1", "Salom")]
 

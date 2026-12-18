@@ -266,6 +266,7 @@ async function startShell() {
   $("#app").innerHTML = `<div class="shell">
     <aside class="side">
       <div class="brand"><img src="/static/icon.svg" alt=""><div><b>HR-Agent</b><span id="co-name">${esc(S.me.company)}</span></div></div>
+      <div class="ag-switch" id="ag-switch"></div>
       <nav class="nav">${PAGES.filter((p) => p[0] !== "ustoz" || isAdmin()).map(([id, ic, k]) => `<a href="#/${id}" data-page="${id}">${icon(ic)}<span>${t(k)}</span>${id === "approvals" ? '<b class="count hidden" id="appr-count"></b>' : ""}</a>`).join("")}</nav>
       <div class="side-foot">
         <div class="status-line" id="st-ai"><i class="dot"></i><span></span></div>
@@ -284,6 +285,7 @@ async function startShell() {
   $("#help-btn").onclick = showKeys;
   $("#pause-btn").onclick = togglePause;
   renderStatus();
+  loadAgents();
   window.onhashchange = route;
   route();
   stopTimers();
@@ -334,6 +336,108 @@ function route() {
   ({home: pageHome, chat: pageChat, tasks: pageTasks, candidates: pageCandidates, inbox: pageInbox, calls: pageCalls, approvals: pageApprovals, vacancies: pageVacancies, roles: pageRoles, skills: pageSkills, settings: pageSettings, help: pageHelp, ustoz: pageUstoz, contacts: pageContacts})[page]();
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
+
+// ------------------------------------------------------------------ 3.2.0: alohida agentlar
+// Har bir agent — o'z Telegrami, kanallari, bazasi va chati. Tanlangan agent butun panelga tegishli.
+const MOOD_COLOR = {quvnoq: "#f59e0b", samimiy: "#10b981", mehribon: "#ec4899", hazilkash: "#8b5cf6", xotirjam: "#06b6d4",
+  juratli: "#ef4444", hayajonli: "#f97316", jiddiy: "#64748b", rasmiy: "#475569", jahldor: "#dc2626", xafa: "#6366f1", gamgin: "#94a3b8"};
+const AGENT_HUES = [262, 199, 152, 24, 330, 45, 280, 170, 0, 215];
+function agentHue(ws) { let h = 7; for (const ch of String(ws || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return AGENT_HUES[h % AGENT_HUES.length]; }
+function agentInitials(a) {
+  const n = String(a.name || a.role_title || a.company || "A").trim();
+  return n.split(/\s+/).map((w) => w[0] || "").slice(0, 2).join("").toUpperCase() || "A";
+}
+function agentAvatar(a, size = 34) {
+  return `<span class="ag-av${a.gender === "m" ? " m" : ""}" style="--h:${agentHue(a.workspace)};--s:${size}px" aria-hidden="true">${esc(agentInitials(a))}</span>`;
+}
+const agentTitle = (a) => a.name || a.role_title || a.company || a.workspace;
+const curAgent = () => S.agents?.agents?.find((a) => a.workspace === S.agents.active) || null;
+async function loadAgents() {
+  try { S.agents = await api(`/api/agents?lang=${S.lang}`); } catch (e) { S.agents = null; }
+  renderAgentSwitch();
+}
+function renderAgentSwitch() {
+  const box = $("#ag-switch");
+  if (!box) return;
+  const a = curAgent();
+  if (!a) { box.innerHTML = ""; return; }
+  document.documentElement.style.setProperty("--agent-h", agentHue(a.workspace));
+  box.innerHTML = `<button class="ag-cur" id="ag-cur" aria-haspopup="menu" title="${esc(t("ag.switch"))}">${agentAvatar(a)}
+    <span class="grow ag-txt"><b>${esc(agentTitle(a))}</b><small>${esc(a.role_title || t("ag.no_role"))}</small></span>
+    <span class="ag-chev">▾</span></button>`;
+  $("#ag-cur").onclick = openAgentMenu;
+}
+function openAgentMenu() {
+  const d = S.agents;
+  if (!d) return;
+  const rows = d.agents.map((a) => `<button class="ag-row${a.workspace === d.active ? " on" : ""}" data-ws="${esc(a.workspace)}">${agentAvatar(a, 40)}
+      <span class="grow"><b>${esc(agentTitle(a))}</b><small>${esc(a.role_title || "")}${a.home ? ` · ${esc(t("ag.home"))}` : ""}</small>
+      <small class="ag-tg ${a.telegram ? "ok" : ""}">${a.telegram ? `Telegram${a.tg_me?.username ? " · @" + esc(a.tg_me.username) : ""}` : esc(t("ag.tg_none"))}</small></span>
+      ${isAdmin() ? `<span class="btn ghost sm" data-edit="${esc(a.workspace)}" title="${esc(t("ag.edit"))}">${icon("sliders").replace("<svg", '<svg width="15" height="15"')}</span>` : ""}</button>`).join("");
+  const add = isAdmin() && d.agents.length < d.max
+    ? `<button class="btn primary" id="ag-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("ag.new")}</button>` : "";
+  const m = modal(t("ag.title"), `<p class="small faint" style="margin-top:0">${t("ag.lead")}</p><div class="ag-list">${rows}</div>`, add, "ag-modal");
+  $$(".ag-row", m).forEach((b) => b.onclick = async (e) => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) { e.stopPropagation(); return agentForm(d.agents.find((a) => a.workspace === ed.dataset.edit)); }
+    if (b.dataset.ws === d.active) return closeModal();
+    const r = await act(null, () => api(`/api/agents/${encodeURIComponent(b.dataset.ws)}/activate?lang=${S.lang}`, {body: {}}));
+    if (!r) return;
+    S.agents = r; closeModal();
+    toast(t("ag.switched", {name: agentTitle(curAgent() || {})}), "ok");
+    startShell();
+  });
+  $("#ag-new", m)?.addEventListener("click", () => agentForm(null));
+}
+function moodSliders(moods) {
+  return `<div class="mood-grid">${(S.agents?.moods || []).map((k) => {
+    const v = +(moods?.[k] || 0);
+    const neg = (S.agents?.negative || []).includes(k);
+    return `<label class="mood${neg ? " neg" : ""}" style="--c:${MOOD_COLOR[k] || "var(--accent)"}"><span class="mood-h"><b>${t("mood." + k)}</b><output>${v}%</output></span>
+      <input type="range" min="0" max="100" step="5" value="${v}" data-mood="${k}" style="--v:${v}%"></label>`;
+  }).join("")}</div><p class="small faint">${t("ag.mood_hint")}</p>`;
+}
+function agentForm(a) {
+  const d = S.agents;
+  const isNew = !a;
+  const cur = a || {name: "", role: "", gender: "f", moods: {samimiy: 60, xotirjam: 40}};
+  const roles = d.roles.map((r) => `<option value="${esc(r.slug)}"${r.slug === cur.role ? " selected" : ""}>${esc(r.title)}</option>`).join("");
+  const body = `<div class="ag-form">
+    <div class="ag-preview">${agentAvatar({...cur, workspace: cur.workspace || "yangi"}, 64)}</div>
+    <label class="f">${t("ag.f_name")}<input class="input" id="ag-name" maxlength="40" value="${esc(cur.name || "")}" placeholder="${esc(t("ag.f_name_ph"))}"></label>
+    <label class="f">${t("ag.f_role")}<select class="input" id="ag-role">${isNew ? `<option value="">${t("ag.f_role_pick")}</option>` : ""}${roles}</select></label>
+    <div class="f">${t("ag.f_gender")}<div class="seg" id="ag-gender">
+      <button type="button" data-g="f" class="${cur.gender !== "m" ? "on" : ""}">${t("ag.g_f")}</button>
+      <button type="button" data-g="m" class="${cur.gender === "m" ? "on" : ""}">${t("ag.g_m")}</button></div></div>
+    <div class="f">${t("ag.f_moods")}${moodSliders(cur.moods)}</div>
+    ${isNew ? `<p class="small faint">${t("ag.new_hint")}</p>` : ""}</div>`;
+  const del = !isNew && !a.home ? `<button class="btn bad" id="ag-del">${t("ag.delete")}</button><span class="grow"></span>` : "";
+  const m = modal(isNew ? t("ag.new") : t("ag.edit_title", {name: esc(agentTitle(a))}), body,
+    `${del}<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ag-save">${isNew ? t("ag.create") : t("ag.save")}</button>`, "ag-modal");
+  let gender = cur.gender === "m" ? "m" : "f";
+  $$("#ag-gender button", m).forEach((b) => b.onclick = () => { gender = b.dataset.g; $$("#ag-gender button", m).forEach((x) => x.classList.toggle("on", x === b)); });
+  $$("[data-mood]", m).forEach((r) => r.oninput = () => { r.style.setProperty("--v", r.value + "%"); r.closest(".mood").querySelector("output").textContent = r.value + "%"; });
+  $("#ag-save", m).onclick = async (e) => {
+    const moods = {};
+    $$("[data-mood]", m).forEach((r) => { if (+r.value) moods[r.dataset.mood] = +r.value; });
+    const payload = {name: $("#ag-name", m).value.trim(), role: $("#ag-role", m).value, gender, moods};
+    if (isNew && !payload.role) return toast(t("ag.f_role_pick"), "bad");
+    if (!isNew && payload.role === a.role) delete payload.role;
+    const r = await act(e.currentTarget, () => isNew
+      ? api(`/api/agents?lang=${S.lang}`, {body: payload})
+      : api(`/api/agents/${encodeURIComponent(a.workspace)}?lang=${S.lang}`, {method: "PUT", body: payload}));
+    if (!r) return;
+    S.agents = r; closeModal();
+    toast(isNew ? t("ag.created") : t("ag.saved"), "ok");
+    if (isNew) startShell(); else renderAgentSwitch();
+  };
+  $("#ag-del", m)?.addEventListener("click", async () => {
+    if (!await confirmBox(t("ag.delete_q", {name: esc(agentTitle(a))}), t("ag.delete"), true)) return;
+    const r = await act(null, () => api(`/api/agents/${encodeURIComponent(a.workspace)}?lang=${S.lang}`, {method: "DELETE"}));
+    if (!r) return;
+    S.agents = r; toast(t("ag.deleted"), "ok"); startShell();
+  });
+}
 
 // ------------------------------------------------------------------ tugmalar
 // voice va cmd bitta tugmada bo'lishi mumkin (standart — Probel): bosib turish = ovozli xabar, qisqa bosish = buyruq qatori
@@ -3810,7 +3914,7 @@ function phSettingsCard(D, roles) {
           ${s.voice_id ? `<button class="btn ghost sm" id="ph-vplay">▶ ${t("ph.voice_listen")}</button>` : ""}</div></div>
       <label class="f">${t("ph.f_tts_model")}<span class="hint">${t("ph.h_tts_model")}</span><select class="input" id="ph-tts">${D.tts_models.map((m) => opt(m, m, m === s.tts_model)).join("")}</select></label>
       <label class="f">${t("ph.f_greeting_extra")}<span class="hint">${t("ph.h_greeting_extra")}</span><textarea class="input" id="ph-greet" rows="2" maxlength="300">${esc(s.greeting_extra || "")}</textarea></label>
-      <div class="grid2">${["inbound", "outbound", "notify", "voice_messages"].map(tg).join("")}</div>
+      <div class="grid2">${["inbound", "outbound", "notify", "eleven_voice"].map(tg).join("")}</div>
       <div class="grid2">
         <label class="f">${t("ph.f_daily_limit")}<span class="hint">${t("ph.h_daily_limit")}</span><input class="input" id="ph-limit" type="number" min="1" max="200" value="${esc(s.daily_limit)}"></label>
         <label class="f">${t("ph.f_keep_days")}<span class="hint">${t("ph.h_keep_days")}</span><input class="input" id="ph-keep" type="number" min="7" max="365" value="${esc(s.keep_days)}"></label>
@@ -4083,7 +4187,7 @@ async function setEleven(box) {
     <div class="keyrow"><input class="input grow" id="el-key" type="password" autocomplete="off" spellcheck="false" placeholder="${D.key.set ? "••••••••••••••••" : "sk_…"}">
       <button class="btn primary" id="el-save">${t("ph.key_save")}</button>
       <a class="btn" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">${t("ai.get_key")}</a></div>
-    ${D.key.set ? `<label class="row"><span class="switch"><input type="checkbox" id="el-vm" ${s.voice_messages ? "checked" : ""}><span></span></span>${t("ph.f_voice_messages")}</label>
+    ${D.key.set ? `<label class="row"><span class="switch"><input type="checkbox" id="el-vm" ${s.eleven_voice !== false ? "checked" : ""}><span></span></span>${t("ph.f_eleven_voice")}</label>
       <div class="small faint">${t("ph.el_vm_hint", {v: esc(s.voice_name || t("ph.voice_default"))})}</div>` : ""}
     <div class="small"><a href="#/calls">${t("ph.el_more")}</a></div></div>`);
   $("#el-save", box).onclick = async (e) => {
@@ -4093,7 +4197,7 @@ async function setEleven(box) {
   };
   $("#el-vm", box)?.addEventListener("change", async (e) => {
     const on = e.target.checked;
-    const r = await phAct(null, () => api("/api/phone/settings", {method: "PUT", body: {fields: {voice_messages: on}}}), t("common.saved"));
+    const r = await phAct(null, () => api("/api/phone/settings", {method: "PUT", body: {fields: {eleven_voice: on}}}), t("common.saved"));
     if (!r) e.target.checked = !on;
   });
 }
