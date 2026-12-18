@@ -348,7 +348,7 @@ def test_panel_wiring():
 def test_i18n_loads_and_cyrillic_is_generated():
     out = subprocess.run([NODE, "-e", "const {I18N}=require(process.argv[1]);"
                           "console.log(I18N.uz_cyrl['ds.hint']);console.log(I18N.ru['err.ds_no_chat'])",
-                          str(STATIC / "i18n.js")], capture_output=True, text=True, check=True).stdout
+                          str(STATIC / "i18n.js")], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert re.search(r"[А-Яа-яЎўҚқҒғҲҳ]", out.splitlines()[0])
     assert "чата" in out.splitlines()[1]
 
