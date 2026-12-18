@@ -155,6 +155,15 @@ def _close_windows() -> None:
         pass
 
 
+def _allow_downloads(webview) -> None:
+    """3.7.1: pywebview sukut bo'yicha yuklab olishni bekor qiladi (arxiv, Word anketa, eksportlar yuklanmasdi).
+    Yoqilsa, havola bosilganda Windows «Saqlash» oynasi chiqadi."""
+    try:
+        webview.settings["ALLOW_DOWNLOADS"] = True
+    except Exception:  # noqa: BLE001  (eski pywebview'da bu sozlama yo'q)
+        log.warning("pywebview yuklab olishni yoqib bo'lmadi", exc_info=True)
+
+
 def _open_window(url: str) -> bool:
     global _window
     try:
@@ -163,6 +172,7 @@ def _open_window(url: str) -> bool:
         log.warning("pywebview yo'q — panel brauzerda ochiladi")
         return False
     try:
+        _allow_downloads(webview)
         _window = webview.create_window(title(), url, width=1360, height=860, min_size=(1024, 640), text_select=True)
         webview.start(private_mode=False, storage_path=str(get_store().path.parent / "webview"))
         return True

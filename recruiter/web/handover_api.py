@@ -3,12 +3,15 @@
   GET  /api/agents/{ws}/handover          — tayyorlik tekshiruvi (nimasi yetishmaydi)
   POST /api/agents/{ws}/handover          — arxiv yig'ish (o'rnatuvchi + paket + yo'riqnoma)
   GET  /api/handover/file/{name}          — tayyor arxivni yuklab olish
+  POST /api/handover/open/{name}          — arxiv turgan papkani Windows'da ochish (yuklab olish ishlamasa)
   POST /api/auth/import                   — birinchi ishga tushirishda paketni qo'lda ochish (hali hisob yo'q bo'lsa)
 """
 from __future__ import annotations
 
 import asyncio
 import re
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -101,6 +104,19 @@ def register(app, *, current_user, admin_only, runtime_get, store) -> None:
         if not p.is_file():
             raise HTTPException(404, "not_found")
         return FileResponse(p, filename=name, media_type="application/zip")
+
+    @app.post("/api/handover/open/{name}")
+    def handover_open(name: str, user: dict = Depends(admin_only)) -> dict:
+        """Arxivni papkada ko'rsatadi: panel shu kompyuterda ochiq bo'lsa, faylni flesh yoki Telegram'ga sudrab olish mumkin."""
+        if not _NAME_RE.match(name):
+            raise HTTPException(404, "not_found")
+        p = handover.exports_dir() / name
+        if not p.is_file():
+            raise HTTPException(404, "not_found")
+        if sys.platform != "win32":
+            raise HTTPException(501, "not_windows")
+        subprocess.Popen(["explorer", f"/select,{p}"])  # noqa: S603,S607 — faqat eksport papkasidagi fayl
+        return {"ok": True, "path": str(p)}
 
     @app.post("/api/auth/import")
     async def auth_import(request: Request) -> dict:

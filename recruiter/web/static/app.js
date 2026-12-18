@@ -455,7 +455,13 @@ async function handoverForm(ws) {
       const x = await api(`/api/agents/${encodeURIComponent(ws)}/handover`, {body: {data: $("#ho-data", m).checked, keys: $("#ho-keys", m).checked}});
       const mb = (x.size / 1048576).toFixed(1);
       $("#ho-out", m).innerHTML = `<div class="notice ok">${t("ho.done", {mb})}${x.setup ? "" : `<br>${t("ho.no_setup")}`}</div>
-        <a class="btn primary" href="/api/handover/file/${encodeURIComponent(x.file)}" download="${esc(x.file)}">${ic15("dl")} ${esc(x.file)}</a>`;
+        <div class="row wrap"><a class="btn primary" href="/api/handover/file/${encodeURIComponent(x.file)}" download="${esc(x.file)}">${ic15("dl")} ${esc(x.file)}</a>
+        <button type="button" class="btn" id="ho-open">${ic15("inbox")} ${t("ho.open")}</button></div>
+        <p class="small faint" id="ho-path" style="margin:8px 0 0"></p>`;
+      $("#ho-open", m).onclick = async () => {
+        try { const o = await api(`/api/handover/open/${encodeURIComponent(x.file)}`, {method: "POST"}); $("#ho-path", m).textContent = t("ho.opened", {path: o.path}); }
+        catch (err) { toast(errText(err), "bad"); }
+      };
       b.remove();
     } catch (err) { toast(errText(err), "bad"); b.disabled = false; b.innerHTML = `${ic15("dl")} ${t("ho.go")}`; }
   };
@@ -3650,7 +3656,7 @@ async function setScreening(el) {
         ${R.public_url ? "" : `<div class="notice warn small">${t("scr.form_no_public")}</div>`}
         <div class="col"><b>${t("scr.form_sections")}</b><span class="hint small">${t("scr.form_sections_hint")}</span>
           ${(R.anketa_sections || []).map((s) => `<label class="row small"><input type="checkbox" data-fsec="${esc(s.id)}" ${(R.form_sections_off || []).includes(s.id) ? "" : "checked"} ${s.required ? "disabled" : ""}>${esc(s.title)}</label>`).join("")}</div>
-        <div class="row"><a class="btn sm" href="/api/screening/anketa/preview" target="_blank" rel="noopener">${t("scr.form_preview")}</a></div>
+        <div class="row"><button class="btn sm" type="button" id="scr-fprev">${icon("eye").replace("<svg", '<svg width="14" height="14"')} ${t("scr.form_preview")}</button></div>
         <div class="hint small">${t("scr.form_file_fallback")}</div>` : ""}
       ${form}
       <div class="row"><input type="file" id="scr-file" accept=".doc,.docx,.pdf,.rtf,.odt,.txt,.xls,.xlsx,.jpg,.jpeg,.png" class="hidden"><button class="btn sm" type="button" id="scr-fup">${R.form ? t("scr.form_replace") : t("scr.form_upload")}</button></div>
@@ -3681,6 +3687,9 @@ async function setScreening(el) {
     `<div class="actions"><button class="btn primary" id="scr-save">${t("common.save")}</button></div>`;
   bindRows(el);
   $("#scr-fup", el).onclick = () => $("#scr-file", el).click();
+  // 3.7.1: oldindan ko'rish dastur ichida ochiladi. Tashqi brauzerda panelga kirilmagan, shuning uchun «auth» xatosi chiqardi.
+  const fprev = $("#scr-fprev", el);
+  if (fprev) fprev.onclick = () => modal(t("scr.form_preview"), `<iframe class="pv-frame" src="/api/screening/anketa/preview" title="${esc(t("scr.form_preview"))}"></iframe>`, "", "wide");
   $("#scr-file", el).onchange = (e) => {
     const f = e.target.files[0];
     if (!f) return;
