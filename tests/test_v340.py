@@ -132,7 +132,7 @@ def test_design_create_saves_into_output_folder(tmp_path):
     r = run(pc.call_tool("design_create", SPEC))
     assert not r.is_error, r.text
     assert "vizitka-nur-script.cdr" in r.text and "vizitka-nur-script.pdf" in r.text and "jpg: filtr" in r.text
-    assert "mijozga o'zi yuboradi" in r.text
+    assert "Mijozga yuborish" in r.text
     folders = list((tmp_path / "dizayn").iterdir())
     assert len(folders) == 1 and folders[0].name.endswith("vizitka-nur-script")
     r = run(pc.call_tool("design_create", {**SPEC, "app": "photoshop"}))
@@ -201,7 +201,7 @@ def test_computer_connector_end_to_end(rec, tmp_path):  # noqa: F811
 def test_designer_role_mentions_computer(rec):  # noqa: F811
     role = rec.roles.all()["dizayner-yordamchisi"]
     assert any("design_create" in x for x in role.can)
-    assert any("dizayner ko'rmasdan" in x for x in role.cannot)
+    assert any("tasdiqlamasdan" in x for x in role.cannot)
 
 
 # ================================================================== 5. prompt handoff

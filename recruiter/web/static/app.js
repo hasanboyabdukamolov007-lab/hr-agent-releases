@@ -3133,7 +3133,7 @@ async function connectorsTab() {
     <div class="card"><div class="card-h"><h2 class="grow">${t("cn.mine")}</h2><span class="faint small">${D.connectors.length}</span></div>
       <div class="card-b col gap">${D.connectors.map(connRow).join("") || `<div class="empty">${t("cn.none")}</div>`}</div></div>
     <div><h3 class="sk-h">${t("cn.templates")}</h3><div class="vacs roles-grid">${D.templates.map(tplCard).join("")}</div></div>
-    ${recent.calls.filter((c) => c.status !== "pending").length ? `<details class="more card"><summary class="card-b">${t("cn.history")}</summary><div class="card-b cost-rows">${recent.calls.filter((c) => c.status !== "pending").slice(0, 30).map((c) => `<div class="cost-row small"><span class="grow">№${c.id} · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code> · ${esc(skRole(c.role))}</span><span class="badge ${{done: "ok", failed: "bad", denied: "warn", expired: ""}[c.status] || ""}">${t("cn.st_" + c.status)}</span></div>`).join("")}</div></details>` : ""}
+    ${recent.calls.filter((c) => c.status !== "pending").length ? `<details class="more card"><summary class="card-b">${t("cn.history")}</summary><div class="card-b cost-rows">${recent.calls.filter((c) => c.status !== "pending").slice(0, 30).map((c) => `<div class="cost-row small"><span class="grow">№${c.id} · ${esc(c.connector || "—")} · <code>${esc(c.tool)}</code> · ${esc(skRole(c.role))}</span><span class="badge ${{done: "ok", failed: "bad", denied: "warn", expired: ""}[c.status] || ""}">${t("cn.st_" + c.status)}</span>${c.deliver ? `<button class="btn sm" data-ds="${c.id}">${ic15("send")} ${t("ds.open")}</button>` : ""}</div>`).join("")}</div></details>` : ""}
   </div>`;
   $$("[data-add]").forEach((b) => b.onclick = () => connForm(D.templates.find((x) => x.slug === b.dataset.add)));
   $$("[data-call]").forEach((b) => b.onclick = async (e) => {
@@ -3142,6 +3142,8 @@ async function connectorsTab() {
     const r = await act(e.currentTarget, () => api(`/api/connector-calls/${id}/${how}`, {body: {}}));
     if (r) {
       toast(t(how === "approve" ? (r.status === "done" ? "cn.approved" : "cn.approved_fail") : "cn.denied"), r.status === "failed" ? "bad" : "ok");
+      // 3.9.1: tayyor maket — darhol ko'rib, mijozga agentning o'z kanalidan yuborish oynasi
+      if (how === "approve" && r.deliver) { connectorsTab(); designSendModal(r.call_id || +id, r.text || ""); return; }
       // 3.4.0: Kompyuter asboblari natijasi (maket papkasi, fayllar) darhol ko'rinadi
       if (how === "approve" && r.text && /^(design_create|run_script|list_apps|open_file)$/.test(r.tool || "")) {
         modal(t("cn.result"), `<pre class="cn-args">${esc(r.text)}</pre>`, `<button class="btn primary" data-close>${t("common.close")}</button>`);
@@ -3149,6 +3151,7 @@ async function connectorsTab() {
       connectorsTab();
     }
   });
+  $$("[data-ds]").forEach((b) => b.onclick = () => designSendModal(+b.dataset.ds));
   $$(".cn-row").forEach((el) => connRowBind(el, D.connectors.find((c) => String(c.id) === el.dataset.id)));
   if (!S.cnMsg) {
     S.cnMsg = true;
@@ -3163,6 +3166,43 @@ function callRow(c) {
     <pre class="cn-args">${esc(JSON.stringify(c.args, null, 2).slice(0, 2000))}</pre>
     <div class="row"><button class="btn primary sm" data-call="${c.id}:approve">${t("cn.approve")}</button><button class="btn sm" data-call="${c.id}:deny">${t("cn.deny")}</button>
       <span class="hint small faint">${t("cn.pending_hint")}</span></div></div>`;
+}
+// ---- 3.9.1: Tayyor maketni ko'rish va rahbar bosganda agentning o'z kanalidan mijozga yuborish.
+// Agent o'zi hech narsa yubormaydi: fayl faqat shu oynadagi tugma bosilganda, maket so'ralgan suhbatga ketadi.
+const kbSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const dsChannel = (ch) => ch === "telegram" ? "Telegram" : (t("ib.k_" + ch) !== "ib.k_" + ch ? t("ib.k_" + ch) : ch);
+async function designSendModal(id, resultText = "", caption = null) {
+  let d;
+  try { d = await api(`/api/connector-calls/${id}/design?lang=${S.lang}`); }
+  catch (e) { if (e.status !== 401) toast(errText(e), "bad"); return; }
+  const to = d.to, ok = !!(to && to.can_send);
+  const src = (f) => `/api/connector-calls/${id}/design/file?name=${encodeURIComponent(f.name)}`;
+  const who = to ? (to.name || (to.username ? "@" + to.username : "—")) : "";
+  const fileCard = (f) => `<div class="ds-file${f.sent_at ? " sent" : ""}">
+      <a class="ds-prev" href="${src(f)}" target="_blank" rel="noopener" title="${t("ds.open_full")}">${f.kind === "image"
+        ? `<img src="${src(f)}" alt="${esc(f.name)}" loading="lazy">` : `<span class="ds-pdf">${icon("file")}<b>PDF</b></span>`}</a>
+      <div class="ds-meta"><b title="${esc(f.name)}">${esc(f.name)}</b><span class="faint small">${kbSize(f.size)}</span>
+        ${f.sent_at ? `<span class="badge ok">${t("ds.sent_at", {d: esc(fmtTime(f.sent_at))})}</span>` : ""}
+        ${f.too_big ? `<span class="small bad-t">${t("err.ds_too_big")}</span>` : ""}</div>
+      <button class="btn ${f.sent_at ? "" : "primary"} sm" data-send="${esc(f.name)}"${ok && !f.too_big ? "" : " disabled"}>${ic15("send")} ${t(f.sent_at ? "ds.again" : "ds.send")}</button></div>`;
+  const body = `<div class="col gap-lg">
+    ${to ? `<div class="ds-to">${icon("user").replace("<svg", '<svg width="18" height="18"')}<span class="grow">${t("ds.to", {name: `<b>${esc(who)}</b>`})}</span><span class="badge">${esc(dsChannel(to.channel))}</span></div>`
+      : `<div class="notice warn small">${t("err.ds_no_chat")}</div>`}
+    ${to && !ok ? `<div class="notice warn small">${t("err.ds_no_file_channel")}</div>` : ""}
+    ${d.files.length ? `<div class="ds-grid">${d.files.map(fileCard).join("")}</div>` : `<div class="notice small">${t("ds.no_files")}</div>`}
+    ${d.files.length ? `<label class="col"><span class="small">${t("ds.caption")}</span><textarea id="ds-cap" rows="3" maxlength="1000"></textarea></label>
+      <div class="hint small faint">${t("ds.hint")}</div>` : ""}
+    ${resultText ? `<details class="more"><summary class="small">${t("cn.result")}</summary><pre class="cn-args">${esc(resultText)}</pre></details>` : ""}</div>`;
+  const m = modal(t("ds.title"), body, `<button class="btn" data-close>${t("common.close")}</button>`, "wide ds-modal");
+  const cap = $("#ds-cap", m);
+  if (cap) cap.value = caption === null ? d.caption : caption;
+  $$("[data-send]", m).forEach((b) => b.onclick = async (e) => {
+    const name = b.dataset.send, again = !!b.closest(".ds-file.sent"), text = cap ? cap.value : "";
+    if (again && !(await confirmBox(t("ds.again_q", {name: esc(name), to: esc(who)}), t("ds.again")))) { designSendModal(id, resultText, text); return; }
+    const r = await act(again ? null : e.currentTarget, () => api(`/api/connector-calls/${id}/design/send`, {body: {name, caption: text, again}}));
+    if (r) { toast(t("ds.sent_ok", {name: who}), "ok"); designSendModal(id, resultText, text); }
+    else if (again) designSendModal(id, resultText, text);
+  });
 }
 function connRow(c) {
   const st = c.connected ? `<span class="badge ok">${t("cn.connected")}</span>` : `<span class="badge warn">${t("cn.not_connected")}</span>`;
