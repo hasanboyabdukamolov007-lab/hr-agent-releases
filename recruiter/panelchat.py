@@ -123,15 +123,38 @@ async def ask(rec: "Recruiter", uid: int | str, text: str, *, spoke: bool = Fals
     if not text:
         raise ChatError("chat_empty")
     user_msg = _append(rec, uid, {"role": "user", "text": text, "audio": user_audio, "spoke": spoke})
+    before = _prompt_mark(rec)
     reply = await rec.admin.handle(owner_key(uid), text)
+    handoff = _new_prompts(rec, before, owner_key(uid))
     asked = voice or bool(getattr(reply, "voice", False))
     audio, voice_error = None, False
     if owner_wants_voice(rec.cfg.company.voice.owner, asked=asked, spoke=spoke) and not rec.paused:
         audio = await speak(rec, uid, reply.text)
         voice_error = audio is None
     agent_msg = _append(rec, uid, {"role": "agent", "text": reply.text, "files": file_links(rec, reply.files),
-                                   "audio": audio, "voice_error": voice_error})
+                                   "audio": audio, "voice_error": voice_error, "handoff": handoff})
     return {"user": user_msg, "agent": agent_msg}
+
+
+def _prompt_mark(rec: "Recruiter") -> int | None:
+    """3.4.0: Claude/ChatGPT promptlari navbatining oxirgi raqami (javobga «ochish» tugmalarini qo'shish uchun)."""
+    try:
+        from . import claude_bridge
+        return claude_bridge.queue(rec.db).max_id()
+    except Exception:  # noqa: BLE001 — tugmalar qo'shimcha; suhbat buzilmasin
+        log.exception("Panel: prompt navbati o'qilmadi")
+        return None
+
+
+def _new_prompts(rec: "Recruiter", before: int | None, owner: str) -> list[dict]:
+    if before is None:
+        return []
+    try:
+        from . import claude_bridge
+        return [{"id": r["id"], "title": r["title"]} for r in claude_bridge.queue(rec.db).created_since(before, owner)]
+    except Exception:  # noqa: BLE001
+        log.exception("Panel: yangi promptlar o'qilmadi")
+        return []
 
 
 async def ask_voice(rec: "Recruiter", uid: int | str, data: bytes, content_type: str, *, voice: bool = False) -> dict:
@@ -183,6 +206,7 @@ def public(msg: dict) -> dict:
     """Brauzerga beriladigan ko'rinish (ovoz fayli — URL)."""
     out = {k: msg.get(k) for k in ("id", "role", "text", "at", "spoke", "voice_error", "action")}
     out["files"] = msg.get("files") or []
+    out["handoff"] = msg.get("handoff") or []
     out["audio"] = f"/api/chat/audio/{msg['audio']}" if msg.get("audio") else None
     return out
 

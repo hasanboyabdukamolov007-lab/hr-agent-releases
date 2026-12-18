@@ -142,6 +142,14 @@ class Queue:
         sql += " ORDER BY id DESC LIMIT ?"
         return self._rows(sql, [*params, max(1, min(200, int(limit)))])
 
+    def max_id(self) -> int:
+        return int(self._rows("SELECT COALESCE(MAX(id), 0) AS m FROM claude_prompts")[0]["m"])
+
+    def created_since(self, after_id: int, created_by: str) -> list[dict]:
+        """3.4.0: shu suhbatda (after_id dan keyin) shu egasi uchun yozilgan promptlar — panel tugmalari uchun."""
+        return self._rows("SELECT id, title FROM claude_prompts WHERE id>? AND created_by=? ORDER BY id",
+                          (int(after_id), created_by))
+
     def undelivered(self) -> list[dict]:
         return self._rows("SELECT * FROM claude_prompts WHERE status='answered' AND notified_at IS NULL ORDER BY id")
 
@@ -157,9 +165,10 @@ def tool_ask(db, title: str, prompt: str, created_by: str) -> str:
         row = queue(db).add(title, prompt, created_by)
     except BridgeError as e:
         return str(e)
-    return (f"Claude topshirig'i #{row['id']} navbatga qo'yildi: «{row['title']}». Rahbarga ayt: Claude Desktop'da "
-            f"«HR-Agent topshiriqlarini ol» deb yozsin — Claude promptni oladi, bajaradi va javob shu yerga keladi. "
-            "Promptni rahbarga qayta yozib berma (u navbatda).")
+    return (f"Claude topshirig'i #{row['id']} tayyor: «{row['title']}». Rahbarga qisqa ayt: panel chatida shu "
+            "javob ostida «ChatGPT'da ochish» va «Claude'da ochish» tugmalari bor — prompt maydonga yozilgan holda "
+            "ochiladi, faqat Enter bosish qoladi. Claude Desktop ulangan bo'lsa, «HR-Agent topshiriqlarini ol» desa "
+            "ham bo'ladi — javob shu yerga keladi. Promptni rahbarga qayta yozib berma.")
 
 
 def tool_answers(db, task_id: int | None, limit: int = 5) -> str:

@@ -351,7 +351,7 @@ def test_catalog_templates_complete_and_localized():
         for lang in ("uz", "ru", "en"):
             assert t["steps"][lang] and t["price"][lang], (t["slug"], lang)
         assert all(link.startswith("https://") for link in t["links"])
-        if t["url"]:
+        if t["url"] and t["slug"] != "computer":      # 3.4.0: «Kompyuter» — o'rnatilgan mahalliy konnektor
             check_url(t["url"])
     cy = {t["slug"]: t for t in localized("uz_cyrl")}
     assert "Notion" in cy["notion"]["steps"][1] and "қ" in " ".join(cy["notion"]["steps"])

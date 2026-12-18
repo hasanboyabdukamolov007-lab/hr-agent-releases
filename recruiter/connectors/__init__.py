@@ -9,7 +9,8 @@ Xavfsizlik qoidalari (sozlab o'chirib bo'lmaydi):
 - Tasdiq kutayotgan amal 24 soatdan keyin eskiradi va bajarilmaydi.
 - Token/parollar faqat shifrlangan holda saqlanadi va API'dan hech qachon qaytmaydi (faqat oxirgi 4 belgisi).
 - Asbob natijasi AI'ga «ishonchsiz ma'lumot» deb beriladi — uning ichidagi buyruqlarga amal qilinmaydi.
-- Faqat masofaviy https serverlar; kompyuterda dastur ishga tushiradigan (stdio) serverlar yo'q.
+- Faqat masofaviy https serverlar; begona stdio serverlar yo'q. Yagona istisno — o'rnatilgan «Kompyuter»
+  konnektori (3.4.0, local://computer): u faqat HR-Agent'ning o'z kodini ishlatadi, yozish asboblari tasdiqli.
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from ..store import _load_key, seal, unseal
 from . import oauth
 from .catalog import BY_SLUG
 from .mcp import AuthRequired, MCPClient, MCPError, ToolResult, check_url
+from .. import computer as _computer
 
 if TYPE_CHECKING:
     from ..db import DB
@@ -136,6 +138,8 @@ class ConnectorBook:
     def __init__(self, db: "DB", workspace_dir: Path, *, transport: httpx.AsyncBaseTransport | None = None):
         self.db = db
         self.key_path = Path(workspace_dir) / "connectors.key"
+        self.workspace_dir = Path(workspace_dir)
+        self.computer_factory = lambda: _computer.Computer(self.workspace_dir)   # testlarda almashtiriladi
         self.transport = transport               # testlar uchun (httpx.MockTransport)
         self._oauth: dict[str, dict] = {}        # state → kutilayotgan OAuth kirishi
         with db.lock:
@@ -243,6 +247,10 @@ class ConnectorBook:
         name = " ".join(str(name or "").split())[:80] or (BY_SLUG.get(template, {}).get("name") or "")
         if not name:
             raise ConnectorError("name_required")
+        if template == _computer.TEMPLATE:      # 3.4.0: o'rnatilgan mahalliy konnektor — manzil va kirish qat'iy
+            if str(url or "") != _computer.LOCAL_URL or auth != "none":
+                raise ConnectorError("bad_url", _computer.LOCAL_URL)
+            return name, _computer.LOCAL_URL, "none", ""
         try:
             url = check_url(str(url or ""))
         except MCPError as e:
@@ -312,6 +320,9 @@ class ConnectorBook:
 
     async def _session(self, row: dict, fn):
         """Seans ochib fn(client) ni bajaradi; 401 bo'lsa OAuth tokenni bir marta yangilab qayta urinadi."""
+        if row["template"] == _computer.TEMPLATE and row["url"] == _computer.LOCAL_URL:
+            async with self.computer_factory() as c:
+                return await fn(c)
         for attempt in (0, 1):
             headers = await self._auth_headers(row, force_refresh=attempt == 1)
             try:

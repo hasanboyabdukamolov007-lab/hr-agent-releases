@@ -1161,11 +1161,14 @@ async function pageChat() {
     } catch (e) { /* tarmoq uzilishi — keyingi safar */ }
   }, 15000);
 }
+const HANDOFF_TARGETS = [["chatgpt", "ChatGPT"], ["claude", "Claude"], ["gemini", "Gemini"]];
 function drawMode() { $$("#pc-mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === CHAT.mode)); }
 function chatMsg(m) {
   const me = m.role === "user";
   const files = (m.files || []).length ? `<div class="pmsg-files">${m.files.map((f) => `<a class="btn sm" href="${esc(f.url)}">${icon("dl").replace("<svg", '<svg width="14" height="14"')} ${esc(f.name)}</a>`).join("")}</div>` : "";
   const audio = m.audio ? voicePlayer(m.audio, m.id) : "";
+  const ho = (m.handoff || []).map((p) => `<div class="pmsg-ho"><div class="pmsg-ho-t">${ic15("send")}<b>${esc(p.title || "#" + p.id)}</b><span class="faint">${t("chat.ho_hint")}</span></div>
+    <div class="row wrap">${HANDOFF_TARGETS.map(([id, name]) => `<button class="btn sm${id === "chatgpt" ? " primary" : ""}" data-cho="${id}" data-pid="${p.id}">${esc(t("chat.open_in", {name}))}</button>`).join("")}</div></div>`).join("");
   const tools = me ? "" : (m.audio ? "" : `<button class="pmsg-act" data-speak="${m.id}">${icon("speaker")}<span>${t("chat.listen")}</span></button>`) +
     (m.voice_error ? `<span class="pmsg-warn">${t("chat.voice_failed")}</span>` : "");
   return `<div class="pmsg ${me ? "me" : "ai"}" data-id="${m.id}">
@@ -1173,7 +1176,7 @@ function chatMsg(m) {
     <div class="pmsg-b">
       ${me && m.spoke ? `<div class="pmsg-k">${icon("mic")}${t("chat.voice_msg")}</div>` : ""}
       ${me && m.action ? `<div class="pmsg-k">${icon("grid")}${t("act.btn")}</div>` : ""}
-      ${audio}<div class="pmsg-text">${mdLite(m.text)}</div>${files}
+      ${audio}<div class="pmsg-text">${mdLite(m.text)}</div>${files}${ho}
       <div class="pmsg-foot"><span title="${esc(fmtFull(m.at))}">${fmtTime(m.at)}</span>${tools}</div>
     </div></div>`;
 }
@@ -1191,6 +1194,7 @@ function drawChat() {
 function bindChat(root) {
   bindPlayers(root);
   $$("[data-q]", root).forEach((b) => b.onclick = () => chatSend(b.dataset.q));
+  $$("[data-cho]", root).forEach((b) => b.onclick = (e) => handoffOpen(e.currentTarget, `/api/claude-prompts/${b.dataset.pid}/handoff`, b.dataset.cho));
   $$("[data-speak]", root).forEach((b) => b.onclick = async () => {
     const r = await act(b, () => api(`/api/chat/${b.dataset.speak}/speak`, {body: {}}));
     if (!r) return;
@@ -2552,9 +2556,12 @@ function handoffBtns(run) {
   return (S.sk?.handoff || []).map((h) => `<button class="btn sm" data-ho="${esc(h.target)}">${ic15("send")} ${esc(h.name)}</button>`).join("");
 }
 function bindHandoff(root, run) {
-  $$("[data-ho]", root).forEach((b) => b.onclick = async (e) => {
+  $$("[data-ho]", root).forEach((b) => b.onclick = (e) => handoffOpen(e.currentTarget, `/api/skill-runs/${run.id}/handoff`, b.dataset.ho));
+}
+// 3.4.0: umumiy — promptni ChatGPT/Claude'da maydonga yozilgan holda ochadi (Enter'ni foydalanuvchi bosadi)
+async function handoffOpen(btn, path, target) {
     const w = window.open("about:blank", "_blank");   // brauzer bloklamasligi uchun oyna bosish paytida ochiladi
-    const r = await act(e.currentTarget, () => api(`/api/skill-runs/${run.id}/handoff`, {body: {target: b.dataset.ho}}));
+    const r = await act(btn, () => api(path, {body: {target}}));
     if (!r) { if (w) w.close(); return; }
     if (r.copy) {
       let ok = false;
@@ -2563,7 +2570,6 @@ function bindHandoff(root, run) {
       if (!ok) skPromptBox(r.prompt);
     } else toast(t("sk.opened_send", {name: r.name}), "ok");
     if (w) { w.opener = null; w.location.href = r.url; } else window.open(r.url, "_blank", "noopener");
-  });
 }
 function skPromptBox(prompt) {
   const m = modal(t("sk.prompt"), `<textarea class="input" rows="12" readonly id="skp">${esc(prompt)}</textarea>`, `<button class="btn primary" data-close>${t("common.close")}</button>`, "wide");
@@ -2730,7 +2736,14 @@ async function connectorsTab() {
     const [id, how] = b.dataset.call.split(":");
     if (how === "approve" && !(await confirmBox(t("cn.approve_q"), t("cn.approve")))) return;
     const r = await act(e.currentTarget, () => api(`/api/connector-calls/${id}/${how}`, {body: {}}));
-    if (r) { toast(t(how === "approve" ? (r.status === "done" ? "cn.approved" : "cn.approved_fail") : "cn.denied"), r.status === "failed" ? "bad" : "ok"); connectorsTab(); }
+    if (r) {
+      toast(t(how === "approve" ? (r.status === "done" ? "cn.approved" : "cn.approved_fail") : "cn.denied"), r.status === "failed" ? "bad" : "ok");
+      // 3.4.0: Kompyuter asboblari natijasi (maket papkasi, fayllar) darhol ko'rinadi
+      if (how === "approve" && r.text && /^(design_create|run_script|list_apps|open_file)$/.test(r.tool || "")) {
+        modal(t("cn.result"), `<pre class="cn-args">${esc(r.text)}</pre>`, `<button class="btn primary" data-close>${t("common.close")}</button>`);
+      }
+      connectorsTab();
+    }
   });
   $$(".cn-row").forEach((el) => connRowBind(el, D.connectors.find((c) => String(c.id) === el.dataset.id)));
   if (!S.cnMsg) {
