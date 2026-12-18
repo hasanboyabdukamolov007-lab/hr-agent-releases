@@ -2,6 +2,14 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.7.0 — Agentni alohida dastur qilib topshirish
+
+- **«Alohida dastur qilish»**: «Jamoa» menyusida har bir agent yonida yuklab olish belgisi. U agentni boshqa kompyuterga topshirish uchun bitta arxiv yig'adi: HR-Agent o'rnatuvchisi, agent paketi (.hragent) va o'zbek va rus tilidagi yo'riqnoma. Arxivni flesh yoki Telegram orqali berasiz.
+- **Faqat shu agentning paneli**: yangi kompyuterda arxiv ochilib o'rnatuvchi ishga tushirilsa, dastur shu agent bilan ochiladi. Oyna va belgi agent nomida. Rahbar faqat ism, login va parol kiritadi. Panelda faqat shu agent bo'ladi: yangi agent yaratib ham, boshqa agentlarni ko'rib ham, qayta eksport qilib ham bo'lmaydi. Yangi versiyalar odatdagidek o'zi o'rnatiladi.
+- **Nima ko'chadi**: agent sozlamalari, rollar, vakansiyalar, skillar, shaxsiyati va 3D ko'rinishi. Belgilasangiz, nomzodlar bazasi, yozishmalar va fayllar ham. Belgilasangiz, AI va kanal kalitlari ham (umumiy sozlamadagi AI kaliti ham qo'shiladi; yangi kompyuterda qayta shifrlanadi). Telegram akkaunti xavfsizlik uchun hech qachon ko'chmaydi: yangi kompyuterda qayta ulanadi.
+- **Topshirishdan oldin tekshiruv**: oyna «Ustoz»ning bajarilmagan qadamlarini va yangi kompyuterda qayta qilinadigan ishlarni (Telegram'ni ulash, vakansiyalar, onlayn anketa uchun ochiq manzil) ko'rsatadi.
+- **Qo'lda ochish**: o'rnatuvchi paketni topmasa (masalan, arxiv ochilmasdan o'rnatilgan bo'lsa), ro'yxatdan o'tish oynasidagi «Agent paketini ochish» tugmasi bilan paketni tanlash mumkin. Paket faqat hali hisob ochilmagan dasturda ochiladi, mavjud ma'lumotlar ustiga yozilmaydi. Buzuq yoki yangiroq versiyadagi paket qabul qilinmaydi.
+
 ## 3.6.0 — Onlayn anketa: nomzod savollarga sahifada javob beradi
 
 - **Anketa endi havola**: anketa bosqichida agent nomzodga shaxsiy havola beradi (havolani tizim o'zi qo'shadi, AI to'qimaydi). Nomzod telefonida savollarga birma-bir javob beradi: Word yoki qog'oz kerak emas. Savollar sizning ishga olish anketangiz asosida: lavozim, shaxsiy ma'lumot, ma'lumoti, ish joylari, xizmat safarlari, oilasi, qo'shimcha ma'lumot, tillar, kompyuter dasturlari, kompaniya haqida, maosh va ish sharoitlari.

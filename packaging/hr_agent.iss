@@ -49,6 +49,9 @@ Name: "claude"; Description: "Claude Desktop'ga ulash (MCP) / Подключит
 
 [Files]
 Source: "..\dist\HR-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 3.7.0: alohida dastur — o'rnatuvchi yonida agent paketi (.hragent) bo'lsa, ilova birinchi ochilishda uni o'qiydi
+; (recruiter/handover.py: %LOCALAPPDATA%\HR-Agent\import). Paket bo'lmasa (oddiy o'rnatish, yangilanish) — hech narsa.
+Source: "{src}\*.hragent"; DestDir: "{localappdata}\HR-Agent\import"; Flags: external skipifsourcedoesntexist ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\HR-Agent.exe"

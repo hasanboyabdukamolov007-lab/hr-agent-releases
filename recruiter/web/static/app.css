@@ -305,6 +305,7 @@ details.more summary::-webkit-details-marker{display:none}
 .auth{min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(90deg,var(--side) 0 34%,var(--bg) 34%)}
 .auth .card{width:100%;max-width:440px;padding:30px;box-shadow:var(--shadow-lg)}
 .auth h1{font-size:22px;margin:14px 0 4px}
+.auth-imp{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .auth form{display:flex;flex-direction:column;gap:14px;margin-top:20px}
 .langs{display:flex;gap:4px;justify-content:center;margin-top:18px}
 .langs button{border:0;background:none;cursor:pointer;color:var(--text-2);font-weight:500;padding:4px 9px;border-radius:5px}
