@@ -2,6 +2,12 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.8.1 — Panel nomi va logo
+
+- Sozlamalar → Interfeys: panel nomini o'zgartirish va kompaniya logosini (PNG, JPG, WEBP) yuklash.
+- Nom va logo yon panelda, oyna sarlavhasida, brauzer belgisida va kirish oynasida ko'rinadi.
+- Har bir kompaniya (ish maydoni) o'z nomi va logosini saqlaydi.
+
 ## 3.8.0 — Qora oynalar yo'q, berilgan dasturlardan hisobot
 
 - Qora oynalar yo'q: ovozni o'girish (ffmpeg), ochiq manzil (cloudflared) va boshqa yordamchi dasturlar endi

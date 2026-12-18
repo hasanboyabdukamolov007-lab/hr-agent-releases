@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import (__version__, agents, always_on, address, cleanup, configio, gemini, hiring, media, panelchat, planner,
+from .. import (__version__, agents, always_on, address, branding, cleanup, configio, gemini, hiring, media, panelchat, planner,
                providers, reports, screening, updater)
 from ..agent import generate_role
 from ..channels.tunnel import TUNNEL
@@ -65,6 +65,12 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class BrandIn(BaseModel):
+    name: str = ""
+    logo: str | None = None
+    keep_logo: bool = True
 
 
 class MeIn(BaseModel):
@@ -681,7 +687,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         u = store.session_user(request.cookies.get(COOKIE, ""))
         from .. import handover
         lock = handover.locked(store)
+        from .. import branding
         return {"setup": store.user_count() == 0, "user": user_json(u) if u else None, "templates": list_templates(),
+                "brand": branding.get(store, (u or {}).get("workspace") or None),
                 "locked": {k: lock.get(k, "") for k in ("name", "role_title", "company")} if lock else None}
 
     @app.post("/api/auth/register")
@@ -729,7 +737,19 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return {"user": user_json(user), "company": rec.cfg.company.name, "workspace": rec.settings.workspace,
                 "status": agent.status(), "hotkeys": store.get(f"user:{user['id']}", "hotkeys", {}, inherit=False),
                 "vacancies": [{"slug": v.slug, "title": v.title, "status": v.status} for v in rec.cfg.vacancies.values()],
-                "stages": ORDER, "ai_status": rec.llm.status()}
+                "stages": ORDER, "ai_status": rec.llm.status(),
+                "brand": branding.get(store, user.get("workspace") or rec.settings.workspace)}
+
+    @app.post("/api/brand")
+    def save_brand(body: BrandIn, user: dict = Depends(admin_only)) -> dict:
+        """3.8.1: panel nomi va logosi (kompaniya administratori)."""
+        ws = user.get("workspace")
+        if not ws:
+            raise HTTPException(409, "no_workspace")
+        try:
+            return branding.save(store, ws, name=body.name, logo=body.logo, keep_logo=body.keep_logo)
+        except branding.BrandError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.post("/api/me")
     def update_me(body: MeIn, user: dict = Depends(current_user)) -> dict:

@@ -39,6 +39,13 @@ def title() -> str:
     except Exception:  # noqa: BLE001
         lock = {}
     name = str(lock.get("name") or "").strip()
+    try:                                  # 3.8.1: kompaniya o'z panel nomini qo'ygan bo'lsa — oyna shu nomda
+        from .branding import login_name
+        brand = login_name(get_store())
+    except Exception:  # noqa: BLE001
+        brand = ""
+    if brand:
+        return f"{name} — {brand}" if name and name != brand else brand
     return f"{name} — HR-Agent" if name else TITLE
 
 
