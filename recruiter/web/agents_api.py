@@ -1,10 +1,13 @@
 """3.2.0: alohida agentlar API: ro'yxat, yaratish, tanlash, shaxs/kayfiyat, o'chirish."""
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException
+import time
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .. import agents
+from .. import agents, looks
 from ..billing import limits
 from ..config import MOODS, NEGATIVE_MOODS, Persona
 from ..media import VOICES
@@ -20,6 +23,7 @@ class AgentIn(BaseModel):
     role: str = Field("", max_length=60)
     gender: str = "f"
     moods: dict[str, int] = {}
+    look: dict = {}
 
 
 class AgentPatch(BaseModel):
@@ -27,6 +31,7 @@ class AgentPatch(BaseModel):
     role: str | None = Field(None, max_length=60)
     gender: str | None = None
     moods: dict[str, int] | None = None
+    look: dict | None = None
 
 
 def set_main_role(rec, slug: str) -> None:
@@ -40,7 +45,7 @@ def set_main_role(rec, slug: str) -> None:
     save_routing(rec.db, {"default": slug})
 
 
-def apply_persona(cfg, *, name=None, gender=None, moods=None, role_title: str | None = None):
+def apply_persona(cfg, *, name=None, gender=None, moods=None, look=None, role_title: str | None = None):
     p = cfg.company.persona
     data = p.model_dump()
     if name is not None:
@@ -51,6 +56,8 @@ def apply_persona(cfg, *, name=None, gender=None, moods=None, role_title: str | 
             cfg.company.voice.voice = GENDER_VOICE[gender]
     if moods is not None:
         data["moods"] = moods
+    if look is not None:
+        data["look"] = looks.clean(look)
     cfg.company.persona = Persona(**data)
     if role_title:
         cfg.company.agent_role = role_title
@@ -70,7 +77,8 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
             out.append(agents.card(store, ws, home, a.rec) | {"status": a.status()})
         roles = [{"slug": s, "title": r.title(lang), "hr": r.hr} for s, r in builtin().items()]
         return {"active": agents.active(store, user), "agents": out, "max": agents.MAX_AGENTS,
-                "moods": list(MOODS), "negative": list(NEGATIVE_MOODS), "roles": roles}
+                "moods": list(MOODS), "negative": list(NEGATIVE_MOODS), "roles": roles,
+                "looks": looks.catalog()}
 
     def _check(user: dict, ws: str) -> None:
         if ws not in agents.family(store, user.get("workspace") or ""):
@@ -99,7 +107,10 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
             raise _err(e) from e
         a = await runtime_get(ws)
         set_main_role(a.rec, role.slug)
-        save_cfg(a, lambda cfg: apply_persona(cfg, name=name, gender=body.gender, moods=body.moods,
+        look = dict(body.look or {})
+        if look.get("model") == "custom":       # yangi agentda hali fayl yo'q
+            look["model"] = "yadro"
+        save_cfg(a, lambda cfg: apply_persona(cfg, name=name, gender=body.gender, moods=body.moods, look=look,
                                               role_title=None if role.hr else role.title(lang)),
                  f"Yangi agent: {name}")
         agents.set_active(store, user, ws)
@@ -127,7 +138,10 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
             role_title = r.title(lang) if r and not r.hr else None
             if r and r.hr and body.role == HR_SLUG:
                 role_title = "HR bo'limining AI-yordamchisi"
-        save_cfg(a, lambda cfg: apply_persona(cfg, name=body.name, gender=body.gender, moods=body.moods,
+        look = body.look
+        if look is not None and looks.clean(look).get("model") == "custom" and not _model_path(a).is_file():
+            raise HTTPException(400, "no_model")
+        save_cfg(a, lambda cfg: apply_persona(cfg, name=body.name, gender=body.gender, moods=body.moods, look=look,
                                               role_title=role_title), "Agent shaxsi")
         return await _list(user, lang)
 
@@ -142,3 +156,53 @@ def register(app, *, current_user, admin_only, runtime_get, runtime_drop, store,
         except agents.AgentsError as e:
             raise _err(e) from e
         return await _list(user, lang)
+
+    # ---------------------------------------------------------------- 3.5.0: o'z 3D modeli (.glb)
+    @app.get("/api/agents/{ws}/model")
+    async def agents_model_get(ws: str, user: dict = Depends(current_user)):
+        _check(user, ws)
+        path = _model_path(await runtime_get(ws))
+        if not path.is_file():
+            raise HTTPException(404, "no_model")
+        return FileResponse(path, media_type="model/gltf-binary", headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/agents/{ws}/model")
+    async def agents_model_put(ws: str, request: Request, lang: str = "uz", user: dict = Depends(admin_only)) -> dict:
+        _check(user, ws)
+        size = int(request.headers.get("content-length") or 0)
+        if size > looks.MAX_MODEL_BYTES:
+            raise HTTPException(413, "too_big")
+        data = await request.body()
+        err = looks.check_glb(data)
+        if err:
+            raise HTTPException(413 if err == "too_big" else 400, err)
+        a = await runtime_get(ws)
+        path = _model_path(a)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        stamp = int(time.time())
+
+        def _use(cfg):
+            cur = looks.clean(cfg.company.persona.look) or looks.defaults()
+            return apply_persona(cfg, look={**cur, "model": "custom", "custom_v": stamp})
+        save_cfg(a, _use, "Agentning 3D modeli")
+        return await _list(user, lang)
+
+    @app.delete("/api/agents/{ws}/model")
+    async def agents_model_del(ws: str, lang: str = "uz", user: dict = Depends(admin_only)) -> dict:
+        _check(user, ws)
+        a = await runtime_get(ws)
+        _model_path(a).unlink(missing_ok=True)
+        cur = a.rec.cfg.company.persona.look or {}
+        if cur.get("model") == "custom" or cur.get("custom_v"):
+            new = {**cur, "custom_v": 0}
+            if new.get("model") == "custom":
+                new["model"] = "yadro"
+            save_cfg(a, lambda cfg: apply_persona(cfg, look=new), "Agentning 3D modeli o'chirildi")
+        return await _list(user, lang)
+
+
+def _model_path(a):
+    return a.rec.settings.workspace_dir / "avatar" / "model.glb"

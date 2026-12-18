@@ -191,7 +191,11 @@ function modal(title, body, foot = "", cls = "") {
   if (f) setTimeout(() => f.focus(), 30);
   return $(".modal", root);
 }
-function closeModal() { $("#modal-root").innerHTML = ""; }
+function closeModal() {
+  for (const x of MODAL_3D) x.dispose();
+  MODAL_3D.clear();
+  $("#modal-root").innerHTML = "";
+}
 const modalOpen = () => !!$("#modal-root .overlay");
 function confirmBox(text, okLabel, danger = false) {
   return new Promise((res) => {
@@ -362,7 +366,7 @@ function agentInitials(a) {
   return n.split(/\s+/).map((w) => w[0] || "").slice(0, 2).join("").toUpperCase() || "A";
 }
 function agentAvatar(a, size = 34) {
-  return `<span class="ag-av${a.gender === "m" ? " m" : ""}" style="--h:${agentHue(a.workspace)};--s:${size}px" aria-hidden="true">${esc(agentInitials(a))}</span>`;
+  return `<span class="ag-av${a.gender === "m" ? " m" : ""}" data-av="${esc(a.workspace || "")}" style="--h:${agentHue(a.workspace)};--s:${size}px" aria-hidden="true">${esc(agentInitials(a))}</span>`;
 }
 const agentTitle = (a) => a.name || a.role_title || a.company || a.workspace;
 const curAgent = () => S.agents?.agents?.find((a) => a.workspace === S.agents.active) || null;
@@ -380,6 +384,7 @@ function renderAgentSwitch() {
     <span class="grow ag-txt"><b>${esc(agentTitle(a))}</b><small>${esc(a.role_title || t("ag.no_role"))}</small></span>
     <span class="ag-chev">▾</span></button>`;
   $("#ag-cur").onclick = openAgentMenu;
+  hydrateAvatars(box);
 }
 function openAgentMenu() {
   const d = S.agents;
@@ -391,6 +396,7 @@ function openAgentMenu() {
   const add = isAdmin() && d.agents.length < d.max
     ? `<button class="btn primary" id="ag-new">${icon("plus").replace("<svg", '<svg width="15" height="15"')} ${t("ag.new")}</button>` : "";
   const m = modal(t("ag.title"), `<p class="small faint" style="margin-top:0">${t("ag.lead")}</p><div class="ag-list">${rows}</div>`, add, "ag-modal");
+  hydrateAvatars(m);
   $$(".ag-row", m).forEach((b) => b.onclick = async (e) => {
     const ed = e.target.closest("[data-edit]");
     if (ed) { e.stopPropagation(); return agentForm(d.agents.find((a) => a.workspace === ed.dataset.edit)); }
@@ -411,31 +417,85 @@ function moodSliders(moods) {
       <input type="range" min="0" max="100" step="5" value="${v}" data-mood="${k}" style="--v:${v}%"></label>`;
   }).join("")}</div><p class="small faint">${t("ag.mood_hint")}</p>`;
 }
-function agentForm(a) {
+function agentForm(a, tab = "main") {
   const d = S.agents;
   const isNew = !a;
-  const cur = a || {name: "", role: "", gender: "f", moods: {samimiy: 60, xotirjam: 40}};
+  const cur = a || {name: "", role: "", gender: "f", moods: {samimiy: 60, xotirjam: 40}, look: {}};
+  const ws = cur.workspace || "yangi";
+  const hue = agentHue(ws);
   const roles = d.roles.map((r) => `<option value="${esc(r.slug)}"${r.slug === cur.role ? " selected" : ""}>${esc(r.title)}</option>`).join("");
-  const body = `<div class="ag-form">
-    <div class="ag-preview">${agentAvatar({...cur, workspace: cur.workspace || "yangi"}, 64)}</div>
-    <label class="f">${t("ag.f_name")}<input class="input" id="ag-name" maxlength="40" value="${esc(cur.name || "")}" placeholder="${esc(t("ag.f_name_ph"))}"></label>
-    <label class="f">${t("ag.f_role")}<select class="input" id="ag-role">${isNew ? `<option value="">${t("ag.f_role_pick")}</option>` : ""}${roles}</select></label>
-    <div class="f">${t("ag.f_gender")}<div class="seg" id="ag-gender">
-      <button type="button" data-g="f" class="${cur.gender !== "m" ? "on" : ""}">${t("ag.g_f")}</button>
-      <button type="button" data-g="m" class="${cur.gender === "m" ? "on" : ""}">${t("ag.g_m")}</button></div></div>
-    <div class="f">${t("ag.f_moods")}${moodSliders(cur.moods)}</div>
-    ${isNew ? `<p class="small faint">${t("ag.new_hint")}</p>` : ""}</div>`;
+  const body = `<div class="ag-form2">
+    <div class="ag-side">
+      <div class="ag-stage" id="ag-stage">${agentOrb({...cur, workspace: ws})}</div>
+      <p class="small faint ag-drag">${t("a3d.drag")}</p>
+      <div class="ag-side-btns"><button type="button" class="btn sm" id="lk-talk">${ic15("play")} ${t("a3d.try")}</button>
+        <button type="button" class="btn sm" id="lk-rand">${ic15("spark")} ${t("a3d.random")}</button>
+        <button type="button" class="btn sm ghost" id="lk-reset">${ic15("refresh")} ${t("a3d.reset")}</button></div>
+    </div>
+    <div class="ag-main">
+      <div class="ag-tabs" role="tablist"><button type="button" role="tab" data-agt="main">${t("a3d.tab_main")}</button><button type="button" role="tab" data-agt="look">${t("a3d.tab_look")}</button></div>
+      <div class="ag-form" data-agp="main">
+        <label class="f">${t("ag.f_name")}<input class="input" id="ag-name" maxlength="40" value="${esc(cur.name || "")}" placeholder="${esc(t("ag.f_name_ph"))}"></label>
+        <label class="f">${t("ag.f_role")}<select class="input" id="ag-role">${isNew ? `<option value="">${t("ag.f_role_pick")}</option>` : ""}${roles}</select></label>
+        <div class="f">${t("ag.f_gender")}<div class="seg" id="ag-gender">
+          <button type="button" data-g="f" class="${cur.gender !== "m" ? "on" : ""}">${t("ag.g_f")}</button>
+          <button type="button" data-g="m" class="${cur.gender === "m" ? "on" : ""}">${t("ag.g_m")}</button></div></div>
+        <div class="f">${t("ag.f_moods")}${moodSliders(cur.moods)}</div>
+        ${isNew ? `<p class="small faint">${t("ag.new_hint")}</p>` : ""}</div>
+      <div class="lk" data-agp="look" id="lk-box"><p class="small faint">${t("a3d.loading")}</p></div>
+    </div></div>`;
   const del = !isNew && !a.home ? `<button class="btn bad" id="ag-del">${t("ag.delete")}</button><span class="grow"></span>` : "";
   const m = modal(isNew ? t("ag.new") : t("ag.edit_title", {name: esc(agentTitle(a))}), body,
-    `${del}<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ag-save">${isNew ? t("ag.create") : t("ag.save")}</button>`, "ag-modal");
+    `${del}<button class="btn" data-close>${t("common.cancel")}</button><button class="btn primary" id="ag-save">${isNew ? t("ag.create") : t("ag.save")}</button>`, "ag-modal ag-wide");
   let gender = cur.gender === "m" ? "m" : "f";
+  const moodsNow = () => { const o = {}; $$("[data-mood]", m).forEach((r) => { if (+r.value) o[r.dataset.mood] = +r.value; }); return o; };
+  // 3D ko'rinish: ochilgandagi holat «Asliga qaytarish» uchun saqlanadi
+  let look = {...(cur.look || {})}, orig = null, prev = null, M = null, ed = null;
+  const setLook = (L) => { look = L; prev?.setLook(L, moodsNow()); };
+  const showTab = (x) => {
+    $$("[data-agt]", m).forEach((b) => b.setAttribute("aria-selected", b.dataset.agt === x));
+    $$("[data-agp]", m).forEach((p) => { p.hidden = p.dataset.agp !== x; });
+  };
+  $$("[data-agt]", m).forEach((b) => b.onclick = () => showTab(b.dataset.agt));
+  showTab(tab);
+  loadA3D().then((mod) => {
+    if (!m.isConnected) return;
+    M = mod;
+    look = M.normLook(look, hue); orig = {...look, extras: [...look.extras]};
+    const stage = $("#ag-stage", m);
+    if (M.webglOk()) {
+      prev = new M.Agent3D(stage, look, {hue, moods: cur.moods, modelUrl: isNew ? undefined : agentModelUrl(ws, look),
+        still: matchMedia("(prefers-reduced-motion: reduce)").matches, onError: () => {}});
+      if (prev.failed) prev = null; else { MODAL_3D.add(prev); stage.classList.add("on3d"); }
+    }
+    if (!prev) $("#lk-box", m).insertAdjacentHTML("afterbegin", `<p class="small faint">${t("a3d.nogl")}</p>`);
+    ed = lookEditor(M, {ws, isNew, hue, box: $("#lk-box", m), getLook: () => look,
+      setLook: (L) => { if (prev && L.model === "custom") prev.o.modelUrl = agentModelUrl(ws, L); setLook(L); }});
+  }).catch(() => { const b = $("#lk-box", m); if (b) b.innerHTML = `<p class="small faint">${t("a3d.load_fail")}</p>`; });
+  $("#lk-talk", m).onclick = () => {
+    if (!prev) return;
+    const t0 = performance.now();
+    prev.setState("speak");
+    const tick = () => {
+      if (!prev?.alive) return;
+      const k = (performance.now() - t0) / 1000;
+      if (k > 3.2) { prev.setLevel(0); prev.setState("idle"); return; }
+      prev.setLevel(Math.max(0, Math.sin(k * 13) * 0.45 + Math.sin(k * 5.3) * 0.3 + 0.2));
+      requestAnimationFrame(tick);
+    };
+    tick();
+  };
+  $("#lk-rand", m).onclick = () => { if (!M) return; setLook({...M.randomLook(look), custom_v: look.custom_v}); ed?.redraw(); };
+  $("#lk-reset", m).onclick = () => { if (!orig) return; setLook({...orig, extras: [...orig.extras]}); ed?.redraw(); };
   $$("#ag-gender button", m).forEach((b) => b.onclick = () => { gender = b.dataset.g; $$("#ag-gender button", m).forEach((x) => x.classList.toggle("on", x === b)); });
-  $$("[data-mood]", m).forEach((r) => r.oninput = () => { r.style.setProperty("--v", r.value + "%"); r.closest(".mood").querySelector("output").textContent = r.value + "%"; });
+  $$("[data-mood]", m).forEach((r) => r.oninput = () => {
+    r.style.setProperty("--v", r.value + "%"); r.closest(".mood").querySelector("output").textContent = r.value + "%";
+    prev?.setMoods(moodsNow());
+  });
   $("#ag-save", m).onclick = async (e) => {
-    const moods = {};
-    $$("[data-mood]", m).forEach((r) => { if (+r.value) moods[r.dataset.mood] = +r.value; });
-    const payload = {name: $("#ag-name", m).value.trim(), role: $("#ag-role", m).value, gender, moods};
-    if (isNew && !payload.role) return toast(t("ag.f_role_pick"), "bad");
+    const payload = {name: $("#ag-name", m).value.trim(), role: $("#ag-role", m).value, gender, moods: moodsNow()};
+    if (M) payload.look = look;
+    if (isNew && !payload.role) { showTab("main"); return toast(t("ag.f_role_pick"), "bad"); }
     if (!isNew && payload.role === a.role) delete payload.role;
     const r = await act(e.currentTarget, () => isNew
       ? api(`/api/agents?lang=${S.lang}`, {body: payload})
@@ -443,7 +503,7 @@ function agentForm(a) {
     if (!r) return;
     S.agents = r; closeModal();
     toast(isNew ? t("ag.created") : t("ag.saved"), "ok");
-    if (isNew) startShell(); else renderAgentSwitch();
+    if (isNew) startShell(); else { renderAgentSwitch(); if (S.page === "home") route(); }
   };
   $("#ag-del", m)?.addEventListener("click", async () => {
     if (!await confirmBox(t("ag.delete_q", {name: esc(agentTitle(a))}), t("ag.delete"), true)) return;
@@ -453,96 +513,169 @@ function agentForm(a) {
   });
 }
 
-// ------------------------------------------------------------------ 3.3.0: jonli avatar
-// SVG bosh CSS 3D perspektivada aylanadi; yuz qismlari boshdan ko'proq siljiydi (chuqurlik hissi).
-// Og'iz ovoz balandligiga qarab ochiladi, ko'z pirpiraydi, qosh va tabassum kayfiyatdan olinadi.
-function moodFace(moods) {
-  const m = (k) => (+(moods?.[k] || 0)) / 100;
-  const smile = Math.max(-1, Math.min(1, 0.25 + m("quvnoq") * 0.7 + m("hazilkash") * 0.5 + m("mehribon") * 0.4 + m("samimiy") * 0.3
-    - m("xafa") * 0.8 - m("gamgin") * 0.9 - m("jahldor") * 0.6 - m("jiddiy") * 0.3 - m("rasmiy") * 0.2));
-  const brow = Math.max(-1, Math.min(1, m("jahldor") * 1.1 + m("jiddiy") * 0.3 - m("xafa") * 0.8 - m("gamgin") * 0.9 + m("juratli") * 0.2));
-  const lift = m("hayajonli") * 0.8 + m("quvnoq") * 0.3;   // ko'z kattaroq ochiladi
-  return {smile, brow, lift};
-}
-function avatarSvg(a) {
-  const h = agentHue(a.workspace), male = a.gender === "m";
-  const hair = male ? `<path class="av-hair-b" d="M52 92c-2-40 24-62 48-62s52 20 48 62c-6-18-20-30-48-30s-42 12-48 30z"/>`
-    : `<path class="av-hair-b" d="M44 104c-6-50 22-78 56-78s62 28 56 78c4 40-4 66-12 80H56c-8-14-16-40-12-80z"/>`;
-  const fringe = male ? `<path class="av-hair-f" d="M56 86c8-26 28-36 46-34 20 2 36 12 42 34-14-10-30-14-44-12-18 2-32 6-44 12z"/>`
-    : `<path class="av-hair-f" d="M54 96c4-34 24-52 48-52 22 0 40 16 46 50-18-22-34-28-50-26-12 12-26 22-44 28z"/>`;
-  return `<div class="av3d" style="--h:${h}"><div class="av-head" id="av-head">
-    <svg viewBox="0 0 200 230" role="img" aria-label="${esc(agentTitle(a))}">
-      <defs>
-        <radialGradient id="avSkin" cx="42%" cy="38%" r="70%"><stop offset="0" stop-color="hsl(28 70% 84%)"/><stop offset=".65" stop-color="hsl(25 52% 70%)"/><stop offset="1" stop-color="hsl(20 45% 52%)"/></radialGradient>
-        <radialGradient id="avHair" cx="40%" cy="25%" r="80%"><stop offset="0" stop-color="hsl(${h} 30% 34%)"/><stop offset="1" stop-color="hsl(${h} 35% 14%)"/></radialGradient>
-        <linearGradient id="avShirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${h} 80% 58%)"/><stop offset="1" stop-color="hsl(${h} 75% 38%)"/></linearGradient>
-        <radialGradient id="avIris" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="hsl(${h} 70% 55%)"/><stop offset="1" stop-color="hsl(${h} 60% 22%)"/></radialGradient>
-      </defs>
-      <g class="av-back">${hair}</g>
-      <path d="M40 230c4-34 28-48 60-48s56 14 60 48z" fill="url(#avShirt)"/>
-      <path d="M86 160h28v26c-6 6-22 6-28 0z" fill="hsl(22 48% 62%)"/>
-      <g class="av-skull">
-        <ellipse cx="54" cy="122" rx="9" ry="14" fill="hsl(23 50% 64%)"/><ellipse cx="146" cy="122" rx="9" ry="14" fill="hsl(23 50% 64%)"/>
-        <ellipse cx="100" cy="112" rx="47" ry="58" fill="url(#avSkin)"/>
-      </g>
-      <g class="av-face" id="av-face">
-        <ellipse cx="74" cy="138" rx="10" ry="6" fill="hsl(350 80% 70% / .35)"/><ellipse cx="126" cy="138" rx="10" ry="6" fill="hsl(350 80% 70% / .35)"/>
-        <g class="av-eyes" id="av-eyes">
-          <ellipse cx="80" cy="114" rx="9" ry="7" fill="#fff"/><ellipse cx="120" cy="114" rx="9" ry="7" fill="#fff"/>
-          <circle class="av-iris" cx="81" cy="115" r="5" fill="url(#avIris)"/><circle class="av-iris" cx="121" cy="115" r="5" fill="url(#avIris)"/>
-          <circle cx="83" cy="113" r="1.6" fill="#fff"/><circle cx="123" cy="113" r="1.6" fill="#fff"/>
-        </g>
-        <path id="av-brow-l" class="av-brow" d="M70 100 Q80 96 90 100"/><path id="av-brow-r" class="av-brow" d="M110 100 Q120 96 130 100"/>
-        <path d="M100 118 q-5 14 -2 18 q3 2 7 0" fill="none" stroke="hsl(20 40% 48%)" stroke-width="2" stroke-linecap="round"/>
-        <path id="av-mouth" class="av-mouth" d="M86 150 Q100 156 114 150 Q100 156 86 150z"/>
-      </g>
-      <g class="av-front">${fringe}</g>
-    </svg></div><div class="av-shadow"></div><div class="av-ring" id="av-ring"></div></div>`;
-}
-class AvatarRig {
-  constructor(root, a) {
-    this.root = root; this.face = moodFace(a.moods); this.level = 0; this.mouth = 0; this.t0 = performance.now();
-    this.blinkAt = this.t0 + 1500; this.state = "idle"; this.raf = 0;
-    this.head = $("#av-head", root); this.faceG = $("#av-face", root); this.eyes = $("#av-eyes", root);
-    this.mouthP = $("#av-mouth", root); this.bl = $("#av-brow-l", root); this.br = $("#av-brow-r", root);
-    this.front = $(".av-front", root); this.back = $(".av-back", root); this.ring = $("#av-ring", root);
-    this.still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    this.tick = this.tick.bind(this); this.raf = requestAnimationFrame(this.tick);
+// ------------------------------------------------------------------ 3.5.0: 3D agent ko'rinishi
+// Odamga o'xshagan avatar yo'q: har bir agent — tanlanadigan va sozlanadigan 3D personaj (avatar3d.js, three.js oflayn).
+// Modul faqat kerak bo'lganda yuklanadi; WebGL bo'lmasa — bosh harflar yozilgan rangli shar.
+let A3D_P = null;
+function loadA3D() {
+  if (!A3D_P) {
+    const v = (/[?&]v=([^&#]+)/.exec($('script[src*="/static/app.js"]')?.src || "") || [])[1];
+    A3D_P = import(`/static/avatar3d.js${v ? "?v=" + v : ""}`).catch((e) => { A3D_P = null; throw e; });
   }
-  setLevel(v) { this.level = Math.max(0, Math.min(1, v)); }
-  setState(s) { this.state = s; this.root.dataset.state = s; }
-  stop() { cancelAnimationFrame(this.raf); }
-  tick(now) {
-    const t = (now - this.t0) / 1000, f = this.face;
-    const talk = this.state === "speak", listen = this.state === "listen", think = this.state === "think";
-    // bosh harakati: sekin tebranish + gapirganda bosh irg'ash
-    let ry = Math.sin(t * 0.6) * 9 + Math.sin(t * 1.7) * 2, rx = Math.sin(t * 0.9) * 3;
-    if (talk) { rx += this.mouth * 6; ry += Math.sin(t * 3.1) * 3; }
-    if (think) { ry = 14 + Math.sin(t * 0.8) * 3; rx = -6; }
-    if (listen) { ry *= 0.5; rx = 2 + Math.sin(t * 1.2) * 1.5; }
-    if (this.still) { ry = 0; rx = 0; }
-    this.head.style.transform = `rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg)`;
-    const px = ry * 0.55, py = -rx * 0.5;          // yuz old tomonda: ko'proq siljiydi
-    this.faceG.setAttribute("transform", `translate(${px.toFixed(2)} ${py.toFixed(2)})`);
-    this.front.setAttribute("transform", `translate(${(px * 0.7).toFixed(2)} ${(py * 0.7).toFixed(2)})`);
-    this.back.setAttribute("transform", `translate(${(-px * 0.35).toFixed(2)} ${(-py * 0.3).toFixed(2)})`);
-    // pirpirash
-    let open = 1 + f.lift * 0.25;
-    if (now > this.blinkAt) { const k = (now - this.blinkAt) / 140; open = k < 1 ? Math.abs(1 - k * 2) : open; if (k >= 1) this.blinkAt = now + 2200 + Math.random() * 3000; }
-    if (think) open *= 0.8;
-    this.eyes.setAttribute("transform", `translate(0 114) scale(1 ${open.toFixed(3)}) translate(0 -114)`);
-    // qosh: jahl — ichki uchi pastga, xafalik — ichki uchi tepaga
-    const b = f.brow * 5, up = (listen ? -2 : 0) - f.lift * 3;
-    this.bl.setAttribute("d", `M70 ${100 - b * 0.4 + up} Q80 ${96 + up} 90 ${100 + b + up}`);
-    this.br.setAttribute("d", `M110 ${100 + b + up} Q120 ${96 + up} 130 ${100 - b * 0.4 + up}`);
-    // og'iz: ovoz darajasi silliqlanadi
-    const target = talk ? Math.min(1, this.level * 3.2) : 0;
-    this.mouth += (target - this.mouth) * (target > this.mouth ? 0.55 : 0.25);
-    const s = f.smile * 7, o = this.mouth * 16, w = 14 - this.mouth * 3;
-    this.mouthP.setAttribute("d", `M${100 - w} 150 Q100 ${150 + s - o * 0.15} ${100 + w} 150 Q100 ${150 + s + 3 + o} ${100 - w} 150z`);
-    this.ring.style.setProperty("--lv", (talk ? this.mouth : listen ? this.level * 2.5 : 0).toFixed(3));
-    this.raf = requestAnimationFrame(this.tick);
+  return A3D_P;
+}
+const MODAL_3D = new Set();       // modal yopilganda WebGL konteksti bo'shatiladi
+function agentModelUrl(ws, look) {
+  return look?.model === "custom" && look.custom_v ? `/api/agents/${encodeURIComponent(ws)}/model?v=${look.custom_v}` : undefined;
+}
+function hydrateAvatars(root = document) {
+  const spans = $$(".ag-av[data-av]:not([data-done])", root);
+  if (!spans.length) return;
+  spans.forEach((el) => { el.dataset.done = "1"; });
+  loadA3D().then((m) => {
+    if (!m.webglOk()) return;
+    for (const el of spans) {
+      const a = S.agents?.agents?.find((x) => x.workspace === el.dataset.av);
+      if (!a) continue;
+      const size = parseInt(el.style.getPropertyValue("--s"), 10) || 34;
+      m.thumbnail(a.look || {}, {hue: agentHue(a.workspace), moods: a.moods, size: size <= 40 ? 64 : 128, modelUrl: agentModelUrl(a.workspace, a.look)})
+        .then((url) => { if (el.isConnected) { el.innerHTML = `<img src="${url}" alt="">`; el.classList.add("is3d"); } })
+        .catch(() => { /* bosh harflar qoladi */ });
+    }
+  }).catch(() => { /* bosh harflar qoladi */ });
+}
+function agentOrb(a) {
+  return `<div class="a3d-orb" style="--h:${agentHue(a.workspace)}"><span>${esc(agentInitials(a))}</span></div>`;
+}
+// Jonli suhbatdagi agent: holat (tinglash/o'ylash/gapirish) va ovoz balandligi 3D modelga uzatiladi.
+class LiveRig {
+  constructor(el, a) {
+    this.el = el; this.state = "idle"; this.av = null; this.dead = false;
+    el.innerHTML = agentOrb(a);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    loadA3D().then((m) => {
+      if (this.dead || !m.webglOk()) return;
+      const look = a.look || {};
+      const av = new m.Agent3D(el, look, {hue: agentHue(a.workspace), moods: a.moods, still, modelUrl: agentModelUrl(a.workspace, look), onError: () => {}});
+      if (av.failed) return;
+      this.av = av; el.classList.add("on3d"); av.setState(this.state);
+    }).catch(() => { /* shar qoladi */ });
   }
+  setState(s) { this.state = s; this.el.dataset.state = s; this.av?.setState(s); }
+  setLevel(v) { v = Math.max(0, Math.min(1, +v || 0)); this.av?.setLevel(v); this.el.style.setProperty("--lv", v.toFixed(3)); }
+  stop() { this.dead = true; this.av?.dispose(); this.av = null; }
+}
+
+// ---- ko'rinish muharriri (agent oynasidagi «3D ko'rinish» bo'limi)
+const LK_TABS = ["model", "style", "colors", "face", "extras", "motion"];
+const lkCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function lookEditor(m, ctx) {
+  // ctx: {ws, isNew, box, stage, getLook, setLook(look, rebuild), preview()}
+  const C = m.CATALOG, maxMb = S.agents?.looks?.max_model_mb || 25;
+  let tab = "model";
+  const thumbs = (root) => $$("img[data-th]", root).forEach((img) => {
+    const look = JSON.parse(img.dataset.th);
+    m.thumbnail(look, {hue: ctx.hue, size: 64}).then((u) => { if (img.isConnected) img.src = u; }).catch(() => {});
+  });
+  const card = (key, v, look, label, on) => `<button type="button" class="lk-card${on ? " on" : ""}" data-set="${key}" data-v="${v}" aria-pressed="${on}">
+      <img data-th="${esc(JSON.stringify(look))}" alt="" width="64" height="64"><span>${esc(label)}</span></button>`;
+  const chip = (key, v, label, on) => `<button type="button" class="lk-chip${on ? " on" : ""}" data-set="${key}" data-v="${v}" aria-pressed="${on}">${esc(label)}</button>`;
+  const slider = (k, v) => `<label class="lk-sl"><span>${t("a3d.sl_" + k)}<output>${v}</output></span>
+      <input type="range" min="0" max="100" step="1" value="${v}" data-sl="${k}" style="--v:${v}%"></label>`;
+  const pane = () => {
+    const L = ctx.getLook();
+    if (tab === "model") {
+      const cards = C.models.map((x) => card("model", x, {...L, model: x}, t("a3d.m_" + x), L.model === x)).join("");
+      const has = +L.custom_v > 0;
+      const custom = ctx.isNew
+        ? `<div class="lk-card lk-custom off"><span class="lk-up">${ic15("file")}</span><span>${t("a3d.m_custom")}</span><small>${t("a3d.custom_new")}</small></div>`
+        : `<div class="lk-card lk-custom${L.model === "custom" ? " on" : ""}">
+            ${has ? `<button type="button" class="lk-use" data-set="model" data-v="custom">${ic15("file")}<span>${t("a3d.m_custom")}</span></button>` : `<span class="lk-up">${ic15("file")}</span><span>${t("a3d.m_custom")}</span>`}
+            <label class="btn sm">${has ? t("a3d.replace") : t("a3d.upload")}<input type="file" accept=".glb,model/gltf-binary" id="lk-file" hidden></label>
+            ${has ? `<button type="button" class="btn ghost sm" id="lk-rm">${t("a3d.remove")}</button>` : ""}</div>`;
+      return `<div class="lk-grid">${cards}${custom}</div>${ctx.isNew ? "" : `<p class="small faint">${t("a3d.custom_hint", {mb: maxMb})}</p>`}`;
+    }
+    if (tab === "style") return `<div class="lk-grid">${C.styles.map((x) => card("style", x, {...L, style: x, model: L.model === "custom" ? "yadro" : L.model}, t("a3d.s_" + x), L.style === x)).join("")}</div>`;
+    if (tab === "colors") {
+      const pal = m.PALETTES.map((p, i) => {
+        const on = p[0] === L.body && p[1] === L.accent && p[2] === L.glow;
+        return `<button type="button" class="lk-pal${on ? " on" : ""}" data-pal="${i}" aria-pressed="${on}" title="${t("a3d.palette")} ${i + 1}">${p.map((c) => `<i style="background:${c}"></i>`).join("")}</button>`;
+      }).join("");
+      const ci = (k) => `<label class="lk-color"><input type="color" value="${L[k]}" data-color="${k}"><span>${t("a3d.c_" + k)}</span></label>`;
+      return `<div class="lk-h">${t("a3d.palettes")}</div><div class="lk-pals">${pal}</div>
+        <div class="lk-h">${t("a3d.own_colors")}</div><div class="lk-colors">${ci("body")}${ci("accent")}${ci("glow")}</div>`;
+    }
+    if (tab === "face") return `<div class="lk-h">${t("a3d.eyes")}</div><div class="lk-chips">${C.eyes.map((x) => chip("eyes", x, t("a3d.e_" + x), L.eyes === x)).join("")}</div>
+        <div class="lk-h">${t("a3d.mouth")}</div><div class="lk-chips">${C.mouths.map((x) => chip("mouth", x, t("a3d.mo_" + x), L.mouth === x)).join("")}</div>
+        ${slider("eye", L.eye)}`;
+    if (tab === "extras") return `<p class="small faint" style="margin-top:0">${t("a3d.extras_hint", {n: C.maxExtras})}</p>
+        <div class="lk-chips">${C.extras.map((x) => chip("extra", x, t("a3d.x_" + x), L.extras.includes(x))).join("")}</div>`;
+    return `${["size", "round", "shine", "motion", "speed"].map((k) => slider(k, L[k])).join("")}
+        <div class="lk-h">${t("a3d.bg")}</div><div class="lk-chips">${C.backgrounds.map((x) => chip("bg", x, t("a3d.bg_" + x), L.bg === x)).join("")}</div>`;
+  };
+  const presets = m.PRESETS.map((p) => {
+    const look = m.presetLook(p, m.defaultLook(ctx.hue));
+    return `<button type="button" class="lk-pre" data-pre="${p.id}" title="${esc(lkCap(p.id))}"><img data-th="${esc(JSON.stringify(look))}" alt="" width="64" height="64"><span>${esc(lkCap(p.id))}</span></button>`;
+  }).join("");
+  ctx.box.innerHTML = `<div class="lk-h">${t("a3d.presets")}</div><div class="lk-pres">${presets}</div>
+    <div class="lk-tabs" role="tablist">${LK_TABS.map((x) => `<button type="button" role="tab" data-lt="${x}" aria-selected="${x === tab}">${t("a3d.t_" + x)}</button>`).join("")}</div>
+    <div class="lk-pane" id="lk-pane"></div>`;
+  thumbs(ctx.box);
+  const paneEl = $("#lk-pane", ctx.box);
+  const draw = () => { paneEl.innerHTML = pane(); thumbs(paneEl); bind(); };
+  const set = (patch) => { ctx.setLook({...ctx.getLook(), ...patch}); draw(); };
+  const bind = () => {
+    $$("[data-set]", paneEl).forEach((b) => b.onclick = () => {
+      const k = b.dataset.set, v = b.dataset.v;
+      if (k !== "extra") return set({[k]: v});
+      const ex = ctx.getLook().extras.slice(), i = ex.indexOf(v);
+      if (i >= 0) ex.splice(i, 1);
+      else { if (ex.length >= C.maxExtras) return toast(t("a3d.max_extra", {n: C.maxExtras}), "bad"); ex.push(v); }
+      set({extras: ex});
+    });
+    $$("[data-pal]", paneEl).forEach((b) => b.onclick = () => { const [body, accent, glow] = m.PALETTES[+b.dataset.pal]; set({body, accent, glow}); });
+    $$("[data-color]", paneEl).forEach((inp) => {
+      inp.oninput = () => ctx.setLook({...ctx.getLook(), [inp.dataset.color]: inp.value});
+      inp.onchange = () => draw();
+    });
+    $$("[data-sl]", paneEl).forEach((r) => r.oninput = () => {
+      r.style.setProperty("--v", r.value + "%"); r.closest(".lk-sl").querySelector("output").textContent = r.value;
+      ctx.setLook({...ctx.getLook(), [r.dataset.sl]: +r.value});
+    });
+    const file = $("#lk-file", paneEl);
+    if (file) file.onchange = async () => {
+      const f = file.files?.[0]; file.value = "";
+      if (!f) return;
+      if (f.size > maxMb * 1024 * 1024) return toast(t("err.too_big"), "bad");
+      const r = await act(null, () => api(`/api/agents/${encodeURIComponent(ctx.ws)}/model?lang=${S.lang}`, {raw: f, type: "model/gltf-binary"}));
+      if (!r) return;
+      S.agents = r;
+      const saved = r.agents.find((x) => x.workspace === ctx.ws)?.look || {};
+      set({model: "custom", custom_v: +saved.custom_v || Math.floor(Date.now() / 1000)});
+      toast(t("a3d.uploaded"), "ok");
+    };
+    const rm = $("#lk-rm", paneEl);
+    if (rm) rm.onclick = async () => {
+      const r = await act(rm, () => api(`/api/agents/${encodeURIComponent(ctx.ws)}/model?lang=${S.lang}`, {method: "DELETE"}));
+      if (!r) return;
+      S.agents = r;
+      const L = ctx.getLook();
+      set({model: L.model === "custom" ? "yadro" : L.model, custom_v: 0});
+      toast(t("a3d.removed"), "ok");
+    };
+  };
+  $$("[data-lt]", ctx.box).forEach((b) => b.onclick = () => {
+    tab = b.dataset.lt;
+    $$("[data-lt]", ctx.box).forEach((x) => x.setAttribute("aria-selected", x === b));
+    draw();
+  });
+  $$("[data-pre]", ctx.box).forEach((b) => b.onclick = () => {
+    const p = m.PRESETS.find((x) => x.id === b.dataset.pre);
+    const L = ctx.getLook();
+    ctx.setLook({...m.presetLook(p, L), custom_v: L.custom_v}); draw();
+  });
+  draw();
+  return {redraw: draw};
 }
 
 // ------------------------------------------------------------------ 3.3.0: jonli ovozli suhbat
@@ -564,8 +697,9 @@ async function liveOpen() {
   root.setAttribute("role", "dialog"); root.setAttribute("aria-modal", "true"); root.setAttribute("aria-label", t("lv.title"));
   root.innerHTML = `<div class="live-card">
       <div class="live-top"><div><b>${esc(agentTitle(a))}</b><small>${esc(a.role_title || "")}</small></div>
-        <button class="btn ghost sm" id="lv-x" title="${t("lv.end")}">${icon("x")}</button></div>
-      <div class="live-stage">${avatarSvg(a)}</div>
+        <span class="live-top-b">${isAdmin() && S.agents?.agents?.some((x) => x.workspace === a.workspace) ? `<button class="btn ghost sm" id="lv-look" title="${t("a3d.edit")}">${icon("sliders")}</button>` : ""}
+        <button class="btn ghost sm" id="lv-x" title="${t("lv.end")}">${icon("x")}</button></span></div>
+      <div class="live-stage"><div class="a3d-live" id="lv-av"></div></div>
       <div class="live-state" id="lv-state" aria-live="polite"></div>
       <div class="live-lines"><p class="me" id="lv-me"></p><p class="ag" id="lv-ag"></p></div>
       <div class="live-ctl">
@@ -578,11 +712,12 @@ async function liveOpen() {
   const src = ctx.createMediaStreamSource(stream);
   const proc = ctx.createScriptProcessor(2048, 1, 1);
   const outAn = ctx.createAnalyser(); outAn.fftSize = 512;
-  Object.assign(LIVE, {on: true, root, stream, ctx, src, proc, outAn, rig: new AvatarRig($(".av3d", root), a), state: "", rec: false,
+  Object.assign(LIVE, {on: true, root, stream, ctx, src, proc, outAn, rig: new LiveRig($("#lv-av", root), a), state: "", rec: false,
     chunks: [], pre: [], noise: 0.01, voiceMs: 0, silMs: 0, recMs: 0, audio: null, muted: false, busy: false, outBuf: new Uint8Array(256)});
   proc.onaudioprocess = (e) => liveFrame(e.inputBuffer.getChannelData(0), e.inputBuffer.duration * 1000);
   src.connect(proc); proc.connect(ctx.destination);
   $("#lv-x", root).onclick = liveClose; $("#lv-end", root).onclick = liveClose;
+  $("#lv-look", root)?.addEventListener("click", () => { liveClose(); agentForm(a, "look"); });
   $("#lv-mute", root).onclick = (e) => {
     LIVE.muted = !LIVE.muted; e.currentTarget.setAttribute("aria-pressed", LIVE.muted); e.currentTarget.classList.toggle("off", LIVE.muted);
     if (LIVE.muted && LIVE.rec) { LIVE.rec = false; LIVE.chunks = []; }
@@ -702,6 +837,7 @@ function teamStrip() {
   return `<section class="team"><div class="team-h"><h2>${t("tm.title")}</h2><span class="faint small">${t("tm.sub")}</span></div><div class="team-grid">${cards}${add}</div></section>`;
 }
 function bindTeam(root) {
+  hydrateAvatars(root);
   $$(".tm[data-ws]", root).forEach((card) => $$("[data-tm]", card).forEach((b) => b.onclick = async () => {
     const ws = card.dataset.ws;
     if (ws !== S.agents.active) {
@@ -2978,7 +3114,9 @@ async function setProviders(box, pickBox, ai) {
       <td>${money(m.in)}</td><td>${money(m.out)}${m.in != null && !m.confirmed ? ` <span class="badge warn" title="${t("pv.unconfirmed_t")}">${t("pv.unconfirmed")}</span>` : ""}</td></tr>`).join("")}</tbody></table>
     <div class="hint small">${t("pv.per_m", {date: esc(P.checked)})}</div>`;
   const pnote = (p) => { const k = "pv.note_" + p.id; return t(k) === k ? p.note : t(k); };
-  const status = (p) => p.has_key ? `<span class="badge ok">✓ ${t("pv.saved")} ${esc(p.masked)}</span>` : `<span class="badge">${t("pv.no_key")}</span>`;
+  const src = (p) => p.source === "env" ? ` <span class="faint small">${t("pv.src_env", {env: esc(p.env || "")})}</span>`
+    : p.source === "global" ? ` <span class="faint small">${t("pv.src_global")}</span>` : "";
+  const status = (p) => p.has_key ? `<span class="badge ok">✓ ${t("pv.saved")} ${esc(p.masked)}</span>${src(p)}` : `<span class="badge">${t("pv.no_key")}</span>`;
   const row = (p) => `<details class="prov" data-p="${esc(p.id)}"><summary><b>${esc(pname(p))}</b>${guideBtn("ai-" + p.id)}${status(p)}<span class="grow"></span>${p.models.length ? `<span class="small faint">${t("pv.models_n", {n: p.models.length})}</span>` : ""}</summary><div class="prov-b">
     ${pnote(p) ? `<div class="hint">${esc(pnote(p))}</div>` : ""}
     ${p.id === "gemini" ? `<div class="notice">${t("pv.gemini_below")}</div>` : `

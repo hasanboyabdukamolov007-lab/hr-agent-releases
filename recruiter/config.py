@@ -11,6 +11,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+from . import looks as _looks
+
 
 class Salary(BaseModel):
     min: int | None = None
@@ -159,10 +161,12 @@ class Persona(BaseModel):
     name: str = ""
     gender: Literal["f", "m"] = "f"
     moods: dict[str, int] = {}
+    look: dict = {}                 # 3.5.0: 3D ko'rinish (recruiter/looks.py)
 
     @model_validator(mode="after")
     def _clean(self):
         self.name = " ".join(str(self.name or "").split())[:40]
+        self.look = _looks.clean(self.look)
         clean: dict[str, int] = {}
         for k, v in (self.moods or {}).items():
             if k in MOODS:

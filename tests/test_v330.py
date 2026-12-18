@@ -36,7 +36,7 @@ def test_live_respects_pause(monkeypatch):
 
 def test_panel_has_live_avatar_and_grouped_nav():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    for name in ("function liveOpen", "function liveClose", "class AvatarRig", "function avatarSvg", "function moodFace",
+    for name in ("function liveOpen", "function liveClose", "class LiveRig", "function loadA3D",
                  "function teamStrip", "function bindTeam", "const NAV_GROUPS", "function navHtml"):
         assert name in js, name
     assert '"/api/chat/voice?live=1"' in js
@@ -62,11 +62,11 @@ def test_mood_face_math_with_node():
     node = shutil.which("node")
     if not node:
         pytest.skip("node yo'q")
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
-    fn = re.search(r"function moodFace\(moods\) \{.*?\n\}", js, re.S).group(0)
-    out = subprocess.run([node, "-e", fn + ";console.log(JSON.stringify([moodFace({quvnoq:100}),moodFace({jahldor:100}),moodFace({gamgin:100}),moodFace({})]))"],
-                         capture_output=True, text=True, check=True).stdout
+    # 3.5.0: kayfiyat endi 3D agentda (avatar3d.js moodTone) — tabassum, jahl va xafalik
+    probe = ("import {moodTone as f} from %s;" % json.dumps((STATIC / "avatar3d.js").as_uri())
+             + "console.log(JSON.stringify([f({quvnoq:100}),f({jahldor:100}),f({gamgin:100}),f({})]))")
+    out = subprocess.run([node, "--input-type=module", "-e", probe], capture_output=True, text=True, check=True).stdout
     happy, angry, sad, plain = json.loads(out)
     assert happy["smile"] > plain["smile"] > sad["smile"]
-    assert angry["brow"] > 0 > sad["brow"]
-    assert all(-1 <= f["smile"] <= 1 and -1 <= f["brow"] <= 1 for f in (happy, angry, sad, plain))
+    assert angry["anger"] > plain["anger"] == 0 and sad["sad"] > 0 == plain["sad"]
+    assert all(-1 <= f["smile"] <= 1 for f in (happy, angry, sad, plain))
