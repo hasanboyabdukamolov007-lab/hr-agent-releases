@@ -176,6 +176,9 @@ def make_rec(owner_ids=(), incoming_calls="all") -> Recruiter:
     # Bu testlar qo'ng'iroq mexanikasi uchun: nomzod qo'ng'irog'i har qanday bosqichda ko'tariladi
     # (2.4.0 standarti "after_screening" — alohida test_screening.py da)
     rec.cfg.company.screening.incoming_calls = incoming_calls
+    # Audio ko'prigi aniq qiymatlar bilan tekshiriladi: tezlatgich (3.13.0, standart «fast») bu yerda o'chiq;
+    # tezlatilgan yo'l — test_v3130.py da
+    rec.cfg.company.voice.speed = "normal"
     return rec
 
 
@@ -567,14 +570,14 @@ def test_live_config_has_vad_with_silence_from_settings():
     assert vad.silence_duration_ms == 1500 and vad.end_of_speech_sensitivity == types.EndSensitivity.END_SENSITIVITY_LOW
 
 
-def test_live_config_default_silence_is_1000():
+def test_live_config_default_silence_is_700():
     async def main():
         h = Harness()       # ON da live_silence_ms yo'q → standart
         task, s, _live = await accept(h)
         s.end("test")
         assert await asyncio.wait_for(task, 2) == "done"
         return h.configs[0]["realtime_input_config"]["automatic_activity_detection"]["silence_duration_ms"]
-    assert asyncio.run(main()) == 1000
+    assert asyncio.run(main()) == 700
 
 
 def cues(live):
@@ -853,7 +856,7 @@ def test_call_pace_is_brisk():
     h = Harness()
     cand = h.rec.db.create_candidate("telegram", 779, full_name="Ali", stage="new", source="inbound")
     cfg = voicecall.live_config(h.rec, cand, 5)
-    assert cfg["realtime_input_config"]["automatic_activity_detection"]["silence_duration_ms"] == 1000
+    assert cfg["realtime_input_config"]["automatic_activity_detection"]["silence_duration_ms"] == 700
     assert "TEZ VA QISQA GAPIR" in cfg["system_instruction"]
 
 

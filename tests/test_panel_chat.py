@@ -43,7 +43,7 @@ def _setup(monkeypatch, reply=None, tts_ok=True, transcript="bugun nima o'zgardi
         seen["handled"].append((owner, text))
         return reply(text) if callable(reply) else (reply or AdminReply("3 ta yangi nomzod bor."))
 
-    async def fake_tts(_s, text, voice="Kore", _db=None):
+    async def fake_tts(_s, text, voice="Kore", _db=None, speed=None):  # 3.13.0: speed
         seen["spoken"].append(text)
         return (b"\x01\x00" * 2400, 24000) if tts_ok else None
 

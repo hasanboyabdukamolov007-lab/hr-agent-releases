@@ -17,6 +17,17 @@ BASE = "https://api.elevenlabs.io"
 # Agent uchun ovoz modellari: faqat o'zbek tilini qo'llaydiganlari (ElevenLabs «Models» sahifasi, 2026-12-17)
 AGENT_TTS_MODELS = ("eleven_v4_turbo", "eleven_v4", "eleven_v3_conversational")
 VOICE_TTS_MODEL = "eleven_v3"          # ovozli xabarlar (bitta matn → audio) uchun; o'zbek tili bor
+SPEED_RANGE = (0.7, 1.2)               # ElevenLabs voice_settings.speed chegarasi (rasmiy yordam sahifasi)
+
+
+def _with_speed(body: dict, speed: float) -> None:
+    """3.13.0: tezlik 1 dan farq qilsa — voice_settings.speed (chegaradan chiqmaydi)."""
+    try:
+        sp = float(speed)
+    except (TypeError, ValueError):
+        return
+    if abs(sp - 1.0) > 1e-3:
+        body["voice_settings"] = {"speed": round(min(SPEED_RANGE[1], max(SPEED_RANGE[0], sp)), 2)}
 
 
 # 3.10.1: ElevenLabs kalitining ruxsatlari — ichki nom → kalit sahifasidagi qator (rahbar aynan shuni yoqadi)
@@ -193,18 +204,21 @@ class ElevenClient:
                         "preview_url": str(v.get("preview_url") or "")})
         return [v for v in out if v["voice_id"]]
 
-    async def tts(self, voice_id: str, text: str, model_id: str = VOICE_TTS_MODEL, language: str = "") -> bytes:
-        """Matn → 24 kHz 16-bit mono PCM."""
+    async def tts(self, voice_id: str, text: str, model_id: str = VOICE_TTS_MODEL, language: str = "",
+                  speed: float = 1.0) -> bytes:
+        """Matn → 24 kHz 16-bit mono PCM. speed — 3.13.0: gapirish tezligi (ElevenLabs: 0.7–1.2)."""
         body: dict[str, Any] = {"text": text, "model_id": model_id}
         if language:
             body["language_code"] = language
+        _with_speed(body, speed)
         return await self._req("POST", f"/v1/text-to-speech/{voice_id}", json=body,
                                params={"output_format": "pcm_24000"}, raw=True)
 
-    async def tts_stream(self, voice_id: str, text: str, model_id: str = AGENT_TTS_MODELS[0]):
+    async def tts_stream(self, voice_id: str, text: str, model_id: str = AGENT_TTS_MODELS[0], speed: float = 1.0):
         """3.11.0: matn → 24 kHz 16-bit mono PCM bo'laklari, kelishi bilan (jonli qo'ng'iroqda tez javob uchun)."""
         path = f"/v1/text-to-speech/{voice_id}/stream"
-        body = {"text": text, "model_id": model_id}
+        body: dict[str, Any] = {"text": text, "model_id": model_id}
+        _with_speed(body, speed)
         try:
             async with httpx.AsyncClient(base_url=BASE, transport=self.transport,
                                          timeout=httpx.Timeout(self.timeout, connect=10)) as c:

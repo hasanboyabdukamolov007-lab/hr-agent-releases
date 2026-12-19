@@ -605,7 +605,8 @@ class TelegramAgent:
         v = self.rec.cfg.company.voice
         try:
             async with self.client.action(ent, "record-audio"):
-                res = await media.synthesize(self.rec.settings, text, v.voice, self.rec.db)
+                res = await media.synthesize(self.rec.settings, text, v.voice, self.rec.db,
+                                             speed=getattr(v, "speed", None))
                 if res is None:
                     return None
                 pcm, rate = res

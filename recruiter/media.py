@@ -214,7 +214,8 @@ def speech_text(text: str) -> str:
     return t[:MAX_TTS_CHARS]
 
 
-async def _eleven_voice(settings: Settings, text: str, db, gender: str = "f") -> tuple[bytes, int] | None:
+async def _eleven_voice(settings: Settings, text: str, db, gender: str = "f",
+                       speed: float = 1.0) -> tuple[bytes, int] | None:
     """3.2.0: ElevenLabs kaliti ulangan bo'lsa — barcha ovozli javoblar (Telegram, panel, jonli suhbat) shu ovozda.
     Ovoz tanlanmagan bo'lsa, agent jinsiga mos birinchi ovoz avtomatik olinadi. Rahbar Sozlamalar → Qo'ng'iroqlar'da
     o'chirib qo'yishi mumkin. Kalit yoki tarmoq bo'lmasa None (keyin odatdagi Gemini ovozi ishlatiladi)."""
@@ -235,7 +236,7 @@ async def _eleven_voice(settings: Settings, text: str, db, gender: str = "f") ->
         if not vid:
             return None
     try:
-        pcm = await client.tts(vid, text)
+        pcm = await client.tts(vid, text, speed=speed)
     except PhoneError as e:
         log.warning("ElevenLabs ovozi yaratilmadi (%s) — Gemini ovoziga o'tamiz", e.code)
         return None
@@ -281,9 +282,15 @@ def tts_language(text: str) -> str:
     return ""
 
 
-async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None) -> tuple[bytes, int] | None:
+async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None,
+                     speed: str | None = None) -> tuple[bytes, int] | None:
     """Gemini TTS: matn → (PCM 16-bit mono, chastota). Bo'lmasa None (agent matn bilan javob beradi).
-    db — berilsa, Gemini xarajati hisobga yoziladi."""
+    db — berilsa, Gemini xarajati hisobga yoziladi.
+    speed — 3.13.0: «slow» | «normal» | «fast» (None — odatiy, masalan qo'llanma ovozi). ElevenLabs'da API'ning
+    o'zi tezlatadi; Gemini ovozida uzun jimliklar qisqartiriladi va ovoz tembri o'zgarmasdan tezlatiladi."""
+    from . import tempo
+    sp_name = tempo.speed_name(speed) if speed else "normal"
+    sp = tempo.SPEEDS[sp_name]
     import httpx
 
     if owner_paused(db):   # 2.6.5: AI pauzada — ovoz yaratilmaydi
@@ -294,7 +301,7 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     from . import pronounce                       # 3.12.0: nomlarni to'g'ri aytish (faqat ovozda)
     text = pronounce.apply(text, pronounce.items(getattr(settings, "workspace", None)))
     gender = VOICES.get(voice, ("f", ""))[0]
-    if db is not None and (got := await _eleven_voice(settings, text, db, gender)):   # 2.12.0, 3.2.0
+    if db is not None and (got := await _eleven_voice(settings, text, db, gender, sp)):   # 2.12.0, 3.2.0
         return got
     key = settings.gemini_api_key or settings.refresh_gemini_key()
     if not key:
@@ -339,11 +346,15 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
                     for inline in parts:          # javob bir nechta bo'lakda kelishi mumkin
                         chunk, rate = decode_audio(base64.b64decode(inline["data"]), inline.get("mimeType", ""))
                         pcm += chunk
+                    raw_seconds = len(pcm) / 2 / rate
+                    if speed:                     # 3.13.0: gapirish tezligi (Gemini TTS'da parametr yo'q)
+                        pcm = tempo.shorten_pauses(pcm, rate, tempo.MAX_PAUSE_MS[sp_name])
+                        pcm = tempo.stretch(pcm, rate, sp)
                     pcm = polish_pcm(pcm, rate)
                 except Exception as e:  # noqa: BLE001
                     log.warning("TTS %s: audio o'qilmadi (%s)", model, e)
                     continue
-                _record(db, model, "tts", r.json(), len(pcm) / 2 / rate)
+                _record(db, model, "tts", r.json(), raw_seconds)
                 log.info("TTS %s: %.1f s audio, %.1f s (%s)", model, len(pcm) / 2 / rate, time.monotonic() - t0,
                          parts[0].get("mimeType", "") if parts else "")
                 return pcm, rate

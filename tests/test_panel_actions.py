@@ -31,7 +31,7 @@ def _setup(monkeypatch, *, tts_ok=True, tg=True):
         seen["sent"].append((cand["id"], text, voice))
         return (77, tts_ok) if voice else 77
 
-    async def fake_tts(_s, text, voice="Kore", _db=None):
+    async def fake_tts(_s, text, voice="Kore", _db=None, speed=None):  # 3.13.0: speed
         seen["spoken"].append(text)
         return (b"\x01\x00" * 2400, 24000) if tts_ok else None
 

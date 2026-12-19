@@ -739,7 +739,7 @@ def test_media_uses_eleven_voice_with_fallback(rec, monkeypatch):
     book = PhoneBook(rec.db, rec.settings.workspace_dir)
     seen = []
 
-    async def fake_tts(self, voice_id, text, model_id="eleven_v3", language=""):
+    async def fake_tts(self, voice_id, text, model_id="eleven_v3", language="", speed=1.0):  # 3.13.0: speed
         seen.append((voice_id, text))
         return PCM
     monkeypatch.setattr(ElevenClient, "tts", fake_tts)
