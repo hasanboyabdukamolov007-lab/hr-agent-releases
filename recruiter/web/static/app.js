@@ -3681,7 +3681,8 @@ async function setLive(box) {
       <label class="f">${t("live.max")}<span class="hint">${t("live.max_hint")}</span><input class="input" id="lv-max" type="number" min="1" max="60" step="1" value="${esc(L.live_max_minutes)}"></label>
       <label class="f">${t("live.silence")}<span class="hint">${t("live.silence_hint")}</span><input class="input" id="lv-silence" type="number" min="500" max="5000" step="100" value="${esc(L.live_silence_ms)}"></label>
       <label class="f">${t("live.voice")}<span class="hint">${t("live.voice_hint")}</span><select class="input" id="lv-voice">
-        <option value="gemini"${L.live_voice !== "eleven" ? " selected" : ""}>${t("live.voice_gemini")}</option>
+        <option value="auto"${!["gemini", "eleven"].includes(L.live_voice) ? " selected" : ""}>${t("live.voice_auto")}</option>
+        <option value="gemini"${L.live_voice === "gemini" ? " selected" : ""}>${t("live.voice_gemini")}</option>
         <option value="eleven"${L.live_voice === "eleven" ? " selected" : ""}>${t("live.voice_eleven")}</option></select></label></div>
     <div id="lv-voice-note"></div>
     <div class="small">${L.available ? `<span style="color:var(--ok)">✓ ${t("live.ok")}</span>`
@@ -3691,8 +3692,11 @@ async function setLive(box) {
   const voiceNote = () => {
     const el = $("#lv-voice-note", box);
     if (!el) return;
-    el.innerHTML = $("#lv-voice", box).value === "eleven"
-      ? `<div class="notice warn small">${t("live.voice_note")}${L.eleven_key ? "" : `<br>${t("live.voice_no_key")}`}</div>` : "";
+    const v = $("#lv-voice", box).value;
+    const eleven = v === "eleven" || (v === "auto" && L.eleven_key && L.eleven_all);
+    const err = L.voice_error && L.voice_error.error ? `<div class="small bad-t">${t("live.voice_err", {e: esc(L.voice_error.error === "no_key" ? t("live.voice_no_key") : L.voice_error.error), t: esc(fmtTime(L.voice_error.at))})}</div>` : "";
+    el.innerHTML = `<div class="small">${t(eleven ? "live.voice_now_eleven" : "live.voice_now_gemini")}</div>`
+      + (eleven || v === "eleven" ? `<div class="notice warn small">${t("live.voice_note")}${L.eleven_key ? "" : `<br>${t("live.voice_no_key")}`}</div>` : "") + err;
   };
   $("#lv-voice", box).onchange = voiceNote;
   voiceNote();
