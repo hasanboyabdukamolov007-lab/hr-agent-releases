@@ -3624,7 +3624,8 @@ function setVoice(el, st) {
     <div class="voice-grid" id="vg"></div>
     <label class="f">${t("voice.sample")}<div class="row"><input class="input" id="v-text" placeholder="${t("voice.sample_ph")}"><button class="btn" id="v-play">▶ ${t("voice.listen")}</button></div></label>
     <audio id="v-audio" class="hidden"></audio>
-    <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="el-box"></div><div id="live-box"></div>`;
+    <div class="row"><button class="btn primary" id="v-save">${t("common.save")}</button></div>`) + `<div id="pr-box"></div><div id="el-box"></div><div id="live-box"></div>`;
+  setPronounce($("#pr-box", el));
   setEleven($("#el-box", el));
   setLive($("#live-box", el));
   let mode = v.replies, owner = v.owner || "mirror";
@@ -3637,6 +3638,33 @@ function setVoice(el, st) {
   };
   $("#v-play").onclick = (e) => preview(sel, e.currentTarget);
   $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel, owner}}), t("common.saved"));
+  draw();
+}
+
+// 3.12.0: talaffuz ro'yxati — ovozda nomlar qanday aytilishi (yozma xabarlar o'zgarmaydi)
+async function setPronounce(box) {
+  let P;
+  try { P = await api("/api/settings/pronounce"); } catch (e) { if (box.isConnected && e.status !== 401) box.innerHTML = `<div class="notice bad">${esc(errText(e))}</div>`; return; }
+  if (!box.isConnected) return;
+  let rows = P.items.map((x) => ({...x}));
+  const read = () => { rows = $$(".pr-row", box).map((r) => ({w: $(".pr-w", r).value.trim(), s: $(".pr-s", r).value.trim()})); };
+  const draw = () => {
+    const sug = P.suggest.filter((x) => !rows.some((r) => r.w.toLowerCase() === x.w.toLowerCase()));
+    box.innerHTML = cardSec(t("pr.title"), t("pr.sub"), `
+      ${sug.length ? `<div class="small">${t("pr.suggest")} ${sug.map((x, i) => `<button class="btn sm ghost" data-sug="${i}">${esc(x.w)} → ${esc(x.s)}</button>`).join(" ")}</div>` : ""}
+      <div class="col gap">${rows.map((r, i) => `<div class="row pr-row"><input class="input grow pr-w" maxlength="60" value="${esc(r.w)}" placeholder="${esc(t("pr.written"))}" aria-label="${esc(t("pr.written"))}"><span class="faint">→</span><input class="input grow pr-s" maxlength="60" value="${esc(r.s)}" placeholder="${esc(t("pr.said"))}" aria-label="${esc(t("pr.said"))}"><button class="btn sm ghost" data-del="${i}" title="${esc(t("common.delete"))}">✕</button></div>`).join("")}</div>
+      ${rows.length ? "" : `<div class="small faint">${t("pr.empty")}</div>`}
+      <div class="row"><button class="btn" id="pr-add"${rows.length >= P.max ? " disabled" : ""}>+ ${t("pr.add")}</button><button class="btn primary" id="pr-save">${t("common.save")}</button></div>`);
+    $$("[data-sug]", box).forEach((b) => b.onclick = () => { read(); rows.push({...sug[+b.dataset.sug]}); draw(); });
+    $$("[data-del]", box).forEach((b) => b.onclick = () => { read(); rows.splice(+b.dataset.del, 1); draw(); });
+    $("#pr-add", box).onclick = () => { read(); rows.push({w: "", s: ""}); draw(); $$(".pr-w", box).pop()?.focus(); };
+    $("#pr-save", box).onclick = async (e) => {
+      read();
+      const items = rows.filter((r) => r.w && r.s);
+      const r = await act(e.currentTarget, () => api("/api/settings/pronounce", {body: {items}}), t("common.saved"));
+      if (r) { P = r; rows = r.items.map((x) => ({...x})); draw(); }
+    };
+  };
   draw();
 }
 

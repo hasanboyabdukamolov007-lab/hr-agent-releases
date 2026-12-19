@@ -557,6 +557,8 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
             decls.append(RESCHEDULE_DECL)
             if is_first_contact(cand):
                 instr += OUTBOUND_FIRST_CONTACT
+    from . import pronounce                       # 3.12.0: nomlarni to'g'ri aytish
+    instr += pronounce.hint(pronounce.items(rec.settings.workspace))
     tools = [{"function_declarations": decls}]
     return {
         "response_modalities": ["AUDIO"],
@@ -595,8 +597,11 @@ def default_speaker_factory(rec, session: "CallSession") -> ElevenSpeaker | None
     async def voice() -> str:
         return str(cfg.get("voice_id") or "") or await _eleven_auto_voice(book, client, gender)
 
+    from . import pronounce
+    words = pronounce.items(rec.settings.workspace)
+
     def stream(voice_id: str, text: str):
-        return client.tts_stream(voice_id, text, model)
+        return client.tts_stream(voice_id, pronounce.apply(text, words), model)
 
     return ElevenSpeaker(session, stream, voice, notify=rec.notify)
 

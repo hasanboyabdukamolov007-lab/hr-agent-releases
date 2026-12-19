@@ -256,6 +256,15 @@ class LiveIn(BaseModel):
     live_voice: Literal["gemini", "eleven"] | None = None     # 3.11.0
 
 
+class PronounceItem(BaseModel):
+    w: str = Field(max_length=60)
+    s: str = Field(max_length=60)
+
+
+class PronounceIn(BaseModel):
+    items: list[PronounceItem] = Field(default_factory=list, max_length=50)
+
+
 class UpdateSettingsIn(BaseModel):
     auto_update: bool
 
@@ -1917,6 +1926,25 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if res["restarted"]:
             await rt.restart(ws)
         return res
+
+    # ------------------------------------------------------------------ 3.12.0: talaffuz ro'yxati
+    def _pronounce_json(agent: Agent) -> dict:
+        from .. import branding, pronounce
+        its = pronounce.items(agent.workspace)
+        c = agent.rec.cfg
+        names = [c.company.name, c.company.persona.name, branding.get(store, agent.workspace).get("name", "")]
+        return {"items": its, "suggest": pronounce.suggest(names, its), "max": pronounce.MAX_ITEMS}
+
+    @app.get("/api/settings/pronounce")
+    def settings_pronounce_get(agent: Agent = Depends(agent_of)) -> dict:
+        return _pronounce_json(agent)
+
+    @app.post("/api/settings/pronounce")
+    def settings_pronounce(body: PronounceIn, agent: Agent = Depends(agent_of)) -> dict:
+        from .. import pronounce
+        its = pronounce.clean([x.model_dump() for x in body.items])
+        store.set(agent.workspace, pronounce.KEY, its or None)
+        return _pronounce_json(agent)
 
     @app.post("/api/voice/preview")
     async def voice_preview(body: PreviewIn, agent: Agent = Depends(agent_of)) -> dict:

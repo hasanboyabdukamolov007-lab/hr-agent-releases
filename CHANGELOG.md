@@ -2,6 +2,12 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.12.0 — Ovozda nomlarni to'g'ri aytish
+
+- Sozlamalar → Ovoz → «Talaffuz»: har agent uchun «yozilishi → aytilishi» ro'yxati (masalan Rocket → Roket). Faqat ovozga ta'sir qiladi: Gemini ovozi, ElevenLabs ovozi, jonli Telegram qo'ng'iroqlari va telefon agenti. Yozma xabarlar o'zgarmaydi.
+- Yangi agentda ro'yxat bo'sh; kompaniya, agent yoki panel nomida noto'g'ri o'qilishi mumkin bo'lgan so'z bo'lsa (c, w, x, qu), panel bir bosishda qo'shiladigan taklif ko'rsatadi.
+- Gemini ovozi o'zbekcha va ruscha matnda til ko'rsatmasini oladi; model uni qabul qilmasa, ko'rsatmasiz o'qiydi.
+
 ## 3.11.0 — Telegram qo'ng'iroqlarida ElevenLabs ovozi
 
 - Sozlamalar → Ovoz → Jonli qo'ng'iroqlar'da «Qo'ng'iroqdagi ovoz» tanlovi: «Gemini Live ovozi» (standart, avvalgidek) yoki «ElevenLabs ovozi».
