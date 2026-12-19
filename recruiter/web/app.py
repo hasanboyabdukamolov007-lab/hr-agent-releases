@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from .. import (__version__, agents, always_on, address, instance, branding, cleanup, configio, gemini, hiring, media, panelchat, planner,
                providers, reports, screening, updater)
@@ -252,6 +253,7 @@ class LiveIn(BaseModel):
     live_model: str | None = Field(default=None, max_length=80)
     live_max_minutes: int | None = None
     live_silence_ms: int | None = None
+    live_voice: Literal["gemini", "eleven"] | None = None     # 3.11.0
 
 
 class UpdateSettingsIn(BaseModel):
@@ -1869,16 +1871,23 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                                                                       owner=owner)), "ovoz")
         return {"ok": True}
 
-    def _live_json(ws: str) -> dict:
+    def _live_json(ws: str, rec=None) -> dict:
         from .. import voicecall
         ok = voicecall.available()
+        eleven_key = False
+        if rec is not None:
+            try:
+                from ..phone.book import PhoneBook
+                eleven_key = bool(PhoneBook(rec.db, rec.settings.workspace_dir).api_key())
+            except Exception:  # noqa: BLE001
+                eleven_key = False
         return {**live_settings(ws), "default_model": DEFAULT_LIVE_MODEL, "available": ok,
-                "reason": "" if ok else (voicecall._DEPS_ERROR or "")}
+                "reason": "" if ok else (voicecall._DEPS_ERROR or ""), "eleven_key": eleven_key}
 
     @app.get("/api/settings/live")
     def settings_live_get(agent: Agent = Depends(agent_of)) -> dict:
         """Jonli Telegram qo'ng'iroqlari (Gemini Live): sozlamalar + kutubxonalar mavjudligi."""
-        return _live_json(agent.workspace)
+        return _live_json(agent.workspace, agent.rec)
 
     @app.post("/api/settings/live")
     async def settings_live(body: LiveIn, agent: Agent = Depends(agent_of)) -> dict:
@@ -1900,7 +1909,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             store.set(ws, "live_max_minutes", body.live_max_minutes)
         if body.live_silence_ms is not None:
             store.set(ws, "live_silence_ms", body.live_silence_ms)
-        res = _live_json(ws)
+        if body.live_voice is not None:
+            store.set(ws, "live_voice", "eleven" if body.live_voice == "eleven" else None)
+        res = _live_json(ws, agent.rec)
         # PyTgCalls faqat TelegramAgent.start() da ishga tushadi — yoqish/o'chirishda agent qayta ulanadi
         res["restarted"] = res["live_calls"] != was
         if res["restarted"]:

@@ -98,6 +98,17 @@ def _detail(r: httpx.Response) -> str:
     return " ".join(str(msg).split())[:200]
 
 
+def _raise_for(r: httpx.Response, method: str, path: str) -> None:
+    if r.status_code in (401, 403):
+        perm = _missing_perm(r)
+        if perm is not None:      # kalit to'g'ri, faqat ruxsat yoqilmagan — «kalit noto'g'ri» demaymiz
+            raise PhoneError("no_permission", perm_label(perm or _path_perm(method, path)))
+    if r.status_code >= 400:
+        code = {401: "bad_key", 403: "no_permission", 404: "not_found", 409: "conflict", 422: "invalid",
+                429: "rate_limited"}.get(r.status_code, "server" if r.status_code >= 500 else "failed")
+        raise PhoneError(code, _detail(r))
+
+
 class ElevenClient:
     def __init__(self, api_key: str, transport: httpx.AsyncBaseTransport | None = None, timeout: float = 30):
         if not api_key:
@@ -114,14 +125,7 @@ class ElevenClient:
                 r = await c.request(method, path, json=json, params=params, headers={"xi-api-key": self.api_key})
         except httpx.HTTPError as e:
             raise PhoneError("network", type(e).__name__) from e
-        if r.status_code in (401, 403):
-            perm = _missing_perm(r)
-            if perm is not None:      # kalit to'g'ri, faqat ruxsat yoqilmagan — «kalit noto'g'ri» demaymiz
-                raise PhoneError("no_permission", perm_label(perm or _path_perm(method, path)))
-        if r.status_code >= 400:
-            code = {401: "bad_key", 403: "no_permission", 404: "not_found", 409: "conflict", 422: "invalid",
-                    429: "rate_limited"}.get(r.status_code, "server" if r.status_code >= 500 else "failed")
-            raise PhoneError(code, _detail(r))
+        _raise_for(r, method, path)
         if raw:
             return r.content
         if not r.content:
@@ -196,6 +200,24 @@ class ElevenClient:
             body["language_code"] = language
         return await self._req("POST", f"/v1/text-to-speech/{voice_id}", json=body,
                                params={"output_format": "pcm_24000"}, raw=True)
+
+    async def tts_stream(self, voice_id: str, text: str, model_id: str = AGENT_TTS_MODELS[0]):
+        """3.11.0: matn → 24 kHz 16-bit mono PCM bo'laklari, kelishi bilan (jonli qo'ng'iroqda tez javob uchun)."""
+        path = f"/v1/text-to-speech/{voice_id}/stream"
+        body = {"text": text, "model_id": model_id}
+        try:
+            async with httpx.AsyncClient(base_url=BASE, transport=self.transport,
+                                         timeout=httpx.Timeout(self.timeout, connect=10)) as c:
+                async with c.stream("POST", path, json=body, params={"output_format": "pcm_24000"},
+                                    headers={"xi-api-key": self.api_key}) as r:
+                    if r.status_code >= 400:
+                        await r.aread()
+                        _raise_for(r, "POST", path)
+                    async for chunk in r.aiter_bytes():
+                        if chunk:
+                            yield chunk
+        except httpx.HTTPError as e:
+            raise PhoneError("network", type(e).__name__) from e
 
     # ------------------------------------------------------------------ agent
     async def create_agent(self, payload: dict) -> str:

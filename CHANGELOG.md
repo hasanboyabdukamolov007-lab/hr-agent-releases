@@ -2,6 +2,14 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.11.0 — Telegram qo'ng'iroqlarida ElevenLabs ovozi
+
+- Sozlamalar → Ovoz → Jonli qo'ng'iroqlar'da «Qo'ng'iroqdagi ovoz» tanlovi: «Gemini Live ovozi» (standart, avvalgidek) yoki «ElevenLabs ovozi».
+- ElevenLabs ovozida Gemini Live avvalgidek tinglaydi, tushunadi va buyruqlarni bajaradi; javob matni gap-gap bo'lib ElevenLabs'ga oqim bilan yuboriladi va «Qo'ng'iroqlar» sahifasida tanlangan ovozda eshittiriladi.
+- Suhbatdosh gapni bo'lsa, aytilmagan gaplar tashlanadi; aks-sadoga qarshi himoya, pauza, vaqt chegarasi va suhbat yozuvi avvalgidek ishlaydi.
+- ElevenLabs qo'ng'iroq paytida ishlamay qolsa, agent Gemini ovozida davom etadi va rahbarga sababi bilan xabar boradi. Kalit kiritilmagan bo'lsa, qo'ng'iroqlar Gemini ovozida bo'ladi.
+- Panelda ogohlantirish: har javobdan oldin 1–2 soniya ko'proq kutish va ElevenLabs kreditlari sarfi.
+
 ## 3.10.1 — ElevenLabs ruxsatlari aniq ko'rsatiladi
 
 - ElevenLabs kalitida biror ruxsat yoqilmagan bo'lsa, panel endi «kalit noto'g'ri» demaydi, qaysi ruxsat yetishmasligini aytadi (masalan «Voices — Read») va uni qayerda yoqishni yozadi.
