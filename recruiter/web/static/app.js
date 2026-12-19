@@ -3651,16 +3651,29 @@ async function setLive(box) {
     <label class="row"><span class="switch"><input type="checkbox" id="lv-on" ${L.live_calls ? "checked" : ""}><span></span></span>${t("live.enable")}</label>
     <div class="grid2"><label class="f">${t("live.model")}<span class="hint">${t("live.model_hint")}</span><input class="input" id="lv-model" value="${esc(model)}" placeholder="${esc(L.default_model)}" maxlength="80" spellcheck="false" autocomplete="off"></label>
       <label class="f">${t("live.max")}<span class="hint">${t("live.max_hint")}</span><input class="input" id="lv-max" type="number" min="1" max="60" step="1" value="${esc(L.live_max_minutes)}"></label>
-      <label class="f">${t("live.silence")}<span class="hint">${t("live.silence_hint")}</span><input class="input" id="lv-silence" type="number" min="500" max="5000" step="100" value="${esc(L.live_silence_ms)}"></label></div>
+      <label class="f">${t("live.silence")}<span class="hint">${t("live.silence_hint")}</span><input class="input" id="lv-silence" type="number" min="500" max="5000" step="100" value="${esc(L.live_silence_ms)}"></label>
+      <label class="f">${t("live.voice")}<span class="hint">${t("live.voice_hint")}</span><select class="input" id="lv-voice">
+        <option value="gemini"${L.live_voice !== "eleven" ? " selected" : ""}>${t("live.voice_gemini")}</option>
+        <option value="eleven"${L.live_voice === "eleven" ? " selected" : ""}>${t("live.voice_eleven")}</option></select></label></div>
+    <div id="lv-voice-note"></div>
     <div class="small">${L.available ? `<span style="color:var(--ok)">✓ ${t("live.ok")}</span>`
       : `<span style="color:var(--bad)">✗ ${t("live.missing")}</span>${L.reason ? ` <span class="faint">· ${esc(L.reason)}</span>` : ""}`}</div>
     <div class="row"><button class="btn primary" id="lv-save">${t("common.save")}</button></div>`);
+  // 3.11.0: ElevenLabs ovozi — tezlik va narx haqida ogohlantirish, kalit bo'lmasa — Gemini ovozi ishlatiladi
+  const voiceNote = () => {
+    const el = $("#lv-voice-note", box);
+    if (!el) return;
+    el.innerHTML = $("#lv-voice", box).value === "eleven"
+      ? `<div class="notice warn small">${t("live.voice_note")}${L.eleven_key ? "" : `<br>${t("live.voice_no_key")}`}</div>` : "";
+  };
+  $("#lv-voice", box).onchange = voiceNote;
+  voiceNote();
   $("#lv-save", box).onclick = async (e) => {
     const max = Math.round(+$("#lv-max", box).value);
     if (!(max >= 1 && max <= 60)) { toast(t("live.max_bad"), "bad"); return $("#lv-max", box).focus(); }
     const silence = Math.round(+$("#lv-silence", box).value);
     if (!(silence >= 500 && silence <= 5000)) { toast(t("live.silence_bad"), "bad"); return $("#lv-silence", box).focus(); }
-    const body = {live_calls: $("#lv-on", box).checked, live_model: $("#lv-model", box).value.trim() || L.default_model, live_max_minutes: max, live_silence_ms: silence};
+    const body = {live_calls: $("#lv-on", box).checked, live_model: $("#lv-model", box).value.trim() || L.default_model, live_max_minutes: max, live_silence_ms: silence, live_voice: $("#lv-voice", box).value};
     const r = await act(e.currentTarget, () => api("/api/settings/live", {body}), t("common.saved"));
     if (!r) return;
     if (r.restarted) toast(t("live.restarted"), "ok");

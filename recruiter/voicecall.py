@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -576,6 +577,30 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
     }
 
 
+def default_speaker_factory(rec, session: "CallSession") -> ElevenSpeaker | None:
+    """ElevenLabs kaliti (Qo'ng'iroqlar sahifasidagi) va tanlangan ovoz bilan; kalit bo'lmasa None (Gemini ovozi)."""
+    from .media import VOICES, _eleven_auto_voice
+    from .phone.book import PhoneBook
+    from .phone.eleven import AGENT_TTS_MODELS, ElevenClient
+    book = PhoneBook(rec.db, rec.settings.workspace_dir)
+    key = book.api_key()
+    if not key:
+        log.info("Qo'ng'iroq: ElevenLabs kaliti yo'q — Gemini ovozi ishlatiladi")
+        return None
+    cfg = book.settings()
+    client = ElevenClient(key, timeout=20)
+    model = cfg.get("tts_model") if cfg.get("tts_model") in AGENT_TTS_MODELS else AGENT_TTS_MODELS[0]
+    gender = VOICES.get(rec.cfg.company.voice.voice, ("f", ""))[0]
+
+    async def voice() -> str:
+        return str(cfg.get("voice_id") or "") or await _eleven_auto_voice(book, client, gender)
+
+    def stream(voice_id: str, text: str):
+        return client.tts_stream(voice_id, text, model)
+
+    return ElevenSpeaker(session, stream, voice, notify=rec.notify)
+
+
 def default_live_factory(rec, model: str, config: dict):
     """→ async context manager (Gemini Live sessiyasi)."""
     deps = load_deps()
@@ -584,6 +609,150 @@ def default_live_factory(rec, model: str, config: dict):
         raise RuntimeError("Gemini API kaliti yo'q")
     client = deps.genai.Client(api_key=key, http_options={"api_version": "v1beta"})
     return client.aio.live.connect(model=model, config=config)
+
+
+# ============================================================ ElevenLabs ovozi (3.11.0)
+SENTENCE_END = re.compile(r'[.!?…]+["»”)]*\s+')
+TTS_FIRST_MIN = 25          # birinchi bo'lak: shuncha belgidan keyin vergulda ham bo'linadi (tezroq boshlanadi)
+TTS_MAX_CHARS = 180         # nuqta kelmasa ham shuncha belgida bo'linadi
+
+
+class ElevenSpeaker:
+    """Gemini Live tinglaydi, tushunadi va javobni yaratadi; uning ovozi o'rniga javob matni (output transcription)
+    gap-gap bo'lib ElevenLabs'ga yuboriladi va oqim bo'lib suhbatdoshga eshittiriladi.
+    Gemini ovozi shu navbat uchun zaxirada turadi: ElevenLabs ishlamay qolsa, qo'ng'iroq Gemini ovozida davom etadi."""
+
+    def __init__(self, session: "CallSession", stream: Callable, voice: Callable, notify: Callable | None = None):
+        self.s = session
+        self.stream = stream                 # async gen (voice_id, text) → 24 kHz PCM bo'laklari
+        self.voice = voice                   # async () → voice_id ("" — ovoz yo'q)
+        self.notify = notify                 # async (text) — rahbarga xabar
+        self.voice_id = ""
+        self.buf = ""                        # navbatning hali aytilmagan matni
+        self.q: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+        self.gen = 0                         # barge-in da oshadi — eski gaplar tashlanadi
+        self.busy = False
+        self.failed = False
+        self.error = ""
+        self.turn_audio: list[bytes] = []    # joriy navbatning Gemini ovozi (zaxira)
+        self._new_turn = True
+        self._carry = b""
+        self.spoken = 0                      # ElevenLabs aytgan gaplar soni (tashxis)
+
+    # ---- Gemini xabarlari
+    def on_audio(self, pcm: bytes) -> None:
+        if self.failed:
+            self.s.queue_audio(pcm)
+            return
+        if self._new_turn:
+            self.turn_audio.clear()
+            self._new_turn = False
+        self.turn_audio.append(pcm)
+
+    def on_text(self, text: str | None) -> None:
+        if self.failed or not text:
+            return
+        self.buf += text
+        self._cut(final=False)
+
+    def on_turn_complete(self) -> None:
+        if not self.failed:
+            self._cut(final=True)
+        self._new_turn = True
+
+    def interrupt(self) -> None:
+        self.gen += 1
+        self.buf = ""
+        self._carry = b""
+        self.turn_audio.clear()
+        while not self.q.empty():
+            self.q.get_nowait()
+
+    def pending(self) -> bool:
+        return not self.failed and (self.busy or not self.q.empty() or bool(self.buf.strip()))
+
+    def _cut(self, final: bool) -> None:
+        while True:
+            m = SENTENCE_END.search(self.buf)
+            if m:
+                cut = m.end()
+            elif len(self.buf) >= TTS_MAX_CHARS:
+                cut = self.buf.rfind(" ", 0, TTS_MAX_CHARS) + 1 or TTS_MAX_CHARS
+            elif self.spoken == 0 and self.q.empty() and not self.busy and len(self.buf) >= TTS_FIRST_MIN \
+                    and (i := self.buf.rfind(", ")) >= TTS_FIRST_MIN // 2:
+                cut = i + 2                  # suhbat boshida birinchi bo'lakni tezroq aytamiz
+            else:
+                break
+            part, self.buf = self.buf[:cut].strip(), self.buf[cut:]
+            if part:
+                self.q.put_nowait((self.gen, part))
+        if final and self.buf.strip():
+            self.q.put_nowait((self.gen, self.buf.strip()))
+            self.buf = ""
+
+    # ---- ovoz
+    def _play(self, chunk: bytes) -> None:
+        data = self._carry + chunk
+        n = len(data) // 2 * 2
+        self._carry = data[n:]
+        if n:
+            self.s.queue_audio(data[:n])
+
+    async def run(self) -> None:
+        """Qo'ng'iroq oxirigacha ishlaydi (ElevenLabs ishlamay qolsa ham tugamaydi — aks holda qo'ng'iroq uzilardi)."""
+        await self._speak()
+        await asyncio.Event().wait()
+
+    async def _speak(self) -> None:
+        try:
+            self.voice_id = await self.voice()
+        except Exception as e:  # noqa: BLE001
+            await self.fail(e)
+            return
+        if not self.voice_id:
+            await self.fail(RuntimeError("ElevenLabs ovozi topilmadi"))
+            return
+        while not self.failed:
+            gen, text = await self.q.get()
+            if gen != self.gen:
+                continue
+            self.busy = True
+            try:
+                async for chunk in self.stream(self.voice_id, text):
+                    if gen != self.gen:
+                        break                # suhbatdosh gapni bo'ldi
+                    self._play(chunk)
+                self.spoken += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if gen == self.gen:
+                    await self.fail(e)
+            finally:
+                self.busy = False
+
+    async def fail(self, e: Exception) -> None:
+        """ElevenLabs ishlamadi — qolgan qismi Gemini ovozida: joriy navbatning Gemini audiosi darhol eshittiriladi."""
+        if self.failed:
+            return
+        self.failed = True
+        self.error = (f"{getattr(e, 'code', '')}: {getattr(e, 'detail', '')}".strip(": ")
+                      if hasattr(e, "code") else f"{type(e).__name__}: {e}")[:200]
+        log.warning("Qo'ng'iroq: ElevenLabs ovozi ishlamadi (%s) — Gemini ovoziga o'tildi", self.error)
+        self.buf = ""
+        while not self.q.empty():
+            self.q.get_nowait()
+        if not self.s.out:
+            for pcm in self.turn_audio:
+                self.s.queue_audio(pcm)
+        self.turn_audio.clear()
+        if self.notify is not None:
+            try:
+                await self.notify(f"⚠️ Qo'ng'iroqda ({self.s.who}) ElevenLabs ovozi ishlamadi, agent Gemini ovozida "
+                                  f"davom etdi. Sabab: {self.error or 'noma`lum'}. Sozlamalar → Ovoz → ElevenLabs "
+                                  "kalitini va uning ruxsatlarini (Text to Speech) tekshiring.")
+            except Exception:  # noqa: BLE001
+                log.warning("Rahbarga xabar yuborilmadi", exc_info=True)
 
 
 # ============================================================ qo'ng'iroq
@@ -624,6 +793,7 @@ class CallSession:
         self._turn_complete = False          # oxirgi audiodan keyin turn_complete keldimi
         self._last_audio = time.monotonic()  # Geminidan oxirgi audio kelgan payt
         self._out_prev: int | None = None    # oldingi chiqish bo'lagining oxirgi namunasi (resample uchun)
+        self.tts: ElevenSpeaker | None = None  # 3.11.0: ElevenLabs ovozi (None — Gemini o'z ovozida gapiradi)
 
     @property
     def who(self) -> str:
@@ -678,21 +848,32 @@ class CallSession:
 
     def handle_message(self, m) -> None:
         data = getattr(m, "data", None)
+        tts = self.tts
         if data:
-            self.queue_audio(data)
+            if tts is not None:
+                self._last_audio = time.monotonic()
+                tts.on_audio(data)          # ElevenLabs gapiradi; Gemini ovozi faqat zaxirada
+            else:
+                self.queue_audio(data)
             self._turn_complete = False
             self._heard.set()      # model javob beryapti — salomlashish signali kerak emas
         sc = getattr(m, "server_content", None)
         if sc is not None:
             if getattr(sc, "interrupted", False):
                 self.flush()
-            if getattr(sc, "turn_complete", False):
-                self._turn_complete = True
+                if tts is not None:
+                    tts.interrupt()
             it, ot = getattr(sc, "input_transcription", None), getattr(sc, "output_transcription", None)
             if getattr(it, "text", None):
                 self._heard.set()
             self.note("candidate", getattr(it, "text", None))
             self.note("agent", getattr(ot, "text", None))
+            if tts is not None:
+                tts.on_text(getattr(ot, "text", None))
+            if getattr(sc, "turn_complete", False):
+                self._turn_complete = True
+                if tts is not None:
+                    tts.on_turn_complete()
         um = getattr(m, "usage_metadata", None)
         if um is not None:
             self.usage["in"] += getattr(um, "prompt_token_count", 0) or 0
@@ -757,7 +938,7 @@ class CallSession:
         nic = self.mgr.deps.NotInCallError
         while not self.ended.is_set():
             frame = self.out.popleft() if self.out else None
-            if frame is None and self._end_after_drain and (
+            if frame is None and self._end_after_drain and not (self.tts and self.tts.pending()) and (
                     self._turn_complete or time.monotonic() - self._last_audio >= END_QUIET_S):
                 # end_call / go_away: navbat bo'sh VA model gapini tugatgan (turn_complete yoki 1 s jimlik)
                 await asyncio.sleep(0.5)
@@ -909,6 +1090,8 @@ class CallSession:
                 try:
                     tasks += [asyncio.create_task(c) for c in
                               (self._sender(live), self._receiver(live), self._pacer(), self._timer(live))]
+                    if self.tts is not None:
+                        tasks.append(asyncio.create_task(self.tts.run()))
                     tasks.append(asyncio.create_task(self._opening(live) if self.purpose is None
                                                      else asyncio.sleep(0)))
                     opening = tasks[-1]
@@ -1007,8 +1190,10 @@ class CallManager:
 
     def __init__(self, rec, client, *, deps: Deps | None = None, live_factory: Callable | None = None,
                  settings_reader: Callable[[], dict] | None = None, get_user: Callable | None = None,
-                 resolver: Callable | None = None, sender: Callable | None = None):
+                 resolver: Callable | None = None, sender: Callable | None = None,
+                 speaker_factory: Callable | None = None):
         self.rec, self.client = rec, client
+        self.speaker_factory = speaker_factory or default_speaker_factory   # 3.11.0: ElevenLabs ovozi
         self.deps = deps
         self.live_factory = live_factory or default_live_factory
         self.settings_reader = settings_reader or (lambda: live_settings(rec.settings.workspace))
@@ -1019,6 +1204,16 @@ class CallManager:
         self.active: CallSession | None = None
         self._tasks: set[asyncio.Task] = set()
         self._stopping = False
+
+    def attach_speaker(self, session: "CallSession", conf: dict) -> None:
+        """3.11.0: sozlamada «ElevenLabs ovozi» tanlangan va kalit bo'lsa — qo'ng'iroq shu ovozda."""
+        if conf.get("live_voice") != "eleven":
+            return
+        try:
+            session.tts = self.speaker_factory(self.rec, session)
+        except Exception:  # noqa: BLE001
+            log.warning("Qo'ng'iroq: ElevenLabs ovozi ulanmadi — Gemini ovozi ishlatiladi", exc_info=True)
+            session.tts = None
 
     @property
     def busy(self) -> bool:
@@ -1058,6 +1253,7 @@ class CallManager:
                               conf["live_model"], int(conf["live_max_minutes"]),
                               int(conf.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS))
         session.owner, session.purpose = bool(owner), purpose or ""
+        self.attach_speaker(session, conf)
         self.active = session
         try:
             await session.run()
@@ -1287,6 +1483,7 @@ class CallManager:
             return "busy"
         session = CallSession(self, chat_id, {"id": None}, conf["live_model"], int(conf["live_max_minutes"]),
                               int(conf.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS))
+        self.attach_speaker(session, conf)
         self.active = session          # nomzodni topish paytida ham band hisoblanadi
         try:
             user = await self.get_user(chat_id)

@@ -178,6 +178,7 @@ class Settings:
     live_model: str = DEFAULT_LIVE_MODEL
     live_max_minutes: int = DEFAULT_LIVE_MAX_MINUTES
     live_silence_ms: int = DEFAULT_LIVE_SILENCE_MS
+    live_voice: str = "gemini"        # 3.11.0: jonli qo'ng'iroqdagi ovoz — gemini | eleven
     daily_budget_usd: float = 0.0             # kunlik AI xarajati chegarasi (USD, taxminiy); 0 — chegara yo'q
     max_task_usd: float = 0.0                 # 3.0: bitta vazifa (so'rov yoki vositali ish) chegarasi; 0 — yo'q
     base_urls: dict = field(default_factory=dict)   # 3.0: "custom" (o'z serveringiz) kabi provayder manzillari
@@ -310,7 +311,7 @@ def live_settings(workspace: str) -> dict:
     try:
         store = get_store()
         raw = {k: store.get(workspace, k) for k in ("live_calls", "live_model", "live_max_minutes",
-                                                       "live_silence_ms")}
+                                                       "live_silence_ms", "live_voice")}
         if not store.get(workspace, LIVE_SILENCE_MIGRATED):
             # Eski standart (2000 ms) panelda saqlanib qolgan bo'lsa — bir marta yangi, tezroq standartga o'tkazamiz.
             # Foydalanuvchi keyin o'zi 2000 ni tanlasa — u saqlanadi (belgi qo'yilgan).
@@ -327,7 +328,9 @@ def live_settings(workspace: str) -> dict:
     return {"live_calls": on is True or str(on).strip().lower() in ("1", "true", "yes", "on"),
             "live_model": str(raw.get("live_model") or _env("GEMINI_LIVE_MODEL") or DEFAULT_LIVE_MODEL),
             "live_max_minutes": _minutes(raw.get("live_max_minutes") or DEFAULT_LIVE_MAX_MINUTES),
-            "live_silence_ms": _silence_ms(raw.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS)}
+            "live_silence_ms": _silence_ms(raw.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS),
+            # 3.11.0: qo'ng'iroqdagi ovoz — "gemini" (Gemini Live o'z ovozi) yoki "eleven" (ElevenLabs ovozi)
+            "live_voice": "eleven" if raw.get("live_voice") == "eleven" else "gemini"}
 
 
 def missing_key_message() -> str:
