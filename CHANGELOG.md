@@ -2,6 +2,14 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.13.0 — Agent tezroq va tabiiyroq gapiradi (ElevenLabs'siz ham)
+
+- Sozlamalar → Ovoz → «Gapirish tezligi»: Sekin / Odatiy / Tez (standart — Tez). Ovozli javoblar, paneldagi jonli suhbat va Telegram qo'ng'iroqlariga ta'sir qiladi. Namunani tanlangan tezlikda tinglab ko'rish mumkin.
+- Gemini ovozida tezlik parametri yo'q, shuning uchun tayyor ovoz dasturning o'zida tezlatiladi (Tez — 1.15×, Sekin — 0.9×). Ovoz tembri o'zgarmaydi. Ovozli javoblardagi uzun jimliklar ham qisqartiriladi.
+- ElevenLabs ovozida tezlikni ElevenLabs'ning o'zi qiladi (voice_settings.speed).
+- Telegram qo'ng'irog'i: javobdan oldingi pauzaning standarti 1000 → 700 ms (saqlangan 1000 bir marta 700 ga o'tadi, o'zingiz tanlagan boshqa qiymat o'zgarmaydi). Ulangandan keyin agent 1.2 s kutib salomlashadi (avval 2 s). Qo'ng'iroq ko'rsatmasidagi yozishma 40 xabardan 16 xabar va 3000 belgigacha qisqartirildi. ElevenLabs ovozida har javobning birinchi gapi tezroq boshlanadi (avval faqat qo'ng'iroqning eng birinchi javobida).
+- «Sekin» tanlansa, qo'ng'iroqdagi «tez gapir» ko'rsatmasi bekor qilinadi.
+
 ## 3.12.1 — Telegram qo'ng'irog'ida ElevenLabs ovozi o'z-o'zidan
 
 - 3.11.0 da qo'ng'iroq ovozi alohida tanlanmaguncha Gemini ovozida qolardi, «Barcha ovozli javoblar ElevenLabs ovozida» yoqilgan bo'lsa ham. Endi «Qo'ng'iroqdagi ovoz»ning standarti «Avtomatik»: kalit bor va shu tugma yoqilgan bo'lsa, qo'ng'iroqlar ham ElevenLabs ovozida bo'ladi. «Gemini Live ovozi» yoki «ElevenLabs ovozi»ni aniq tanlash ham mumkin.

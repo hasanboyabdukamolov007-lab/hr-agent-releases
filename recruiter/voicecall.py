@@ -35,7 +35,12 @@ GOODBYE_BEFORE_S = 30      # vaqt chegarasidan shuncha oldin xayrlashish so'rala
 END_QUIET_S = 1.0          # end_call dan keyin: turn_complete kelmasa, shuncha vaqt yangi audio bo'lmasa — tugatiladi
 STOP_GRACE_S = 3.0         # agent to'xtaganda qo'ng'iroq o'zi yopilib, matni saqlanishi uchun kutish
 NO_CALL_STAGES = ("rejected",)  # bu bosqichdagi odamning qo'ng'irog'i ko'tarilmaydi
-OPENING_WAIT_S = 2.0       # ulangach avval tinglaymiz; suhbatdosh shuncha vaqt jim tursa — agent o'zi salomlashadi
+OPENING_WAIT_S = 1.2       # ulangach avval tinglaymiz; suhbatdosh shuncha vaqt jim tursa — agent o'zi salomlashadi
+CALL_HISTORY_MSGS = 16     # 3.13.0: qo'ng'iroq promptiga yozishmaning shuncha oxirgi xabari (avval 40)
+CALL_HISTORY_CHARS = 3000  # ... va ko'pi bilan shuncha belgi (uzun prompt Gemini Live javobini sekinlatadi)
+SLOW_PACE = """
+- GAPIRISH TEZLIGI (yuqoridagi "tez gapir" qoidasidan ustun): shoshilmasdan, aniq va ravon gapir.
+"""
 ECHO_HOLD_S = 0.4          # agent ovozi tugagach shuncha vaqt suhbatdosh audiosi Geminiga yuborilmaydi (aks-sado)
 PREFIX_PADDING_MS = 300    # Gemini VAD: nutq boshlanishidan oldingi saqlanadigan audio
 RING_TIMEOUT_S = 40        # chiquvchi qo'ng'iroq: shuncha vaqt javob bo'lmasa — no_answer
@@ -366,6 +371,22 @@ def contacted_before(rec, cand: dict | None) -> bool:
         return False
 
 
+def call_history(hist: list[dict]) -> str:
+    """3.13.0: yozishmaning oxirgi qismi — ko'pi bilan CALL_HISTORY_MSGS xabar va CALL_HISTORY_CHARS belgi."""
+    who = {"user": "Nomzod", "assistant": "Kompaniya"}
+    lines: list[str] = []
+    total = 0
+    for m in reversed(hist[-CALL_HISTORY_MSGS:]):
+        line = f"{who.get(m['role'], m['role'])}: {' '.join(str(m.get('content') or '').split())}"
+        if total + len(line) > CALL_HISTORY_CHARS:
+            if not lines:
+                lines.append(line[:CALL_HISTORY_CHARS])
+            break
+        lines.append(line)
+        total += len(line) + 1
+    return "\n".join(reversed(lines))
+
+
 def system_instruction(rec, cand: dict, minutes: int, known: bool | None = None) -> str:
     """Matnli suhbatdagi interviewer prompti + nomzod holati + yozishma + qo'ng'iroq uslubi."""
     iv = rec.interviewer
@@ -379,9 +400,7 @@ def system_instruction(rec, cand: dict, minutes: int, known: bool | None = None)
     except Exception:  # noqa: BLE001
         hist = []
     if hist:
-        who = {"user": "Nomzod", "assistant": "Kompaniya"}
-        lines = [f"{who.get(m['role'], m['role'])}: {m['content']}" for m in hist[-40:]]
-        parts.append("[Shu nomzod bilan avvalgi yozishma]\n" + "\n".join(lines))
+        parts.append("[Shu nomzod bilan avvalgi yozishma]\n" + call_history(hist))
     if known is None:
         known = contacted_before(rec, cand)
     intro = (INTRO_KNOWN if known else INTRO_FIRST).format(company=rec.cfg.company.name)
@@ -559,6 +578,9 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
                 instr += OUTBOUND_FIRST_CONTACT
     from . import pronounce                       # 3.12.0: nomlarni to'g'ri aytish
     instr += pronounce.hint(pronounce.items(rec.settings.workspace))
+    from . import tempo                           # 3.13.0: «sekin» tanlansa — tez gapirish qoidasi bekor
+    if tempo.speed_of(rec) == "slow":
+        instr += SLOW_PACE
     tools = [{"function_declarations": decls}]
     return {
         "response_modalities": ["AUDIO"],
@@ -614,8 +636,11 @@ def default_speaker_factory(rec, session: "CallSession") -> ElevenSpeaker | None
     from . import pronounce
     words = pronounce.items(rec.settings.workspace)
 
+    from . import tempo
+    speed = tempo.factor(tempo.speed_of(rec))    # 3.13.0: ElevenLabs tezlikni o'zi qiladi (voice_settings.speed)
+
     def stream(voice_id: str, text: str):
-        return client.tts_stream(voice_id, pronounce.apply(text, words), model)
+        return client.tts_stream(voice_id, pronounce.apply(text, words), model, speed=speed)
 
     async def notify(text: str) -> None:
         voice_error(rec, sp.error or "failed")
@@ -661,6 +686,7 @@ class ElevenSpeaker:
         self.error = ""
         self.turn_audio: list[bytes] = []    # joriy navbatning Gemini ovozi (zaxira)
         self._new_turn = True
+        self._turn_first = True              # 3.13.0: navbatning birinchi bo'lagi vergulda ham bo'linadi
         self._carry = b""
         self.spoken = 0                      # ElevenLabs aytgan gaplar soni (tashxis)
         self.on_ok: Callable | None = None   # birinchi gap aytilganda (eski xato yozuvini tozalash)
@@ -668,7 +694,7 @@ class ElevenSpeaker:
     # ---- Gemini xabarlari
     def on_audio(self, pcm: bytes) -> None:
         if self.failed:
-            self.s.queue_audio(pcm)
+            self.s.gemini_audio(pcm)
             return
         if self._new_turn:
             self.turn_audio.clear()
@@ -685,9 +711,11 @@ class ElevenSpeaker:
         if not self.failed:
             self._cut(final=True)
         self._new_turn = True
+        self._turn_first = True
 
     def interrupt(self) -> None:
         self.gen += 1
+        self._turn_first = True
         self.buf = ""
         self._carry = b""
         self.turn_audio.clear()
@@ -704,17 +732,19 @@ class ElevenSpeaker:
                 cut = m.end()
             elif len(self.buf) >= TTS_MAX_CHARS:
                 cut = self.buf.rfind(" ", 0, TTS_MAX_CHARS) + 1 or TTS_MAX_CHARS
-            elif self.spoken == 0 and self.q.empty() and not self.busy and len(self.buf) >= TTS_FIRST_MIN \
+            elif self._turn_first and self.q.empty() and not self.busy and len(self.buf) >= TTS_FIRST_MIN \
                     and (i := self.buf.rfind(", ")) >= TTS_FIRST_MIN // 2:
-                cut = i + 2                  # suhbat boshida birinchi bo'lakni tezroq aytamiz
+                cut = i + 2                  # 3.13.0: har navbatda birinchi bo'lakni tezroq aytamiz (avval faqat 1-marta)
             else:
                 break
             part, self.buf = self.buf[:cut].strip(), self.buf[cut:]
             if part:
                 self.q.put_nowait((self.gen, part))
+                self._turn_first = False
         if final and self.buf.strip():
             self.q.put_nowait((self.gen, self.buf.strip()))
             self.buf = ""
+            self._turn_first = False
 
     # ---- ovoz
     def _play(self, chunk: bytes) -> None:
@@ -774,7 +804,7 @@ class ElevenSpeaker:
             self.q.get_nowait()
         if not self.s.out:
             for pcm in self.turn_audio:
-                self.s.queue_audio(pcm)
+                self.s.gemini_audio(pcm)
         self.turn_audio.clear()
         if self.notify is not None:
             try:
@@ -824,6 +854,8 @@ class CallSession:
         self._last_audio = time.monotonic()  # Geminidan oxirgi audio kelgan payt
         self._out_prev: int | None = None    # oldingi chiqish bo'lagining oxirgi namunasi (resample uchun)
         self.tts: ElevenSpeaker | None = None  # 3.11.0: ElevenLabs ovozi (None — Gemini o'z ovozida gapiradi)
+        from . import tempo                  # 3.13.0: Gemini ovozini tembri o'zgarmasdan tezlatish
+        self.tempo = tempo.Tempo(OUT_RATE, tempo.factor(tempo.speed_of(getattr(mgr, "rec", None))))
 
     @property
     def who(self) -> str:
@@ -862,11 +894,25 @@ class CallSession:
         frames, self._out_rest = split_frames(self._out_rest + up)
         self.out.extend(frames)
 
+    def gemini_audio(self, pcm24: bytes) -> None:
+        """3.13.0: Gemini Live ovozi — «Gapirish tezligi» bo'yicha tezlatilib navbatga qo'yiladi."""
+        self._last_audio = time.monotonic()
+        out = self.tempo.push(pcm24)
+        if out:
+            self.queue_audio(out)
+
+    def end_turn_audio(self) -> None:
+        """Navbat tugadi — tezlatgichda qolgan oxirgi bo'lak ham eshittiriladi."""
+        rest = self.tempo.flush()
+        if rest:
+            self.queue_audio(rest)
+
     def flush(self) -> None:
         """Nomzod gapni bo'ldi (barge-in) — hali aytilmagan audio tashlanadi."""
         self.out.clear()
         self._out_rest = b""
         self._out_prev = None
+        self.tempo.reset()
 
     def note(self, role: str, text: str | None) -> None:
         if not text:
@@ -884,7 +930,7 @@ class CallSession:
                 self._last_audio = time.monotonic()
                 tts.on_audio(data)          # ElevenLabs gapiradi; Gemini ovozi faqat zaxirada
             else:
-                self.queue_audio(data)
+                self.gemini_audio(data)
             self._turn_complete = False
             self._heard.set()      # model javob beryapti — salomlashish signali kerak emas
         sc = getattr(m, "server_content", None)
@@ -902,6 +948,7 @@ class CallSession:
                 tts.on_text(getattr(ot, "text", None))
             if getattr(sc, "turn_complete", False):
                 self._turn_complete = True
+                self.end_turn_audio()
                 if tts is not None:
                     tts.on_turn_complete()
         um = getattr(m, "usage_metadata", None)
@@ -971,6 +1018,9 @@ class CallSession:
             if frame is None and self._end_after_drain and not (self.tts and self.tts.pending()) and (
                     self._turn_complete or time.monotonic() - self._last_audio >= END_QUIET_S):
                 # end_call / go_away: navbat bo'sh VA model gapini tugatgan (turn_complete yoki 1 s jimlik)
+                if self.tempo.holding:          # 3.13.0: tezlatgichda qolgan oxirgi so'z ham aytilsin
+                    self.end_turn_audio()
+                    continue
                 await asyncio.sleep(0.5)
                 self.end("agent_hangup")
                 return

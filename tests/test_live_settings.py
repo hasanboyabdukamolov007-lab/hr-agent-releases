@@ -33,7 +33,7 @@ def test_defaults_and_availability_fields():
     assert d["live_calls"] is False
     assert d["live_model"] == DEFAULT_LIVE_MODEL
     assert d["live_max_minutes"] == DEFAULT_LIVE_MAX_MINUTES
-    assert d["live_silence_ms"] == 1000
+    assert d["live_silence_ms"] == 700            # 3.13.0: 1000 → 700 (tezroq javob)
     assert isinstance(d["available"], bool)
     assert isinstance(d["reason"], str)
     assert d["available"] or d["reason"]   # yo'q bo'lsa — sababi ko'rsatiladi
@@ -96,8 +96,9 @@ def test_old_default_silence_moves_to_faster_default_once():
     ws = c.get("/api/me").json()["user"]["workspace"]
     get_store().set(ws, "live_silence_ms", 2000)          # 2.2.x panelida saqlangan eski standart
     get_store().set(ws, "live_silence_v230", None)        # yangilanishdan oldingi holat: belgi yo'q
-    assert live_settings(ws)["live_silence_ms"] == 1000
-    assert get_store().get(ws, "live_silence_ms", inherit=False) == 1000
+    get_store().set(ws, "live_silence_v3130", None)
+    assert live_settings(ws)["live_silence_ms"] == 700     # 2000 → 1000 → (3.13.0) 700
+    assert get_store().get(ws, "live_silence_ms", inherit=False) == 700
     # keyin foydalanuvchi o'zi 2000 ni tanlasa — o'zgartirilmaydi
     assert c.post("/api/settings/live", json={"live_silence_ms": 2000}).status_code == 200
     assert live_settings(ws)["live_silence_ms"] == 2000

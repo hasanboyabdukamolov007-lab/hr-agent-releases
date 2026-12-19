@@ -30,9 +30,11 @@ DEFAULT_STT_MODEL = "gemini-3.5-flash-lite"   # ovozli xabar → matn
 DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts"    # matn → ovoz (o'zbek, rus, ingliz)
 DEFAULT_LIVE_MODEL = "gemini-4-live"          # jonli ovozli qo'ng'iroq (Gemini Live, nutq → nutq)
 DEFAULT_LIVE_MAX_MINUTES = 10                 # bitta qo'ng'iroqning eng uzoq davomiyligi
-DEFAULT_LIVE_SILENCE_MS = 1000                # suhbatdosh shuncha jim tursa — agent javob beradi (Gemini VAD)
+DEFAULT_LIVE_SILENCE_MS = 700                 # suhbatdosh shuncha jim tursa — agent javob beradi (Gemini VAD; 3.13.0 da 1000 → 700)
 LEGACY_LIVE_SILENCE_MS = 2000                 # 2.3.0 gacha standart edi; saqlangan shu qiymat bir marta yangisiga o'tadi
 LIVE_SILENCE_MIGRATED = "live_silence_v230"
+PREV_LIVE_SILENCE_MS = 1000                   # 2.3.0–3.12.x standarti; 3.13.0 da saqlangan shu qiymat bir marta yangisiga o'tadi
+LIVE_SILENCE_MIGRATED_3130 = "live_silence_v3130"
 LIVE_SILENCE_RANGE = (500, 5000)
 
 
@@ -322,6 +324,16 @@ def live_settings(workspace: str) -> dict:
             except (TypeError, ValueError):
                 pass
             store.set(workspace, LIVE_SILENCE_MIGRATED, True)
+        if not store.get(workspace, LIVE_SILENCE_MIGRATED_3130):
+            # 3.13.0: «agent juda sekin javob beryapti» — eski standart (1000 ms) bir marta 700 ms ga o'tadi.
+            # Rahbar keyin o'zi 1000 ni tanlasa — u saqlanadi (belgi qo'yilgan).
+            try:
+                if raw.get("live_silence_ms") is not None and int(raw["live_silence_ms"]) == PREV_LIVE_SILENCE_MS:
+                    store.set(workspace, "live_silence_ms", DEFAULT_LIVE_SILENCE_MS)
+                    raw["live_silence_ms"] = DEFAULT_LIVE_SILENCE_MS
+            except (TypeError, ValueError):
+                pass
+            store.set(workspace, LIVE_SILENCE_MIGRATED_3130, True)
     except Exception:  # noqa: BLE001
         raw = {}
     on = raw.get("live_calls")

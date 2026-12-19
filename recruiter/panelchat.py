@@ -104,7 +104,8 @@ async def speak(rec: "Recruiter", uid: int | str, text: str) -> str | None:
     if not spoken or rec.paused:   # 2.6.5: AI pauzada — ovoz yaratilmaydi
         return None
     try:
-        res = await media.synthesize(rec.settings, spoken, rec.cfg.company.voice.voice, rec.db)
+        res = await media.synthesize(rec.settings, spoken, rec.cfg.company.voice.voice, rec.db,
+                                     speed=getattr(rec.cfg.company.voice, "speed", None))
     except Exception:  # noqa: BLE001
         log.exception("Panel: ovozli javob yaratilmadi")
         return None

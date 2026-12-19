@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 from .. import (__version__, agents, always_on, address, instance, branding, cleanup, configio, gemini, hiring, media, panelchat, planner,
-               providers, reports, screening, updater)
+               providers, reports, screening, tempo, updater)
 from ..agent import generate_role
 from ..channels.tunnel import TUNNEL
 from ..config import AppConfig, Vacancy
@@ -241,11 +241,13 @@ class VoiceIn(BaseModel):
     replies: str
     voice: str
     owner: str | None = None   # rahbarga ovozli xabar: mirror | always | never (yo'q bo'lsa — o'zgarmaydi)
+    speed: str | None = None   # 3.13.0: slow | normal | fast (yo'q bo'lsa — o'zgarmaydi)
 
 
 class PreviewIn(BaseModel):
     voice: str
     text: str = ""
+    speed: str | None = None   # 3.13.0: tanlangan (hali saqlanmagan) tezlikni eshitib ko'rish
 
 
 class LiveIn(BaseModel):
@@ -1873,11 +1875,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     def settings_voice(body: VoiceIn, agent: Agent = Depends(agent_of)) -> dict:
         from ..config import Voice
         modes = ("mirror", "always", "never")
-        if body.replies not in modes or body.voice not in media.VOICES or (body.owner and body.owner not in modes):
+        if body.replies not in modes or body.voice not in media.VOICES or (body.owner and body.owner not in modes) \
+                or (body.speed and body.speed not in tempo.SPEEDS):
             raise HTTPException(400, "bad_request")
         owner = body.owner or agent.rec.cfg.company.voice.owner
+        speed = body.speed or agent.rec.cfg.company.voice.speed
         _save_cfg(agent, lambda c: setattr(c.company, "voice", Voice(replies=body.replies, voice=body.voice,
-                                                                      owner=owner)), "ovoz")
+                                                                      owner=owner, speed=speed)), "ovoz")
         return {"ok": True}
 
     def _live_json(ws: str, rec=None) -> dict:
@@ -1957,7 +1961,9 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                                            "yordamchisiman. Vakansiya bo'yicha bir nechta savol bersam maylimi?")
         if rec.paused:   # 2.6.5: AI pauzada — ovoz yaratilmaydi
             raise HTTPException(409, "chat_paused")
-        res = await media.synthesize(rec.settings, text, body.voice if body.voice in media.VOICES else "Kore", rec.db)
+        speed = body.speed if body.speed in tempo.SPEEDS else rec.cfg.company.voice.speed
+        res = await media.synthesize(rec.settings, text, body.voice if body.voice in media.VOICES else "Kore", rec.db,
+                                     speed=speed)
         if not res:
             raise HTTPException(503, rec.llm.status()["reason"] or "tts_failed")
         return {"audio": "data:audio/wav;base64," + base64.b64encode(media.pcm_to_wav(*res)).decode()}
@@ -2380,7 +2386,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 raise HTTPException(502, err.get("detail") or "ai_error")
         out = {"reply": reply, "audio": None, **candidate_payload(rec, cid)}
         if body.voice and reply:
-            res = await media.synthesize(rec.settings, reply, rec.cfg.company.voice.voice, rec.db)
+            res = await media.synthesize(rec.settings, reply, rec.cfg.company.voice.voice, rec.db,
+                                         speed=rec.cfg.company.voice.speed)
             if res:
                 out["audio"] = "data:audio/wav;base64," + base64.b64encode(media.pcm_to_wav(*res)).decode()
         return out

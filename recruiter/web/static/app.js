@@ -3620,6 +3620,7 @@ function setVoice(el, st) {
   el.innerHTML = cardSec(t("voice.title"), t("voice.sub"), `
     <label class="f">${t("voice.mode")}<div class="seg" id="vm">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.replies ? "on" : ""}">${t("voice.m_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.mode_hint")}</span></label>
     <label class="f">${t("voice.owner")}<div class="seg" id="vo">${["mirror", "always", "never"].map((m) => `<button data-m="${m}" class="${m === v.owner ? "on" : ""}">${t("voice.o_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.owner_hint")}</span></label>
+    <label class="f">${t("voice.speed")}<div class="seg" id="vsp">${["slow", "normal", "fast"].map((m) => `<button data-s="${m}" class="${m === (v.speed || "fast") ? "on" : ""}">${t("voice.sp_" + m)}</button>`).join("")}</div><span class="hint">${t("voice.speed_hint")}</span></label>
     <div class="row between"><b>${t("voice.choose")}</b><div class="seg" id="vgf"><button data-g="" class="on">${t("common.all")}</button><button data-g="f">${t("voice.f")}</button><button data-g="m">${t("voice.m")}</button></div></div>
     <div class="voice-grid" id="vg"></div>
     <label class="f">${t("voice.sample")}<div class="row"><input class="input" id="v-text" placeholder="${t("voice.sample_ph")}"><button class="btn" id="v-play">▶ ${t("voice.listen")}</button></div></label>
@@ -3628,16 +3629,18 @@ function setVoice(el, st) {
   setPronounce($("#pr-box", el));
   setEleven($("#el-box", el));
   setLive($("#live-box", el));
-  let mode = v.replies, owner = v.owner || "mirror";
+  let mode = v.replies, owner = v.owner || "mirror", speed = v.speed || "fast";
+  // 3.13.0: gapirish tezligi — tanlangach namunani shu tezlikda tinglash mumkin
+  $$("#vsp button").forEach((b) => b.onclick = () => { speed = b.dataset.s; $$("#vsp button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#vm button").forEach((b) => b.onclick = () => { mode = b.dataset.m; $$("#vm button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#vo button").forEach((b) => b.onclick = () => { owner = b.dataset.m; $$("#vo button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#vgf button").forEach((b) => b.onclick = () => { gender = b.dataset.g; $$("#vgf button").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
   const preview = async (name, btn) => {
-    const r = await act(btn, () => api("/api/voice/preview", {body: {voice: name, text: $("#v-text").value}}));
+    const r = await act(btn, () => api("/api/voice/preview", {body: {voice: name, text: $("#v-text").value, speed}}));
     if (r) { const a = $("#v-audio"); a.src = r.audio; a.play(); }
   };
   $("#v-play").onclick = (e) => preview(sel, e.currentTarget);
-  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel, owner}}), t("common.saved"));
+  $("#v-save").onclick = (e) => act(e.currentTarget, () => api("/api/settings/voice", {body: {replies: mode, voice: sel, owner, speed}}), t("common.saved"));
   draw();
 }
 

@@ -145,6 +145,8 @@ class Voice(BaseModel):
     # Rahbarga: mirror — rahbar ovoz yuborsa yoki "ovozli yubor" desa ovoz bilan; always — barcha javob va
     # xabarnomalar ovozli (matni ostida); never — faqat matn
     owner: Literal["mirror", "always", "never"] = "mirror"
+    # 3.13.0: gapirish tezligi — ovozli javoblar, paneldagi jonli suhbat va Telegram qo'ng'iroqlari (recruiter/tempo.py)
+    speed: Literal["slow", "normal", "fast"] = "fast"
 
 
 # 3.2.0: agent kayfiyati (emotsiya) — har biri 0–100%, rahbar panelda slayder bilan sozlaydi

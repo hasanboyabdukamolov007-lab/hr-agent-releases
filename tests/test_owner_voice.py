@@ -107,7 +107,7 @@ def _voice_setup(monkeypatch, tmp_path, transcript="holat qanday", reply=None, m
     sent: list[dict] = []
     texts: list[tuple] = []
 
-    async def fake_tts(_s, text, voice="Kore", _db=None):
+    async def fake_tts(_s, text, voice="Kore", _db=None, speed=None):  # 3.13.0: speed
         spoken.append(text)
         return b"\x00\x01" * 24000, 24000
 
