@@ -167,7 +167,7 @@ def test_tts_stream_yields_chunks_and_maps_permission():
 
 def test_settings_and_panel():
     from recruiter.settings import live_settings
-    assert live_settings("yoq-bunday-agent")["live_voice"] == "gemini"
+    assert live_settings("yoq-bunday-agent")["live_voice"] == "auto"     # 3.12.1: standart — avtomatik
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     i18n = (STATIC / "i18n.js").read_text(encoding="utf-8")
     assert 'id="lv-voice"' in js and 'live_voice: $("#lv-voice", box).value' in js and "live.voice_no_key" in js

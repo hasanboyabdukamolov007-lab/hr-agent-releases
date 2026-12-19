@@ -2,6 +2,11 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.12.1 — Telegram qo'ng'irog'ida ElevenLabs ovozi o'z-o'zidan
+
+- 3.11.0 da qo'ng'iroq ovozi alohida tanlanmaguncha Gemini ovozida qolardi, «Barcha ovozli javoblar ElevenLabs ovozida» yoqilgan bo'lsa ham. Endi «Qo'ng'iroqdagi ovoz»ning standarti «Avtomatik»: kalit bor va shu tugma yoqilgan bo'lsa, qo'ng'iroqlar ham ElevenLabs ovozida bo'ladi. «Gemini Live ovozi» yoki «ElevenLabs ovozi»ni aniq tanlash ham mumkin.
+- Panel hozir qo'ng'iroqlar qaysi ovozda bo'lishini yozadi. Oxirgi qo'ng'iroqda ElevenLabs ishlamagan bo'lsa, sababi va vaqti ko'rinadi.
+
 ## 3.12.0 — Ovozda nomlarni to'g'ri aytish
 
 - Sozlamalar → Ovoz → «Talaffuz»: har agent uchun «yozilishi → aytilishi» ro'yxati (masalan Rocket → Roket). Faqat ovozga ta'sir qiladi: Gemini ovozi, ElevenLabs ovozi, jonli Telegram qo'ng'iroqlari va telefon agenti. Yozma xabarlar o'zgarmaydi.

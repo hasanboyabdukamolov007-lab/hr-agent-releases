@@ -579,6 +579,20 @@ def live_config(rec, cand: dict, minutes: int, silence_ms: int = DEFAULT_LIVE_SI
     }
 
 
+VOICE_ERROR_KEY = "live_voice_error"
+
+
+def voice_error(rec, error: str) -> None:
+    """3.12.1: qo'ng'iroqda ElevenLabs ishlamagani sababi — panelda ko'rsatiladi (jim o'tib ketmasin)."""
+    try:
+        from .settings import get_store
+        get_store().set(rec.settings.workspace, VOICE_ERROR_KEY,
+                        {"error": str(error)[:200], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                        if error else None)
+    except Exception:  # noqa: BLE001
+        log.warning("Qo'ng'iroq ovozi xatosi saqlanmadi", exc_info=True)
+
+
 def default_speaker_factory(rec, session: "CallSession") -> ElevenSpeaker | None:
     """ElevenLabs kaliti (Qo'ng'iroqlar sahifasidagi) va tanlangan ovoz bilan; kalit bo'lmasa None (Gemini ovozi)."""
     from .media import VOICES, _eleven_auto_voice
@@ -603,7 +617,13 @@ def default_speaker_factory(rec, session: "CallSession") -> ElevenSpeaker | None
     def stream(voice_id: str, text: str):
         return client.tts_stream(voice_id, pronounce.apply(text, words), model)
 
-    return ElevenSpeaker(session, stream, voice, notify=rec.notify)
+    async def notify(text: str) -> None:
+        voice_error(rec, sp.error or "failed")
+        await rec.notify(text)
+
+    sp = ElevenSpeaker(session, stream, voice, notify=notify)
+    sp.on_ok = lambda: voice_error(rec, "")
+    return sp
 
 
 def default_live_factory(rec, model: str, config: dict):
@@ -643,6 +663,7 @@ class ElevenSpeaker:
         self._new_turn = True
         self._carry = b""
         self.spoken = 0                      # ElevenLabs aytgan gaplar soni (tashxis)
+        self.on_ok: Callable | None = None   # birinchi gap aytilganda (eski xato yozuvini tozalash)
 
     # ---- Gemini xabarlari
     def on_audio(self, pcm: bytes) -> None:
@@ -728,6 +749,10 @@ class ElevenSpeaker:
                         break                # suhbatdosh gapni bo'ldi
                     self._play(chunk)
                 self.spoken += 1
+                if self.spoken == 1:
+                    log.info("Qo'ng'iroq: ElevenLabs ovozi ishlayapti (%s)", self.voice_id)
+                    if self.on_ok is not None:
+                        self.on_ok()
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -1210,15 +1235,33 @@ class CallManager:
         self._tasks: set[asyncio.Task] = set()
         self._stopping = False
 
+    def eleven_wanted(self, conf: dict) -> bool:
+        """3.12.1: «eleven» — doim; «gemini» — hech qachon; «auto» (standart) — ElevenLabs kaliti bor va
+        «Barcha ovozli javoblar ElevenLabs ovozida» yoqilgan bo'lsa (ovozli xabarlar bilan bir xil ovoz)."""
+        mode = conf.get("live_voice") or "auto"
+        if mode in ("eleven", "gemini"):
+            return mode == "eleven"
+        try:
+            from .phone.book import PhoneBook
+            book = PhoneBook(self.rec.db, self.rec.settings.workspace_dir)
+            return bool(book.api_key()) and book.settings().get("eleven_voice", True) is not False
+        except Exception:  # noqa: BLE001
+            return False
+
     def attach_speaker(self, session: "CallSession", conf: dict) -> None:
-        """3.11.0: sozlamada «ElevenLabs ovozi» tanlangan va kalit bo'lsa — qo'ng'iroq shu ovozda."""
-        if conf.get("live_voice") != "eleven":
+        """3.11.0: ElevenLabs ovozi kerak bo'lsa (yuqoriga qarang) va kalit bo'lsa — qo'ng'iroq shu ovozda."""
+        if not self.eleven_wanted(conf):
+            log.info("Qo'ng'iroq ovozi: Gemini Live (sozlama: %s)", conf.get("live_voice") or "auto")
             return
         try:
             session.tts = self.speaker_factory(self.rec, session)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.warning("Qo'ng'iroq: ElevenLabs ovozi ulanmadi — Gemini ovozi ishlatiladi", exc_info=True)
+            voice_error(self.rec, f"{type(e).__name__}: {e}")
             session.tts = None
+        if session.tts is None:
+            voice_error(self.rec, "no_key")
+        log.info("Qo'ng'iroq ovozi: %s", "ElevenLabs" if session.tts is not None else "Gemini Live (ElevenLabs ulanmadi)")
 
     @property
     def busy(self) -> bool:

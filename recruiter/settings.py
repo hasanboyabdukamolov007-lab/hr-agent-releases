@@ -178,7 +178,7 @@ class Settings:
     live_model: str = DEFAULT_LIVE_MODEL
     live_max_minutes: int = DEFAULT_LIVE_MAX_MINUTES
     live_silence_ms: int = DEFAULT_LIVE_SILENCE_MS
-    live_voice: str = "gemini"        # 3.11.0: jonli qo'ng'iroqdagi ovoz — gemini | eleven
+    live_voice: str = "auto"          # 3.11.0/3.12.1: jonli qo'ng'iroqdagi ovoz — auto | gemini | eleven
     daily_budget_usd: float = 0.0             # kunlik AI xarajati chegarasi (USD, taxminiy); 0 — chegara yo'q
     max_task_usd: float = 0.0                 # 3.0: bitta vazifa (so'rov yoki vositali ish) chegarasi; 0 — yo'q
     base_urls: dict = field(default_factory=dict)   # 3.0: "custom" (o'z serveringiz) kabi provayder manzillari
@@ -329,8 +329,9 @@ def live_settings(workspace: str) -> dict:
             "live_model": str(raw.get("live_model") or _env("GEMINI_LIVE_MODEL") or DEFAULT_LIVE_MODEL),
             "live_max_minutes": _minutes(raw.get("live_max_minutes") or DEFAULT_LIVE_MAX_MINUTES),
             "live_silence_ms": _silence_ms(raw.get("live_silence_ms") or DEFAULT_LIVE_SILENCE_MS),
-            # 3.11.0: qo'ng'iroqdagi ovoz — "gemini" (Gemini Live o'z ovozi) yoki "eleven" (ElevenLabs ovozi)
-            "live_voice": "eleven" if raw.get("live_voice") == "eleven" else "gemini"}
+            # 3.11.0: qo'ng'iroqdagi ovoz — "gemini" (Gemini Live o'z ovozi) yoki "eleven" (ElevenLabs ovozi).
+            # 3.12.1: "auto" (standart) — «Barcha ovozli javoblar ElevenLabs ovozida» tugmasiga qaraydi
+            "live_voice": raw.get("live_voice") if raw.get("live_voice") in ("gemini", "eleven") else "auto"}
 
 
 def missing_key_message() -> str:

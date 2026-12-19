@@ -253,7 +253,7 @@ class LiveIn(BaseModel):
     live_model: str | None = Field(default=None, max_length=80)
     live_max_minutes: int | None = None
     live_silence_ms: int | None = None
-    live_voice: Literal["gemini", "eleven"] | None = None     # 3.11.0
+    live_voice: Literal["auto", "gemini", "eleven"] | None = None     # 3.11.0, 3.12.1: auto
 
 
 class PronounceItem(BaseModel):
@@ -1883,15 +1883,19 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     def _live_json(ws: str, rec=None) -> dict:
         from .. import voicecall
         ok = voicecall.available()
-        eleven_key = False
+        eleven_key, eleven_all = False, False
         if rec is not None:
             try:
                 from ..phone.book import PhoneBook
-                eleven_key = bool(PhoneBook(rec.db, rec.settings.workspace_dir).api_key())
+                book = PhoneBook(rec.db, rec.settings.workspace_dir)
+                eleven_key = bool(book.api_key())
+                eleven_all = book.settings().get("eleven_voice", True) is not False
             except Exception:  # noqa: BLE001
                 eleven_key = False
+        verr = store.get(ws, voicecall.VOICE_ERROR_KEY, None, inherit=False) or None
         return {**live_settings(ws), "default_model": DEFAULT_LIVE_MODEL, "available": ok,
-                "reason": "" if ok else (voicecall._DEPS_ERROR or ""), "eleven_key": eleven_key}
+                "reason": "" if ok else (voicecall._DEPS_ERROR or ""), "eleven_key": eleven_key,
+                "eleven_all": eleven_all, "voice_error": verr}
 
     @app.get("/api/settings/live")
     def settings_live_get(agent: Agent = Depends(agent_of)) -> dict:
@@ -1919,7 +1923,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         if body.live_silence_ms is not None:
             store.set(ws, "live_silence_ms", body.live_silence_ms)
         if body.live_voice is not None:
-            store.set(ws, "live_voice", "eleven" if body.live_voice == "eleven" else None)
+            store.set(ws, "live_voice", None if body.live_voice == "auto" else body.live_voice)
         res = _live_json(ws, agent.rec)
         # PyTgCalls faqat TelegramAgent.start() da ishga tushadi — yoqish/o'chirishda agent qayta ulanadi
         res["restarted"] = res["live_calls"] != was
