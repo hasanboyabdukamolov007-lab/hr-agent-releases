@@ -66,9 +66,11 @@ class PhoneService:
         self.book = PhoneBook(rec.db, rec.settings.workspace_dir)
         self.transport = transport
         self._lock = asyncio.Lock()
-        self._last_sync = 0.0
-        self._last_poll = 0.0
-        self._last_clean = 0.0
+        # -inf: birinchi tick har doim ishlaydi (monotonic soat kompyuter yoqilganidan sanaladi —
+        # yangi yoqilgan kompyuterda 0 bilan boshlansa, birinchi daqiqalarda qo'ng'iroqlar o'qilmasdi)
+        self._last_sync = float("-inf")
+        self._last_poll = float("-inf")
+        self._last_clean = float("-inf")
 
     # ------------------------------------------------------------------ yordamchilar
     def client(self, key: str = "") -> ElevenClient:
@@ -123,20 +125,21 @@ class PhoneService:
         self.book.set_state(last_error=f"{e.code}: {e.detail}"[:240], last_error_at=now_iso())
 
     # ------------------------------------------------------------------ kalit
-    async def check_key(self, key: str) -> dict:
-        return await self.client(key.strip()).subscription()
+    async def check_key(self, key: str) -> tuple[dict, list[str]]:
+        """3.10.1: hisob + kalitda yoqilmagan ruxsatlar ro'yxati (bo'sh — hammasi joyida)."""
+        return await self.client(key.strip()).check_permissions()
 
     async def save_key(self, key: str) -> dict:
         key = key.strip()
         if len(key) < 20 or len(key) > 200 or any(c.isspace() for c in key):
             raise PhoneError("bad_key", "")
-        account = await self.check_key(key)
+        account, missing = await self.check_key(key)
         old = self.book.api_key()
         self.book.set_secret(api_key=key)
         if old and old != key:
             # boshqa hisob bo'lishi mumkin — eski agent va raqam yangi kalit bilan ko'rinmaydi
             self.book.set_state(agent_id="", synced_hash="", attached=False, number={})
-        self.book.set_state(account=account, last_error="")
+        self.book.set_state(account=account, missing_perms=missing, last_error="")
         return account
 
     def forget_key(self) -> None:
@@ -479,6 +482,7 @@ class PhoneService:
         return {
             "key": self.book.secret_info()["api_key"],
             "account": st.get("account") or {},
+            "missing_perms": list(st.get("missing_perms") or []) if self.book.api_key() else [],
             "agent_id": st.get("agent_id") or "",
             "synced_at": st.get("synced_at") or "",
             "number": {k: num.get(k, "") for k in ("provider", "number", "label", "connected_at", "sip_address",

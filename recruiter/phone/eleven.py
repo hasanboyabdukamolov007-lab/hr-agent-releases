@@ -5,7 +5,9 @@ o'z ElevenLabs hisobidan. Testlar uchun `transport` (httpx.MockTransport) berila
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -15,6 +17,59 @@ BASE = "https://api.elevenlabs.io"
 # Agent uchun ovoz modellari: faqat o'zbek tilini qo'llaydiganlari (ElevenLabs «Models» sahifasi, 2026-12-17)
 AGENT_TTS_MODELS = ("eleven_v4_turbo", "eleven_v4", "eleven_v3_conversational")
 VOICE_TTS_MODEL = "eleven_v3"          # ovozli xabarlar (bitta matn → audio) uchun; o'zbek tili bor
+
+
+# 3.10.1: ElevenLabs kalitining ruxsatlari — ichki nom → kalit sahifasidagi qator (rahbar aynan shuni yoqadi)
+PERMISSIONS = {
+    "text_to_speech": "Text to Speech — Access",
+    "voices_read": "Voices — Read",
+    "voices_write": "Voices — Write",
+    "convai_read": "ElevenAgents — Read",
+    "convai_write": "ElevenAgents — Write",
+    "user_read": "User — Read",
+    "models_read": "Models — Access",
+}
+# Kalitni tekshirishda sinab ko'riladigan ruxsatlar (dastur shulardan foydalanadi)
+NEEDED = ("text_to_speech", "voices_read", "convai_write", "user_read", "models_read")
+PROBE_ID = "hr-agent-permission-check"     # mavjud bo'lmagan ovoz/agent — hech narsa yaratilmaydi, kredit sarflanmaydi
+
+
+def perm_label(name: str) -> str:
+    return PERMISSIONS.get(name, name)
+
+
+def _path_perm(method: str, path: str) -> str:
+    """Xato javobida ruxsat nomi bo'lmasa — so'rov yo'lidan qaysi ruxsat kerakligini aniqlaymiz."""
+    if path.startswith("/v1/text-to-speech"):
+        return "text_to_speech"
+    if path.startswith(("/v2/voices", "/v1/voices")):
+        return "voices_read" if method == "GET" else "voices_write"
+    if path.startswith("/v1/convai"):
+        return "convai_read" if method == "GET" else "convai_write"
+    if path.startswith("/v1/user"):
+        return "user_read"
+    if path.startswith("/v1/models"):
+        return "models_read"
+    return ""
+
+
+def _missing_perm(r: httpx.Response) -> str | None:
+    """401/403 javobida «kalitda ruxsat yo'q» bo'lsa — ruxsat nomi ('' — nomi aytilmagan), aks holda None.
+    ElevenLabs: {"detail": {"status": "missing_permissions", "message": "...missing the permission voices_read..."}}"""
+    try:
+        d = r.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(d, dict):
+        status, msg = str(d.get("status") or ""), str(d.get("message") or "")
+    else:
+        status, msg = "", str(d or "")
+    low = f"{status} {msg}".lower()
+    if "missing_permission" not in low and "missing the permission" not in low and "permission" not in low:
+        return None
+    m = re.search(r"permissions?\s+['\"`]?([a-z][a-z0-9_]{2,40})", msg)
+    name = m.group(1) if m else ""
+    return "" if name in ("to", "for", "required", "missing") else name
 
 
 class PhoneError(Exception):
@@ -59,6 +114,10 @@ class ElevenClient:
                 r = await c.request(method, path, json=json, params=params, headers={"xi-api-key": self.api_key})
         except httpx.HTTPError as e:
             raise PhoneError("network", type(e).__name__) from e
+        if r.status_code in (401, 403):
+            perm = _missing_perm(r)
+            if perm is not None:      # kalit to'g'ri, faqat ruxsat yoqilmagan — «kalit noto'g'ri» demaymiz
+                raise PhoneError("no_permission", perm_label(perm or _path_perm(method, path)))
         if r.status_code >= 400:
             code = {401: "bad_key", 403: "no_permission", 404: "not_found", 409: "conflict", 422: "invalid",
                     429: "rate_limited"}.get(r.status_code, "server" if r.status_code >= 500 else "failed")
@@ -77,6 +136,43 @@ class ElevenClient:
         d = await self._req("GET", "/v1/user/subscription")
         return {k: d.get(k) for k in ("tier", "status", "character_count", "character_limit",
                                       "next_character_count_reset_unix")}
+
+    async def check_permissions(self) -> tuple[dict, list[str]]:
+        """3.10.1: kalit kerakli ruxsatlarga egami — (hisob, yetishmagan ruxsatlar). Hech narsa yaratmaydi va
+        kredit sarflamaydi: mavjud bo'lmagan ovoz/agentga so'rov yuboriladi, ruxsat bo'lsa ElevenLabs «topilmadi» deydi."""
+        probes = {
+            "user_read": ("GET", "/v1/user/subscription", None, None),
+            "voices_read": ("GET", "/v2/voices", None, {"page_size": 1}),
+            "models_read": ("GET", "/v1/models", None, None),
+            "text_to_speech": ("POST", f"/v1/text-to-speech/{PROBE_ID}", {"text": ""}, None),
+            "convai_write": ("PATCH", f"/v1/convai/agents/{PROBE_ID}", {}, None),
+        }
+
+        async def one(method, path, body, params):
+            try:
+                return await self._req(method, path, json=body, params=params, raw=method == "POST"), None
+            except PhoneError as e:
+                return None, e
+
+        names = [n for n in NEEDED if n in probes]
+        res = await asyncio.gather(*(one(*probes[n]) for n in names))
+        missing, bad, account = [], 0, {}
+        for n, (data, err) in zip(names, res):
+            if err is None:
+                if n == "user_read" and isinstance(data, dict):
+                    account = {k: data.get(k) for k in ("tier", "status", "character_count", "character_limit",
+                                                        "next_character_count_reset_unix")}
+                continue
+            if err.code == "no_permission":
+                missing.append(perm_label(n))
+            elif err.code == "bad_key":
+                bad += 1
+            elif err.code in ("network", "server", "rate_limited"):
+                raise err
+            # not_found / invalid / failed — ruxsat bor, faqat sinov obyekti yo'q
+        if bad == len(names):
+            raise PhoneError("bad_key", "")
+        return account, missing
 
     async def voices(self, search: str = "", page_size: int = 50) -> list[dict]:
         params = {"page_size": max(1, min(page_size, 100))}

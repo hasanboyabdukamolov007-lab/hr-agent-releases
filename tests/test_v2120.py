@@ -364,11 +364,11 @@ def test_sync_agent_create_skip_update_recreate(rec):
     n = len(fake.requests)
     assert run(svc.sync_agent()) == aid and len(fake.requests) == n          # o'zgarish yo'q — so'rov yo'q
     svc.book.save_settings({"voice_id": "v0ice1", "lang": "ru"})
-    assert run(svc.sync_agent()) == aid and len(fake.calls_to("PATCH", "/v1/convai/agents/")) == 1
+    assert run(svc.sync_agent()) == aid and len([r for r in fake.calls_to("PATCH", "/v1/convai/agents/") if "permission-check" not in str(r.url)]) == 1
     assert fake.agents[aid]["conversation_config"]["tts"]["voice_id"] == "v0ice1"
     assert fake.agents[aid]["conversation_config"]["agent"]["language"] == "ru"
     run(svc.sync_agent(force=True))
-    assert len(fake.calls_to("PATCH", "/v1/convai/agents/")) == 2
+    assert len([r for r in fake.calls_to("PATCH", "/v1/convai/agents/") if "permission-check" not in str(r.url)]) == 2
     del fake.agents[aid]                                                   # ElevenLabs'da qo'lda o'chirilgan
     svc.book.save_settings({"greeting_extra": "Yangi"})
     new = run(svc.sync_agent())
@@ -641,6 +641,20 @@ def test_tick_records_error(rec):
     svc._last_sync = time.monotonic()
     run(svc.tick())
     assert svc.book.state()["last_error"] == "rate_limited: slow down"
+
+
+def test_tick_polls_right_after_boot(rec, monkeypatch):
+    """3.10.1: monotonic soat kompyuter yoqilganidan sanaladi — yangi yoqilgan kompyuterda ham birinchi tick o'qiydi."""
+    import types
+    import importlib
+    phone_service = importlib.import_module("recruiter.phone.service")
+    svc, fake = make_svc(rec)
+    run(ready(svc))
+    clock = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("_")})
+    clock.monotonic = lambda: 5.0
+    monkeypatch.setattr(phone_service, "time", clock)
+    run(svc.tick())
+    assert fake.calls_to("GET", "/v1/convai/conversations")
 
 
 def test_status_shape(rec, open_hours):

@@ -2,6 +2,12 @@
 
 Har bir versiya GitHub'da alohida PR bo'lib qo'shilgan. To'liq tafsilot — `docs/PLAN-3.0.md` va PR tavsiflarida.
 
+## 3.10.1 — ElevenLabs ruxsatlari aniq ko'rsatiladi
+
+- ElevenLabs kalitida biror ruxsat yoqilmagan bo'lsa, panel endi «kalit noto'g'ri» demaydi, qaysi ruxsat yetishmasligini aytadi (masalan «Voices — Read») va uni qayerda yoqishni yozadi.
+- «Tekshirish va saqlash» kalitni saqlaydi va Text to Speech, Voices — Read, ElevenAgents — Write, User — Read, Models ruxsatlarini tekshiradi; yoqilmaganlari ro'yxat bo'lib ko'rinadi. Tekshiruv hech narsa yaratmaydi va kredit sarflamaydi.
+- Kompyuter yangi yoqilganda telefon qo'ng'iroqlari birinchi daqiqalarda o'qilmay qolardi, tuzatildi.
+
 ## 3.10.0 — Universal agent paneli: har agent alohida
 
 - Agentlar endi bitta kompaniyaga bog'lanmaydi. Yangi agent o'z bo'sh profili bilan boshlanadi: «Kim nomidan ishlaydi»
