@@ -4658,10 +4658,14 @@ function phErrText(raw) {
   if (!det) return known;
   if (["bad_field", "missing_fields"].includes(code)) return `${known}: ${det.split(",").map((f) => phLabel(f.trim())).join(", ")}`;
   if (code === "off_hours") return `${known} (${det})`;
-  if (["call_failed", "failed", "invalid", "network", "no_permission", "not_found", "conflict", "rate_limited", "server", "bad_number"].includes(code))
+  if (code === "no_permission") return t("err.ph_no_permission_n", {p: esc(det.slice(0, 60))});
+  if (["call_failed", "failed", "invalid", "network", "not_found", "conflict", "rate_limited", "server", "bad_number"].includes(code))
     return `${known} (${det.length > 140 ? det.slice(0, 140) + "…" : det})`;
   return known;
 }
+// 3.10.1: kalit to'g'ri, lekin ElevenLabs'da ba'zi ruxsatlar yoqilmagan — qaysilari ekanini aniq aytamiz
+const phPermNote = (D) => (D.key && D.key.set && (D.missing_perms || []).length)
+  ? `<div class="notice warn small">${t("ph.perm_missing", {p: D.missing_perms.map((p) => `<b>${esc(p)}</b>`).join(", ")})}</div>` : "";
 const phLabel = (f) => { const k = "ph.f_" + f, v = t(k); return v === k ? f : v; };
 async function phAct(btn, fn, okMsg) {
   const old = btn ? btn.innerHTML : null;
@@ -4728,6 +4732,7 @@ function phKeyCard(D) {
   return `<div class="card"><div class="card-h"><div class="grow"><h2>${t("ph.key")}</h2><div class="sub">${D.key.set ? t("ph.key_saved", {l: esc(D.key.last4 || "")}) : t("ph.key_sub")}</div></div>
       ${D.key.set ? `<span class="badge ok">${t("ph.key_ok")}</span>` : ""}</div>
     <div class="card-b col gap">
+      ${phPermNote(D)}
       <div class="keyrow"><input class="input grow" id="ph-key" type="password" autocomplete="off" spellcheck="false" placeholder="${D.key.set ? "••••••••••••••••" : "sk_…"}">
         <button class="btn primary" id="ph-key-save">${t("ph.key_save")}</button>
         ${D.key.set ? `<button class="btn ghost" id="ph-key-forget">${t("ph.key_forget")}</button>` : ""}</div>
@@ -5029,6 +5034,7 @@ async function setEleven(box) {
       <a class="btn" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">${t("ai.get_key")}</a></div>
     ${D.key.set ? `<label class="row"><span class="switch"><input type="checkbox" id="el-vm" ${s.eleven_voice !== false ? "checked" : ""}><span></span></span>${t("ph.f_eleven_voice")}</label>
       <div class="small faint">${t("ph.el_vm_hint", {v: esc(s.voice_name || t("ph.voice_default"))})}</div>` : ""}
+    ${phPermNote(D)}
     <div class="small"><a href="#/calls">${t("ph.el_more")}</a></div></div>`);
   $("#el-save", box).onclick = async (e) => {
     const key = $("#el-key", box).value.trim();
