@@ -33,6 +33,7 @@ from ..llm_errors import owner_paused
 from ..roles import HR_SLUG, Role
 from ..textutil import local_tz, normalize_phone, within_hours
 from .book import PhoneBook, clean_number, now_iso
+from .. import pronounce
 from .eleven import ElevenClient, PhoneError
 from .prompt import agent_lang, first_message, voice_prompt
 
@@ -107,7 +108,7 @@ class PhoneService:
         agent: dict[str, Any] = {
             "first_message": first_message(company, lang, s.get("greeting_extra", "")),
             "language": agent_lang(lang),
-            "prompt": {"prompt": voice_prompt(cfg, role)},
+            "prompt": {"prompt": voice_prompt(cfg, role) + pronounce.hint(pronounce.items(self.rec.settings.workspace))},
             "dynamic_variables": {"dynamic_variable_placeholders": {"call_purpose": "", "contact_name": "",
                                                                   "greeting_text": ""}},
         }
@@ -446,7 +447,7 @@ class PhoneService:
         if lang == "uz_cyrl":
             from ..textutil import to_cyrillic
             text = to_cyrillic(text)
-        pcm = await self.client().tts(voice_id, text)
+        pcm = await self.client().tts(voice_id, pronounce.apply(text, pronounce.items(self.rec.settings.workspace)))
         return pcm_to_wav(pcm, 24000)
 
     # ------------------------------------------------------------------ fon ishi

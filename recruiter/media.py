@@ -263,6 +263,24 @@ async def _eleven_auto_voice(book, client, gender: str) -> str:
     return pick["voice_id"]
 
 
+_tts_no_lang: set[str] = set()       # til kodini qabul qilmagan TTS modellari (shu ishga tushirishda)
+_UZ_CYR = re.compile(r"[ўқғҳЎҚҒҲ]")
+_CYR = re.compile(r"[А-Яа-яЁё]")
+_UZ_LAT = re.compile(r"[oOgG][ʻʼ'‘’`]|\b(?:va|bilan|uchun|siz|sizga|men|biz|bu|shu|yoki|emas|kerak|bo'yicha|"
+                     r"assalomu|rahmat|xayr|kompaniya|ishga|qanday|qachon|nima|ertaga|bugun)\b", re.IGNORECASE)
+
+
+def tts_language(text: str) -> str:
+    """3.12.0: ovozga ketadigan matn tili (BCP-47) — o'zbekcha bo'lsa «uz-UZ», ruscha «ru-RU»; aniq bo'lmasa ''."""
+    if _UZ_CYR.search(text):
+        return "uz-UZ"
+    if _CYR.search(text):
+        return "ru-RU"
+    if len(_UZ_LAT.findall(text)) >= 1:
+        return "uz-UZ"
+    return ""
+
+
 async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None) -> tuple[bytes, int] | None:
     """Gemini TTS: matn → (PCM 16-bit mono, chastota). Bo'lmasa None (agent matn bilan javob beradi).
     db — berilsa, Gemini xarajati hisobga yoziladi."""
@@ -273,6 +291,8 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     text = speech_text(text)
     if not text:
         return None
+    from . import pronounce                       # 3.12.0: nomlarni to'g'ri aytish (faqat ovozda)
+    text = pronounce.apply(text, pronounce.items(getattr(settings, "workspace", None)))
     gender = VOICES.get(voice, ("f", ""))[0]
     if db is not None and (got := await _eleven_voice(settings, text, db, gender)):   # 2.12.0, 3.2.0
         return got
@@ -285,15 +305,25 @@ async def synthesize(settings: Settings, text: str, voice: str = "Kore", db=None
     body = {"contents": [{"parts": [{"text": text}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
                 "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice if voice in VOICES else "Kore"}}}}}
+    lang = tts_language(text)                     # 3.12.0: til ko'rsatmasi — o'zbekcha matn o'zbekcha o'qilsin
     # Odatda 3–8 s; yuklamada model "osilib" qolishi kuzatildi — 35 s dan keyin keyingi modelga o'tamiz
     async with httpx.AsyncClient(timeout=httpx.Timeout(35, connect=10)) as client:
         for model in dict.fromkeys([settings.tts_model, *TTS_FALLBACKS]):
             t0 = time.monotonic()
             if _tts_cooldown.get(model, 0) > t0:
                 continue
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
-                r = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                      json=body, headers={"x-goog-api-key": key})
+                if lang and model not in _tts_no_lang:
+                    with_lang = {**body, "generationConfig": {**body["generationConfig"], "speechConfig": {
+                        **body["generationConfig"]["speechConfig"], "languageCode": lang}}}
+                    r = await client.post(url, json=with_lang, headers={"x-goog-api-key": key})
+                    if r.status_code == 400:      # model til kodini qabul qilmadi — usiz qayta so'raymiz
+                        log.warning("TTS %s: til kodi (%s) qabul qilinmadi — usiz", model, lang)
+                        _tts_no_lang.add(model)
+                        r = await client.post(url, json=body, headers={"x-goog-api-key": key})
+                else:
+                    r = await client.post(url, json=body, headers={"x-goog-api-key": key})
             except httpx.HTTPError as e:
                 log.warning("TTS %s javob bermadi (%s) — keyingi modelga o'tamiz", model, type(e).__name__)
                 continue
